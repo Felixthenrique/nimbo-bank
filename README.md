@@ -1,31 +1,30 @@
 # Nimbo
 
-Nimbo is a digital banking simulator. It is a personal project for studying backend development with Java and Spring Boot.
+Nimbo is a digital banking simulator built with Java 21 and Spring Boot. It reproduces the core of a bank account: opening accounts, depositing, withdrawing and transferring money between accounts. Every operation is checked by the backend before any balance changes.
 
-> Status: in development. The domain model is in place, and the REST API is the current work.
+The project is in development. The account model and the in-memory storage are done, and the REST API is being built on top of them. A web interface in React and TypeScript will consume that API.
 
-## What works today
+## How it works
 
-- **Accounts with integer cents.** Balances are stored as `int` cents (`10_000` = R$ 100,00), which avoids floating-point rounding errors.
-- **Validated operations.** `deposit`, `withdraw` and `transferTo` reject zero or negative amounts. A withdrawal or transfer larger than the balance is refused.
-- **Safe transfers.** The destination is credited only after the source is debited. A refused transfer leaves both balances unchanged.
-- **Account repository.** Each account gets a UUID. `AccountRepository` stores accounts in memory (`ConcurrentHashMap`) and finds them by ID.
+Each account receives a unique `UUID` when it is created and keeps its balance in integer cents (`10_000` = R$ 100,00). Using whole numbers instead of `double` avoids the rounding errors that floating point causes with money.
 
-## Stack
+The `Account` class owns the business rules:
 
-- Java 21
-- Spring Boot 3.5 (Spring Web)
-- Maven
+- `deposit` and `withdraw` reject zero or negative amounts, and a withdrawal larger than the balance is refused.
+- `transferTo` refuses a missing destination or a transfer to the same account. It debits the source first and credits the destination only if the debit succeeded, so a transfer refused for insufficient funds leaves both balances unchanged.
+
+`AccountRepository` is a Spring `@Repository` that stores accounts in a `ConcurrentHashMap` keyed by their `UUID`, so they can be saved and looked up by ID. `AccountController` is the entry point for the REST endpoints.
+
+## Next steps
+
+The API will expose endpoints to open an account, check its balance and transfer money, and it will keep a transaction history for each account so a statement can be shown. The business rules will be covered by JUnit tests. After the API, a React and TypeScript web interface will let users log in, see their balance and statement, and make transfers.
+
+## Tech stack
+
+Java 21, Spring Boot 3.5 (Spring Web) and Maven. React and TypeScript are planned for the frontend.
 
 ## Running
 
 ```bash
 mvn spring-boot:run
 ```
-
-## Roadmap
-
-- [ ] REST endpoints to create accounts, check balances and transfer money
-- [ ] Transaction history (statement)
-- [ ] Automated tests with JUnit
-- [ ] Web interface with React and TypeScript
