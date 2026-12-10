@@ -1,6 +1,10 @@
-import javax.sql.XAConnection;
+package com.nimbo.account;
+
+import java.util.UUID;
+
 
 public class Account {
+    private final UUID accountId = UUID.randomUUID();
     private int balanceCents;
 
     public Account(int initialCents) {
@@ -49,6 +53,10 @@ public class Account {
 
         destination.deposit(amountCents);
         return true;
+    }
+
+    public UUID getAccountId() {
+        return accountId;
     }
 
     public static void main(String[] args) {
