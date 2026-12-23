@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PixTransfer } from './PixTransfer';
 
@@ -7,7 +7,8 @@ const ME = '11111111-1111-4111-8111-111111111111';
 const KEY_ID = '44444444-4444-4444-8444-444444444444';
 const RECIPIENT = { keyId: KEY_ID, holderName: 'Tomás Cúmulo', keyType: 'EMAIL', key: 'tomas.4821@nimbo.test' };
 
-let fetchMock: ReturnType<typeof vi.fn>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- os testes leem corpo e headers livremente
+let fetchMock: ReturnType<typeof vi.fn<(url: string, init?: any) => any>>;
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -53,9 +54,53 @@ const fill = (amount: string) => fireEvent.change(screen.getByPlaceholderText('0
 const next = () => fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
 const calls = (fragment: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(fragment));
 
+// PIN fictício dos testes. As rotas /security são respondidas à parte, como faria o servidor,
+// para que fetchMock continue vendo só consultas e envios de Pix.
+const PIN = '246810';
+let security: { pinConfigured: boolean; pinLocked: boolean; retryAfterSeconds: null; remainingAttempts: number; device: { enabled: boolean; rpId: string; credentials: unknown[] } };
+let authorizations: unknown[];
+let issued = 0;
+
+function securityRoute(url: string, init?: RequestInit): Response | null {
+  if (!url.includes('/security')) return null;
+  const body = init?.body ? JSON.parse(String(init.body)) : {};
+  if (url.endsWith('/security')) return json(200, security);
+  if (url.endsWith('/security/pin')) {
+    security = { ...security, pinConfigured: true };
+    return json(201, security);
+  }
+  if (url.endsWith('/security/authorizations')) {
+    authorizations.push(body);
+    if (!security.pinConfigured) return problem(409, 'PIN_NOT_CONFIGURED');
+    if (body.pin !== PIN) return json(403, { status: 403, code: 'PIN_INCORRECT', remainingAttempts: 4, detail: '' });
+    return json(201, { token: `tok-${++issued}`, expiresAt: '2026-12-23T12:02:00Z', method: 'PIN' });
+  }
+  return problem(404, 'NOT_FOUND');
+}
+
+const typePin = (pin: string, label = 'PIN de movimentação') =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value: pin } });
+
+// Da revisão até o envio: continuar, digitar o PIN e confirmar explicitamente.
+async function confirmPix(pin = PIN) {
+  next();
+  await screen.findByLabelText('PIN de movimentação');
+  typePin(pin);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+}
+
 beforeEach(() => {
   fetchMock = vi.fn();
-  vi.stubGlobal('fetch', fetchMock);
+  security = {
+    pinConfigured: true,
+    pinLocked: false,
+    retryAfterSeconds: null,
+    remainingAttempts: 5,
+    device: { enabled: true, rpId: 'localhost', credentials: [] },
+  };
+  authorizations = [];
+  issued = 0;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => securityRoute(url, init) ?? fetchMock(url, init));
   localStorage.clear();
 });
 
@@ -133,10 +178,30 @@ describe('Pix', () => {
     expect(screen.getByText('Almoço de sexta')).toBeTruthy();
     expect(screen.getByText('R$ 37,50')).toBeTruthy();
 
+    // Revisão → tela de confirmação com PIN; nada é enviado antes do PIN.
+    next();
+    expect(await screen.findByText('Confirme o Pix')).toBeTruthy();
+    expect(calls('/pix/transfers')).toHaveLength(0);
+    typePin(PIN);
     const confirm = screen.getByRole('button', { name: 'Confirmar Pix' });
     fireEvent.click(confirm);
     fireEvent.click(confirm);
-    expect(calls('/pix/transfers')).toHaveLength(1);
+    await waitFor(() => expect(calls('/pix/transfers')).toHaveLength(1));
+    // Uma autorização, presa ao mesmo conteúdo enviado, e o token só no header.
+    expect(authorizations).toHaveLength(1);
+    expect(authorizations[0]).toEqual({
+      pin: PIN,
+      operation: {
+        type: 'PIX',
+        key: 'tomas.4821@nimbo.test',
+        keyType: 'EMAIL',
+        keyId: KEY_ID,
+        amountCents: 1250,
+        description: 'Almoço de sexta',
+      },
+    });
+    expect(calls('/pix/transfers')[0][1].headers['X-Nimbo-Authorization']).toBe('tok-1');
+    expect(String(calls('/pix/transfers')[0][0])).not.toContain('tok-1');
     expect(JSON.parse(calls('/pix/transfers')[0][1].body)).toEqual({
       key: 'tomas.4821@nimbo.test',
       keyType: 'EMAIL',
@@ -194,7 +259,7 @@ describe('Pix', () => {
     await screen.findByText('Tomás Cúmulo');
     fill('20');
     next();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+    await confirmPix();
 
     expect(await screen.findByText('Operação não concluída')).toBeTruthy();
     expect(screen.getByText('Saldo insuficiente para esta operação.')).toBeTruthy();
@@ -221,7 +286,7 @@ describe('Pix', () => {
     await screen.findByText('Tomás Cúmulo');
     fill('20');
     next();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+    await confirmPix();
 
     expect(await screen.findByText('Operação não concluída')).toBeTruthy();
     expect(screen.getByText(/removida ou recadastrada depois da consulta\. Nada foi enviado/)).toBeTruthy();
@@ -238,7 +303,7 @@ describe('Pix', () => {
     next();
     expect(screen.getByText('Revise antes de confirmar')).toBeTruthy();
     expect(screen.getByText(newHolder)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+    await confirmPix();
 
     expect(await screen.findByText('Pix enviado')).toBeTruthy();
     const bodies = calls('/pix/transfers').map(([, init]) => JSON.parse(init.body).keyId);
@@ -255,7 +320,7 @@ describe('Pix', () => {
     await screen.findByText('Tomás Cúmulo');
     fill('20');
     next();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+    await confirmPix();
 
     expect(await screen.findByText(/Faltou a consulta do destinatário\. Nada foi enviado/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Revisar e tentar de novo' }));
@@ -338,7 +403,7 @@ describe('Pix por código do Nimbo', () => {
     expect(screen.getByText('R$ 19,99')).toBeTruthy();
     expect(calls('/pix/transfers')).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+    await confirmPix();
     expect(await screen.findByText('Pix enviado')).toBeTruthy();
     expect(JSON.parse(calls('/pix/transfers')[0][1].body)).toEqual({
       key: RECIPIENT.key,
@@ -398,7 +463,7 @@ describe('Pix por código do Nimbo', () => {
     setup(5000, { code });
     await screen.findByText('Tomás Cúmulo');
     next();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+    await confirmPix();
     expect(await screen.findByText('Operação não concluída')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Revisar e tentar de novo' }));
     expect(screen.getByText(/Esse código não vale mais/)).toBeTruthy();
@@ -412,5 +477,188 @@ describe('Pix por código do Nimbo', () => {
     await screen.findByText('Tomás Cúmulo');
     fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));
     expect(onBack).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Confirmação do Pix', () => {
+  async function toConfirm() {
+    fetchMock.mockImplementation(async (url: string) =>
+      url.includes('/pix/recipient') ? json(200, RECIPIENT) : json(200, sent(2000, 3000)),
+    );
+    const view = setup();
+    typeKey(RECIPIENT.key);
+    search();
+    await screen.findByText('Tomás Cúmulo');
+    fill('20');
+    next();
+    next();
+    return view;
+  }
+
+  it('PIN incorreto fica na tela, limpa o campo e não envia', async () => {
+    await toConfirm();
+    await screen.findByLabelText('PIN de movimentação');
+    typePin('975310');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+    expect(await screen.findByText('PIN incorreto. Restam 4 tentativas.')).toBeTruthy();
+    expect((screen.getByLabelText('PIN de movimentação') as HTMLInputElement).value).toBe('');
+    expect(screen.getByText('Confirme o Pix')).toBeTruthy();
+    expect(calls('/pix/transfers')).toHaveLength(0);
+
+    typePin(PIN);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+    expect(await screen.findByText('Pix enviado')).toBeTruthy();
+    expect(calls('/pix/transfers')).toHaveLength(1);
+  });
+
+  it('PIN fica mascarado e aceita só 6 dígitos', async () => {
+    await toConfirm();
+    const input = (await screen.findByLabelText('PIN de movimentação')) as HTMLInputElement;
+    expect(input.type).toBe('password');
+    expect(input.inputMode).toBe('numeric');
+    typePin('12a34567');
+    expect(input.value).toBe('123456');
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('sem PIN, orienta o cadastro e só envia depois de confirmar explicitamente', async () => {
+    security.pinConfigured = false;
+    await toConfirm();
+    expect(await screen.findByText('Cadastre seu PIN de movimentação')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Novo PIN de movimentação'), { target: { value: '111111' } });
+    fireEvent.change(screen.getByLabelText('Repita o PIN'), { target: { value: '111111' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar PIN' }));
+    expect(screen.getByText(/Evite dígitos repetidos/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Novo PIN de movimentação'), { target: { value: PIN } });
+    fireEvent.change(screen.getByLabelText('Repita o PIN'), { target: { value: PIN } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar PIN' }));
+    expect(await screen.findByText(/PIN cadastrado\. Digite o PIN para confirmar/)).toBeTruthy();
+    // Cadastrar não envia nada e não pede autorização sozinho.
+    expect(calls('/pix/transfers')).toHaveLength(0);
+    expect(authorizations).toHaveLength(0);
+    expect(localStorage.length).toBe(0);
+
+    typePin(PIN);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+    expect(await screen.findByText('Pix enviado')).toBeTruthy();
+    expect(calls('/pix/transfers')).toHaveLength(1);
+  });
+
+  it('voltar da confirmação retorna à revisão sem enviar', async () => {
+    await toConfirm();
+    await screen.findByLabelText('PIN de movimentação');
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    expect(screen.getByText('Revise antes de confirmar')).toBeTruthy();
+    expect(calls('/pix/transfers')).toHaveLength(0);
+  });
+
+  it('voltar enquanto o PIN é validado descarta o token que chegar depois', async () => {
+    let finish!: (response: Response) => void;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/security/authorizations')) {
+        return new Promise<Response>((resolve) => { finish = resolve; });
+      }
+      return securityRoute(url, init) ?? fetchMock(url, init);
+    });
+    await toConfirm();
+    await screen.findByLabelText('PIN de movimentação');
+    typePin(PIN);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+    expect(screen.getByText('Conferindo…')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    await act(async () => finish(json(201, { token: 'late-token', expiresAt: '', method: 'PIN' })));
+    expect(screen.getByText('Revise antes de confirmar')).toBeTruthy();
+    expect(calls('/pix/transfers')).toHaveLength(0);
+  });
+
+  it('autorização recusada no envio mostra falha sem repetir o Pix', async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url.includes('/pix/recipient') ? json(200, RECIPIENT) : problem(403, 'AUTHORIZATION_EXPIRED'),
+    );
+    setup();
+    typeKey(RECIPIENT.key);
+    search();
+    await screen.findByText('Tomás Cúmulo');
+    fill('20');
+    next();
+    await confirmPix();
+    expect(await screen.findByText('Operação não concluída')).toBeTruthy();
+    expect(screen.getByText('A confirmação expirou. Nada foi enviado. Confirme de novo.')).toBeTruthy();
+    expect(calls('/pix/transfers')).toHaveLength(1);
+  });
+
+  describe('biometria do aparelho (WebAuthn simulado)', () => {
+    let get: ReturnType<typeof vi.fn>;
+    const buf = (...bytes: number[]) => new Uint8Array(bytes).buffer;
+
+    beforeEach(() => {
+      security.device.credentials = [{ credentialId: 'AQID', createdAt: '2026-12-23T12:00:00Z' }];
+      vi.stubGlobal('PublicKeyCredential', { isUserVerifyingPlatformAuthenticatorAvailable: async () => true });
+      Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+      get = vi.fn();
+      Object.defineProperty(navigator, 'credentials', { value: { get, create: vi.fn() }, configurable: true });
+      const route = securityRoute;
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/webauthn/authentication-options')) {
+          authorizations.push(JSON.parse(String(init!.body)));
+          return json(200, {
+            requestId: 'req-1',
+            expiresAt: '',
+            publicKey: { challenge: 'AAEC', allowCredentials: [{ id: 'AQID', type: 'public-key' }], userVerification: 'required', rpId: 'localhost' },
+          });
+        }
+        if (url.endsWith('/webauthn/authorizations')) {
+          const body = JSON.parse(String(init!.body));
+          expect(body.requestId).toBe('req-1');
+          expect(body.credential.response.signature).toBe('CQ');
+          return json(201, { token: 'dev-1', expiresAt: '', method: 'WEBAUTHN' });
+        }
+        return route(url, init) ?? fetchMock(url, init);
+      });
+    });
+
+    it('cancelar a biometria volta ao PIN sem enviar', async () => {
+      get.mockRejectedValue(new DOMException('cancelado', 'NotAllowedError'));
+      await toConfirm();
+      fireEvent.click(await screen.findByRole('button', { name: 'Usar biometria do aparelho' }));
+      expect(await screen.findByText('Biometria cancelada. Nada foi enviado. Confirme com o PIN.')).toBeTruthy();
+      expect(get).toHaveBeenCalledOnce();
+      expect(calls('/pix/transfers')).toHaveLength(0);
+      // O PIN continua disponível e funciona.
+      typePin(PIN);
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+      expect(await screen.findByText('Pix enviado')).toBeTruthy();
+      expect(calls('/pix/transfers')).toHaveLength(1);
+    });
+
+    it('com a assinatura do aparelho, envia com o token emitido pelo servidor', async () => {
+      get.mockResolvedValue({
+        id: 'AQID',
+        rawId: buf(1, 2, 3),
+        type: 'public-key',
+        authenticatorAttachment: 'platform',
+        getClientExtensionResults: () => ({}),
+        response: { clientDataJSON: buf(7), authenticatorData: buf(8), signature: buf(9), userHandle: buf(5) },
+      });
+      await toConfirm();
+      fireEvent.click(await screen.findByRole('button', { name: 'Usar biometria do aparelho' }));
+      expect(await screen.findByText('Pix enviado')).toBeTruthy();
+      // A operação vai nas opções; o desafio chega ao navegador como ArrayBuffer.
+      expect(authorizations[0]).toMatchObject({ operation: { type: 'PIX', amountCents: 2000, keyId: KEY_ID } });
+      const options = get.mock.calls[0][0].publicKey;
+      expect(options.challenge).toBeInstanceOf(ArrayBuffer);
+      expect(options.userVerification).toBe('required');
+      expect(calls('/pix/transfers')).toHaveLength(1);
+      expect(calls('/pix/transfers')[0][1].headers['X-Nimbo-Authorization']).toBe('dev-1');
+    });
+
+    it('sem autenticador de plataforma, só oferece o PIN', async () => {
+      vi.stubGlobal('PublicKeyCredential', { isUserVerifyingPlatformAuthenticatorAvailable: async () => false });
+      await toConfirm();
+      await screen.findByLabelText('PIN de movimentação');
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Usar biometria do aparelho' })).toBeNull());
+      expect(get).not.toHaveBeenCalled();
+    });
   });
 });

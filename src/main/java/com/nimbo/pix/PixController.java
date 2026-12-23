@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -17,12 +18,13 @@ import org.springframework.web.bind.annotation.RestController;
 import com.nimbo.account.Account;
 import com.nimbo.account.AccountRepository;
 import com.nimbo.account.FictitiousNames;
-import com.nimbo.account.InvalidAmountException;
 import com.nimbo.account.OperationRejectedException;
 import com.nimbo.account.OperationRejectedException.Reason;
 import com.nimbo.account.Transaction;
 import com.nimbo.account.TransferNote;
 import com.nimbo.pix.PixException.Code;
+import com.nimbo.security.MovementAuthorizations;
+import com.nimbo.security.MovementIntent;
 
 /**
  * Pix simulado: cadastro de chaves por conta, consulta do destinatário e transferência por chave.
@@ -32,6 +34,9 @@ import com.nimbo.pix.PixException.Code;
  *
  * <p>A transferência exige o keyId consultado. Se a chave foi removida ou recadastrada (mesmo
  * pela mesma conta) depois da consulta, o registro atual tem outro keyId e o Pix é recusado.
+ *
+ * <p>O envio também exige a autorização da confirmação (PIN ou aparelho) emitida para este Pix:
+ * conta de origem, tipo e chave canônica, keyId, valor e descrição normalizada.
  */
 @RestController
 public class PixController {
@@ -40,10 +45,12 @@ public class PixController {
 
     private final AccountRepository accounts;
     private final PixKeyRegistry registry;
+    private final MovementAuthorizations authorizations;
 
-    public PixController(AccountRepository accounts, PixKeyRegistry registry) {
+    public PixController(AccountRepository accounts, PixKeyRegistry registry, MovementAuthorizations authorizations) {
         this.accounts = accounts;
         this.registry = registry;
+        this.authorizations = authorizations;
     }
 
     @GetMapping("/accounts/{accountId}/pix-keys")
@@ -93,23 +100,22 @@ public class PixController {
     }
 
     @PostMapping("/accounts/{accountId}/pix/transfers")
-    public Transaction transfer(@PathVariable("accountId") UUID accountId, @RequestBody PixTransferRequest request) {
-        if (request.amountCents() == null) {
-            throw new InvalidAmountException("amountCents is required.");
-        }
-        if (request.keyId() == null) {
-            throw new PixException(Code.PIX_KEY_ID_REQUIRED,
-                    "keyId is required. Look up the recipient first and send the keyId it returned.");
-        }
-        String description = cleanDescription(request.description());
+    public Transaction transfer(@PathVariable("accountId") UUID accountId,
+                                @RequestHeader(value = MovementAuthorizations.HEADER, required = false) String token,
+                                @RequestBody PixTransferRequest request) {
+        // Valida valor, keyId, descrição e formato da chave antes de gastar o token.
+        MovementIntent intent = MovementIntent.pix(accountId, request.key(), request.keyType(), request.keyId(),
+                request.amountCents(), request.description());
         Account source = accounts.require(accountId);
+        // Consome a autorização antes de executar: se ela não servir, nada muda.
+        authorizations.consume(token, intent);
         PixKey key = resolveConfirmed(request.key(), request.keyType(), request.keyId());
         // O destino vem do registro imutável já conferido. Se a chave for removida e recadastrada
         // por outra conta a partir daqui, o dinheiro ainda vai para o titular que foi confirmado.
         Account destination = accounts.require(key.accountId());
         // A atomicidade e as regras de saldo continuam em Account.transferTo.
-        return source.transferTo(destination, request.amountCents(),
-                new TransferNote(key.type(), key.value(), description));
+        return source.transferTo(destination, intent.amountCents(),
+                new TransferNote(key.type(), key.value(), intent.description()));
     }
 
     /** Cria um destinatário de exemplo com nome fictício, e-mail @nimbo.test e chave aleatória. */
@@ -152,7 +158,8 @@ public class PixController {
                                 + "Look up the recipient again before confirming."));
     }
 
-    private static String cleanDescription(String raw) {
+    /** Descrição sem espaços nas pontas; vazia vira null. Também usada para montar a autorização. */
+    public static String cleanDescription(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
         }

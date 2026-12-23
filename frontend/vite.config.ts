@@ -23,5 +23,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // Integração usa o PBKDF2 real do servidor, inclusive várias autorizações seguidas.
+    testTimeout: process.env.npm_lifecycle_event === 'test:integration' ? 30_000 : 5_000,
   },
 });

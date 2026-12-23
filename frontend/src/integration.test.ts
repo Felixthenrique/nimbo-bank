@@ -11,10 +11,35 @@ import {
   lookupPixRecipient,
   registerPixKey,
   removePixKey,
-  sendPix,
-  transfer,
-  withdraw,
+  authorizeWithPin,
+  createPin,
+  getSecurity,
+  sendPix as rawSendPix,
+  transfer as rawTransfer,
+  withdraw as rawWithdraw,
+  type MovementOperation,
 } from './api';
+
+// PIN fictício usado só nesta integração, nunca uma senha real.
+const TEST_PIN = '246810';
+
+// Como o app: cadastra o PIN de teste (uma vez), pede a autorização para o conteúdo exato e envia.
+async function tokenFor(account: string, operation: MovementOperation): Promise<string> {
+  if (!(await getSecurity(account)).pinConfigured) await createPin(account, TEST_PIN, TEST_PIN);
+  return (await authorizeWithPin(account, TEST_PIN, operation)).token;
+}
+
+async function sendPix(account: string, pix: Parameters<typeof rawSendPix>[1]) {
+  return rawSendPix(account, pix, await tokenFor(account, { type: 'PIX', ...pix }));
+}
+
+async function withdraw(account: string, amountCents: number) {
+  return rawWithdraw(account, amountCents, await tokenFor(account, { type: 'WITHDRAWAL', amountCents }));
+}
+
+async function transfer(from: string, to: string, amountCents: number) {
+  return rawTransfer(from, to, amountCents, await tokenFor(from, { type: 'TRANSFER', toAccountId: to, amountCents }));
+}
 import QRCode from 'qrcode';
 import { filterTransactions, normalizeText, toDateInput } from './history';
 import { parseBRL } from './money';
@@ -256,6 +281,41 @@ describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
     const stale = { key: email, keyId: parsed.code.keyId, amountCents: 1 };
     expect((await rejected(sendPix(payer, stale))).kind).toBe('pix_key_changed');
     expect(await getBalance(payer)).toBe(3001);
+  });
+
+  it('confirmação: sem token, PIN errado, token adulterado ou repetido nunca movem dinheiro', async () => {
+    const me = await createAccount();
+    const friend = await createAccount();
+    await deposit(me, 1000);
+
+    // Sem token, nas três rotas de saída.
+    expect((await rejected(rawWithdraw(me, 100, ''))).kind).toBe('authorization');
+    expect((await rejected(rawTransfer(me, friend, 100, ''))).kind).toBe('authorization');
+    const demo = await createDemoRecipient();
+    const key = demo.keys[0];
+    const pix = { key: key.value, keyType: key.type, keyId: key.keyId, amountCents: 100 };
+    expect((await rejected(rawSendPix(me, pix, ''))).kind).toBe('authorization');
+
+    // Sem PIN cadastrado não há autorização; depois, PIN errado conta tentativas.
+    expect((await rejected(authorizeWithPin(me, TEST_PIN, { type: 'PIX', ...pix }))).kind).toBe('pin_not_configured');
+    await createPin(me, TEST_PIN, TEST_PIN);
+    const wrong = await rejected(authorizeWithPin(me, '975310', { type: 'PIX', ...pix }));
+    expect(wrong.kind).toBe('pin_incorrect');
+    expect(wrong.info.remainingAttempts).toBe(4);
+
+    // Token de 1,00 usado para 2,00: recusado e queimado.
+    const token = await tokenFor(me, { type: 'PIX', ...pix });
+    expect((await rejected(rawSendPix(me, { ...pix, amountCents: 200 }, token))).kind).toBe('authorization');
+    expect((await rejected(rawSendPix(me, pix, token))).kind).toBe('authorization');
+
+    // Token certo passa uma vez; o replay é recusado.
+    const good = await tokenFor(me, { type: 'PIX', ...pix });
+    await rawSendPix(me, pix, good);
+    expect((await rejected(rawSendPix(me, pix, good))).message).toContain('já foi usada');
+
+    expect(await getBalance(me)).toBe(900);
+    expect((await getStatement(me)).transactions).toHaveLength(2);
+    expect((await getSecurity(me)).pinConfigured).toBe(true);
   });
 
   it('Gerar QR Code: escolhe a chave sozinho e só cria uma aleatória quando não há nenhuma', async () => {

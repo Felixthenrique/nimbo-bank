@@ -8,6 +8,7 @@ import {
   type Transaction,
 } from '../api';
 import { AmountField } from '../components/AmountField';
+import { ConfirmMovement } from '../components/ConfirmMovement';
 import { Mascot } from '../components/Cloud';
 import { FailureScreen, SuccessScreen, ProcessingScreen, finishProcessing, type ExitTo } from '../components/Result';
 import { Icon } from '../components/Icon';
@@ -35,7 +36,7 @@ interface Props {
 const STALE_CODE =
   'Esse código não vale mais: a chave foi removida ou recadastrada depois que ele foi gerado. Nada foi enviado. Peça um novo código a quem vai receber.';
 
-type Step = 'key' | 'amount' | 'review' | 'done';
+type Step = 'key' | 'amount' | 'review' | 'confirm' | 'done';
 type Result = { tx: Transaction } | { error: ApiError };
 
 /** Pix simulado: encontra o destinatário pela chave, confere os dados e só então envia. */
@@ -142,20 +143,27 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
     setStep('review');
   }
 
-  async function confirm() {
-    if (inFlight.current || cents === null || !recipient) return;
+  // Exatamente os dados revisados; a autorização do PIN/aparelho vale só para eles.
+  const pixData =
+    recipient && cents !== null
+      ? {
+          key: recipient.key,
+          keyType: recipient.keyType,
+          keyId: recipient.keyId,
+          amountCents: cents,
+          description: note || undefined,
+        }
+      : null;
+
+  // Chamado uma vez por token, depois da confirmação explícita na tela do PIN.
+  async function send(token: string) {
+    if (inFlight.current || !pixData) return;
     inFlight.current = true;
     setSending(true);
     const startedAt = performance.now();
     try {
-      // O keyId amarra a confirmação ao registro consultado; se a chave mudou, o servidor recusa.
-      const tx = await sendPix(accountId, {
-        key: recipient.key,
-        keyType: recipient.keyType,
-        keyId: recipient.keyId,
-        amountCents: cents,
-        description: note || undefined,
-      });
+      // O keyId amarra o envio ao registro consultado; se a chave mudou, o servidor recusa.
+      const tx = await sendPix(accountId, pixData, token);
       setResult({ tx });
     } catch (e) {
       setResult({ error: asApiError(e) });
@@ -211,11 +219,19 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
 
   const leave = onBack ?? (() => onExit('home'));
   const back = () => {
-    if (step === 'review') setStep('amount');
+    if (step === 'confirm') setStep('review');
+    else if (step === 'review') setStep('amount');
     else if (step === 'amount' && !code) setStep('key');
     else leave();
   };
-  const title = step === 'review' ? 'Revise antes de confirmar' : code ? 'Pagar com código' : 'Pix';
+  const title =
+    step === 'review'
+      ? 'Revise antes de confirmar'
+      : step === 'confirm'
+        ? 'Confirme o Pix'
+        : code
+          ? 'Pagar com código'
+          : 'Pix';
   const fixedAmount = code?.amountCents != null;
 
   return (
@@ -344,14 +360,28 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
           <p className="hint">
             Confira os dados. Depois de confirmado, o Pix simulado não pode ser desfeito.
           </p>
-          <button className="btn btn--primary" onClick={confirm} disabled={sending} aria-busy={sending}>
-            {sending ? <span className="spinner" aria-hidden="true" /> : null}
-            {sending ? 'Enviando…' : 'Confirmar Pix'}
+          <button className="btn btn--primary" onClick={() => setStep('confirm')} disabled={sending}>
+            Continuar
           </button>
           <button className="btn btn--ghost" onClick={() => setStep('amount')} disabled={sending}>
             Editar
           </button>
         </section>
+      )}
+
+      {step === 'confirm' && recipient && pixData && (
+        <ConfirmMovement
+          accountId={accountId}
+          operation={{ type: 'PIX', ...pixData }}
+          actionLabel="Confirmar Pix"
+          onAuthorized={(token) => void send(token)}
+          summary={
+            <div className="card confirm-summary">
+              <span className="muted">Pix para {recipient.holderName}</span>
+              <strong className="review__amount">{formatBRL(pixData.amountCents)}</strong>
+            </div>
+          }
+        />
       )}
     </main>
   );

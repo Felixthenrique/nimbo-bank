@@ -6,17 +6,28 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
+import com.nimbo.security.MovementAuthorizations;
+import com.nimbo.security.MovementIntent;
+
+/**
+ * Rotas da conta. Saque e transferência tiram dinheiro da conta e exigem a autorização emitida
+ * pela confirmação (PIN ou aparelho), presa ao conteúdo exato da operação. Crédito de teste,
+ * saldo e extrato continuam sem confirmação.
+ */
 @RestController
 public class AccountController {
     private final AccountRepository accountRepository;
+    private final MovementAuthorizations authorizations;
 
-    public AccountController(AccountRepository accountRepository) {
+    public AccountController(AccountRepository accountRepository, MovementAuthorizations authorizations) {
         this.accountRepository = accountRepository;
+        this.authorizations = authorizations;
     }
 
     @PostMapping("/accounts")
@@ -44,21 +55,30 @@ public class AccountController {
 
     @PostMapping("/accounts/{accountId}/withdrawals")
     public Transaction withdraw(@PathVariable("accountId") UUID accountId,
+                                @RequestHeader(value = MovementAuthorizations.HEADER, required = false) String token,
                                 @RequestBody WithdrawalRequest request) {
-        return findOrThrow(accountId).withdraw(requireAmount(request.amountCents()));
+        // Dados inválidos são recusados antes; o token só é gasto numa operação bem formada.
+        MovementIntent intent = MovementIntent.withdrawal(accountId, request.amountCents());
+        Account account = findOrThrow(accountId);
+        authorizations.consume(token, intent);
+        return account.withdraw(intent.amountCents());
     }
 
     @PostMapping("/transfers")
-    public Transaction transfer(@RequestBody TransferRequest request) {
+    public Transaction transfer(@RequestHeader(value = MovementAuthorizations.HEADER, required = false) String token,
+                                @RequestBody TransferRequest request) {
         if (request.fromAccountId() == null || request.toAccountId() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "fromAccountId and toAccountId are required.");
         }
-        int amountCents = requireAmount(request.amountCents());
+        MovementIntent intent = MovementIntent.transfer(request.fromAccountId(), request.toAccountId(),
+                request.amountCents());
         // Verifica se as duas contas existem antes de realizar a transferência.
         Account from = findOrThrow(request.fromAccountId());
         Account to = findOrThrow(request.toAccountId());
-        return from.transferTo(to, amountCents);
+        // O token precisa ter sido emitido para esta conta de origem, este destino e este valor.
+        authorizations.consume(token, intent);
+        return from.transferTo(to, intent.amountCents());
     }
 
     @GetMapping("/accounts/{accountId}/statement")

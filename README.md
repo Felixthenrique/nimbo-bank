@@ -51,9 +51,9 @@ npm run dev
 Open http://127.0.0.1:5173 and choose **Usar conta de teste**. Create a recipient account in the transfer flow to try transfers. All balances and transaction histories are maintained by the backend and reset on restart.
 
 ```bash
-npm test                 # frontend unit and component tests (the 6 integration tests are skipped here)
+npm test                 # frontend unit and component tests (the 7 integration tests are skipped here)
 npm run build            # TypeScript check and production build
-npm run test:integration # 6 real API tests; start both local servers first
+npm run test:integration # 7 real API tests (incl. PIN/token); start both local servers first
 ```
 
 ### Screens
@@ -81,6 +81,53 @@ No backend change was needed for this.
 
 The app is intended for local demonstrations only. Do not expose the simulator publicly because accounts are not authenticated.
 
+### Movement confirmation (test PIN and device biometrics)
+
+> **Demo only.** There is still **no login**: anyone who knows an account id can read it. The movement PIN is a *fictitious 6-digit test PIN* for this simulator, never a real bank or phone password. All security state (PIN hashes, lock counters, tokens, device credentials) lives **in memory** and is lost on restart. Nothing here is a production guarantee.
+
+- **Pix flow.** Key → amount → review → **Continuar** → *Confirme o Pix*: the masked 6-digit PIN field and **Confirmar Pix**. If the account has no PIN yet, the screen explains it and lets the user create and repeat a fictitious PIN; afterwards the user still types the PIN and taps **Confirmar Pix** — nothing is sent automatically. A wrong PIN stays on the screen (field cleared, attempts left). Only after the server issues the authorization does the existing `ProcessingScreen` run, and the blue/red result still comes from the API response.
+- **Profile → Segurança** creates the PIN, changes it (current PIN required; there is no reset, since there is no login to prove ownership) and manages the device.
+- **"Usar biometria do aparelho"** appears only when `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` is true, the page is a secure context and its host equals the configured RP ID, and a device was registered in *Segurança* (with an explicit tap and the current PIN; no passkey is ever created automatically). The OS may ask for Face ID, a fingerprint or the device's own PIN/password. Cancel or failure returns to the PIN and never resends the Pix. Browsers without support keep using the PIN.
+
+**Backend enforcement.** `POST /accounts/{id}/pix/transfers`, the legacy `POST /transfers` and `POST /accounts/{id}/withdrawals` all require the `X-Nimbo-Authorization` header. The token is random (32 bytes, `SecureRandom`), single use, valid for 2 minutes and bound to the full operation: source account, type (`PIX`/`TRANSFER`/`WITHDRAWAL`), recipient (`toAccountId`, or Pix key type + canonical key + `keyId`), integer amount and normalized description. It is consumed atomically (compare-and-set) before the balance is touched; a missing, unknown, expired, reused or mismatched token is refused with no balance or statement change, and a mismatched token is burned. Malformed requests (invalid amount, missing `keyId`, unknown account) are refused before the token is spent. Deposits, `GET /accounts/{id}`, statements and Pix key management stay open. The `Account` domain class itself has no PIN logic; the controllers enforce it.
+
+**PIN storage.** PBKDF2-HMAC-SHA256, 600 000 iterations (OWASP 2023), 16-byte random salt per PIN, constant-time comparison (`MessageDigest.isEqual`); iterations are stored with each hash. Only the hash is kept. The PIN travels only in JSON bodies (as `char[]`, wiped after use), never in URLs, responses, logs or `localStorage`. Weak PINs (`111111`, `123456`, `654321`…) are refused. 5 wrong PINs per account lock confirmation for 5 minutes (`429`, `Retry-After`); concurrent wrong attempts are counted one by one under a per-account lock.
+
+**WebAuthn.** Verified on the server with Yubico's official [`webauthn-server-core` 2.10.1](https://developers.yubico.com/java-webauthn-server/JavaDoc/webauthn-server-core/2.10.1/): exact RP ID and origins from properties, `userVerification: required`, platform authenticator requested, challenge single use with 2-minute expiry, signature, owner account and signature counter checked. A successful assertion only yields a movement token for the operation stored with the challenge; the client never sends a "verified" flag, and no biometric data reaches the server. Attestation is not requested (`none`); trust comes from the PIN checked at registration.
+
+```properties
+nimbo.security.webauthn.rp-id=localhost
+nimbo.security.webauthn.origins=http://localhost:5173   # exact origin, port included
+```
+
+- Open the app at **http://localhost:5173** for biometrics (localhost over HTTP is a secure context). From **http://127.0.0.1** the browser refuses the `localhost` RP ID, so only the PIN is offered.
+- On a **real phone** this needs the app served over trusted HTTPS on a real domain, with `rp-id`/`origins` set to it — a future deployment, not part of this demo. Do not expose the simulator on the network.
+- **Not verified with physical biometrics.** Server verification is tested with a software authenticator that signs real P-256 assertions (`WebAuthnApiTest`); the browser side is tested with mocks. A separate headless Chromium QA run also registered a virtual platform authenticator and confirmed a simulated Pix through the live Vite proxy, verifying the payer balance. No real credential or physical biometric was used.
+
+| Method | Path | Body | Success |
+|---|---|---|---|
+| `GET` | `/accounts/{id}/security` | – | `200`, `pinConfigured`, `pinLocked`, `retryAfterSeconds`, `remainingAttempts`, `device{enabled, rpId, credentials}` |
+| `POST` | `/accounts/{id}/security/pin` | `{"pin","pinConfirmation"}` | `201` (once per account) |
+| `PUT` | `/accounts/{id}/security/pin` | `{"currentPin","newPin","newPinConfirmation"}` | `200` |
+| `POST` | `/accounts/{id}/security/pin/verification` | `{"pin"}` | `204` |
+| `POST` | `/accounts/{id}/security/authorizations` | `{"pin","operation":{…}}` | `201`, `{"token","expiresAt","method":"PIN"}` |
+| `POST` | `/accounts/{id}/security/webauthn/registration-options` | `{"pin"}` | `200`, `{requestId, publicKey}` |
+| `POST` | `/accounts/{id}/security/webauthn/registrations` | `{"requestId","credential"}` | `201` |
+| `POST` | `/accounts/{id}/security/webauthn/authentication-options` | `{"operation":{…}}` | `200`, `{requestId, publicKey}` |
+| `POST` | `/accounts/{id}/security/webauthn/authorizations` | `{"requestId","credential"}` | `201`, `{"token","expiresAt","method":"WEBAUTHN"}` |
+| `POST` | `/accounts/{id}/security/webauthn/credentials/removal` | `{"credentialId","pin"}` | `204` |
+
+`operation` is `{"type":"PIX","key","keyType","keyId","amountCents","description"}`, `{"type":"TRANSFER","toAccountId","amountCents"}` or `{"type":"WITHDRAWAL","amountCents"}`.
+
+```bash
+curl -s -X POST localhost:8080/accounts/$ALICE/security/pin -H 'Content-Type: application/json' \
+     -d '{"pin":"246810","pinConfirmation":"246810"}'
+TOKEN=$(curl -s -X POST localhost:8080/accounts/$ALICE/security/authorizations -H 'Content-Type: application/json' \
+     -d '{"pin":"246810","operation":{"type":"WITHDRAWAL","amountCents":2500}}' | sed 's/.*"token":"\([^"]*\)".*/\1/')
+curl -s -X POST localhost:8080/accounts/$ALICE/withdrawals -H 'Content-Type: application/json' \
+     -H "X-Nimbo-Authorization: $TOKEN" -d '{"amountCents": 2500}'
+```
+
 Outputs show a short processing animation while the request is pending; a blue wave and a smiling cloud appear only after a successful API response, and a red wave with the sad cloud appears for failure or uncertainty. Reduced-motion preferences are respected.
 
 ## API
@@ -107,10 +154,11 @@ curl -s -X POST localhost:8080/accounts/$ALICE/deposits \
 # {"transactionId":"…","type":"DEPOSIT","amountCents":10000,"balanceAfterCents":10000,
 #  "counterpartyAccountId":null,"timestamp":"2026-12-22T12:00:00.123Z"}
 
-curl -s -X POST localhost:8080/accounts/$ALICE/withdrawals \
+# Saídas exigem um token de confirmação (ver "Movement confirmation" acima).
+curl -s -X POST localhost:8080/accounts/$ALICE/withdrawals -H "X-Nimbo-Authorization: $TOKEN" \
      -H 'Content-Type: application/json' -d '{"amountCents": 2500}'
 
-curl -s -X POST localhost:8080/transfers -H 'Content-Type: application/json' \
+curl -s -X POST localhost:8080/transfers -H "X-Nimbo-Authorization: $TOKEN2" -H 'Content-Type: application/json' \
      -d "{\"fromAccountId\":\"$ALICE\",\"toAccountId\":\"$BOB\",\"amountCents\":3000}"
 # {"transactionId":"…","type":"TRANSFER_OUT","amountCents":3000,"balanceAfterCents":4500,
 #  "counterpartyAccountId":"<BOB>","timestamp":"…"}
@@ -171,12 +219,26 @@ curl -s -X POST localhost:8080/accounts/$BOB/withdrawals \
 | 422 | `INSUFFICIENT_FUNDS` | withdrawal/transfer larger than the balance |
 | 422 | `SELF_TRANSFER` | `fromAccountId` equals `toAccountId`, or the Pix key belongs to the payer |
 | 422 | `BALANCE_LIMIT_EXCEEDED` | the credited balance would exceed `2147483647` cents |
+| 401 | `AUTHORIZATION_REQUIRED` | withdrawal, transfer or Pix without `X-Nimbo-Authorization` |
+| 403 | `AUTHORIZATION_INVALID` / `_EXPIRED` / `_ALREADY_USED` / `_MISMATCH` | unknown, expired, reused token, or token issued for another operation |
+| 400 | `INVALID_PIN_FORMAT` / `WEAK_PIN` / `PIN_CONFIRMATION_MISMATCH` / `INVALID_OPERATION` | PIN not 6 digits, trivial PIN, confirmation differs, operation incomplete |
+| 403 | `PIN_INCORRECT` | wrong PIN; `remainingAttempts` in the body |
+| 409 | `PIN_NOT_CONFIGURED` / `PIN_ALREADY_CONFIGURED` | no PIN yet / PIN can only be created once |
+| 429 | `PIN_LOCKED` | too many wrong PINs; `retryAfterSeconds` and `Retry-After` |
+| 403 | `WEBAUTHN_FAILED` / `WEBAUTHN_CHALLENGE_INVALID` | device response not verified / challenge unknown, expired or used |
+| 409 | `WEBAUTHN_NOT_REGISTERED` / `WEBAUTHN_DISABLED` | no device registered / feature off |
 
 A refused request never changes any balance or statement.
 
 ## Tests
 
-`mvn test` runs 155 tests:
+`mvn test` runs 202 tests. Withdrawal, transfer and Pix fixtures go through the real confirmation (`TestAuth` registers the test PIN and requests a token per operation); only the deliberate "no authorization" cases skip it. Tests use 1 000 PBKDF2 iterations (`src/test/resources/config/application.properties`) for speed; same algorithm and code path.
+
+- `SecurityApiTest`: PIN create-once, format/weak/confirmation errors, change with current PIN, 5 failures → lock and unlock (controlled clock), lock per account, missing/invalid/expired/reused/tampered tokens (amount, destination, type, account, Pix `keyId` and description), refused operations leave balance and statement intact, PIN and token absent from responses and logs.
+- `WebAuthnApiTest`: a software P-256 authenticator registers and signs through the API; success authorizes only the operation in the challenge; wrong origin/port/scheme, wrong RP ID, missing UV, other key, other challenge, reused or expired challenge, non-increasing counter, another account's device and a bare `{"verified": true}` are all refused.
+- `PinAndTokenUnitTest`: salt/hash properties, stored iterations, weak-PIN rules, token randomness, expiry, single use and a 16-thread race per token.
+- `ConcurrentHttpTransfersTest` also sends the same token from 32 parallel requests (exactly one succeeds) and 40 parallel wrong PINs (exactly 4 `PIN_INCORRECT`, then `PIN_LOCKED`).
+
 
 - `AccountTest`: business rules of the domain class (successful operations, invalid amounts, insufficient funds, self-transfer, overflow, no partial effects, statement order).
 - `AccountConcurrencyTest`: thousands of operations from 32 threads at once: opposite-direction transfers (deadlock detection by timeout), racing withdrawals that must never overdraw, lost-update checks for deposits, and random transfers across six accounts with money-conservation and history-replay invariants.
@@ -188,7 +250,7 @@ A refused request never changes any balance or statement.
 ## Current limitations
 
 - **In-memory persistence.** All accounts and statements live in the JVM heap and are lost on restart. Statements grow without bound and there is no pagination. A real version would use a database with transactions (for example `SELECT … FOR UPDATE` row locks or optimistic versioning) and would store the statement as an append-only ledger table. The locking here only works inside one JVM, so running two instances would break consistency.
-- **No authentication or authorization.** Anyone who knows an account id can read its balance and statement, and can deposit, withdraw or transfer from it. Account ids are random UUIDs, but they are not credentials. Login, token-based auth (for example Spring Security with JWT/OAuth2) and ownership checks are still to do.
+- **No login.** Anyone who knows an account id can read its balance and statement and deposit into it. Money only leaves an account with a confirmation token (test PIN or registered device), but that is a per-operation check, not account authentication: no sessions, CSRF protection, rate limiting by IP or audit trail. Account ids are random UUIDs, but they are not credentials. Login, token-based auth (for example Spring Security with JWT/OAuth2) and ownership checks are still to do.
 - **No idempotency.** A retried `POST` (for example after a network timeout) executes again. Production APIs accept an `Idempotency-Key` header.
 - **Single currency, `int` cents.** The maximum balance is 2,147,483,647 cents (about R$ 21 million). Moving to `long` would raise the limit without changing the design.
 - No account closing, holder data, limits, fees or audit logging.

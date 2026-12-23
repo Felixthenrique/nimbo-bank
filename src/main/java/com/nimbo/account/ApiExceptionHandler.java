@@ -3,6 +3,7 @@ package com.nimbo.account;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -12,6 +13,7 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import com.nimbo.pix.PixException;
+import com.nimbo.security.AuthException;
 
 /**
  * Padroniza as respostas de erro da API no formato application/problem+json.
@@ -42,6 +44,18 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(PixException.class)
     ProblemDetail pix(PixException e) {
         return problem(e.getCode().status(), e.getCode().name(), e.getMessage());
+    }
+
+    // Confirmação de movimentação: 401 sem token, 403 token/PIN/aparelho recusado, 429 bloqueio.
+    @ExceptionHandler(AuthException.class)
+    ResponseEntity<ProblemDetail> auth(AuthException e) {
+        ProblemDetail body = problem(e.getCode().status(), e.getCode().name(), e.getMessage());
+        e.getProperties().forEach(body::setProperty);
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(e.getCode().status());
+        if (e.getProperties().get("retryAfterSeconds") instanceof Long seconds) {
+            response.header(HttpHeaders.RETRY_AFTER, Long.toString(seconds));
+        }
+        return response.contentType(MediaType.APPLICATION_PROBLEM_JSON).body(body);
     }
 
     // Retorna uma mensagem clara para JSON inválido ou valores fora do formato esperado.

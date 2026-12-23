@@ -11,13 +11,26 @@ import { PixPaste } from './screens/PixPaste';
 import { PixReceive } from './screens/PixReceive';
 import { PixScan } from './screens/PixScan';
 import { PixTransfer } from './screens/PixTransfer';
+import { Security } from './screens/Security';
 import { StatementView } from './screens/StatementView';
 import { Welcome } from './screens/Welcome';
 import type { PixCode } from './pixCode';
 import { saveAccount, type PixContact } from './storage';
 import { useStatement } from './useStatement';
 
-export type View = 'home' | 'statement' | 'deposit' | 'pix' | 'transfer' | 'keys' | 'scan' | 'paste' | 'receive' | 'menu' | 'profile';
+export type View =
+  | 'home'
+  | 'statement'
+  | 'deposit'
+  | 'pix'
+  | 'transfer'
+  | 'keys'
+  | 'scan'
+  | 'paste'
+  | 'receive'
+  | 'menu'
+  | 'profile'
+  | 'security';
 
 type TransferStart = { contact: PixContact } | { code: PixCode } | undefined;
 
@@ -101,7 +114,18 @@ export function App() {
     case 'menu':
       return mainPage(<Menu onBack={back} onOpen={open} />, 'menu');
     case 'profile':
-      return <Profile accountId={accountId} holderName={statement?.holderName} onBack={back} onSwitch={leaveAccount} onLogout={logout} />;
+      return (
+        <Profile
+          accountId={accountId}
+          holderName={statement?.holderName}
+          onBack={back}
+          onSwitch={leaveAccount}
+          onLogout={logout}
+          onSecurity={() => open('security')}
+        />
+      );
+    case 'security':
+      return <Security accountId={accountId} onBack={back} />;
     case 'keys':
       return <PixKeys accountId={accountId} onBack={back} />;
     case 'scan':

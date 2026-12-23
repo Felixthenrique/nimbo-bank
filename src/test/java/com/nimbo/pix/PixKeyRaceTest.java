@@ -24,6 +24,12 @@ import com.nimbo.account.AccountRepository;
 import com.nimbo.account.Transaction;
 import com.nimbo.pix.PixController.PixRecipient;
 import com.nimbo.pix.PixController.PixTransferRequest;
+import com.nimbo.security.MovementIntent.Kind;
+import com.nimbo.security.PinService;
+import com.nimbo.security.SecurityController;
+import com.nimbo.security.SecurityController.Operation;
+import com.nimbo.security.SecurityController.PinAuthorizationRequest;
+import com.nimbo.security.TestAuth;
 
 // A chave troca de dono sem parar enquanto Pix são confirmados: cada centavo precisa chegar
 // exatamente ao titular mostrado na consulta que gerou o keyId.
@@ -39,12 +45,19 @@ class PixKeyRaceTest {
     @Autowired
     AccountRepository accounts;
 
+    @Autowired
+    SecurityController security;
+
+    @Autowired
+    PinService pins;
+
     @Test
     void concurrentRemovalNeverSendsMoneyToAnotherHolder() throws Exception {
         Account payer = new Account(1_000_000, "Pagador Teste");
         Account bruna = new Account(0, "Bruna Teste");
         Account caio = new Account(0, "Caio Teste");
         List.of(payer, bruna, caio).forEach(accounts::save);
+        pins.register(payer.getAccountId(), TestAuth.PIN.toCharArray(), TestAuth.PIN.toCharArray());
         String email = "corrida." + UUID.randomUUID().toString().substring(0, 8) + "@nimbo.test";
         registry.register(bruna.getAccountId(), PixKeyType.EMAIL, email);
 
@@ -82,7 +95,11 @@ class PixKeyRaceTest {
                         continue; // Chave no intervalo entre remoção e recadastro.
                     }
                     try {
-                        Transaction tx = pix.transfer(payer.getAccountId(), new PixTransferRequest(
+                        // Cada Pix pede sua própria autorização com o PIN de teste, como o app.
+                        String token = security.authorizeWithPin(payer.getAccountId(), new PinAuthorizationRequest(
+                                TestAuth.PIN.toCharArray(), new Operation(Kind.PIX, 1, null, email, null,
+                                        recipient.keyId(), null))).token();
+                        Transaction tx = pix.transfer(payer.getAccountId(), token, new PixTransferRequest(
                                 email, null, recipient.keyId(), 1, null));
                         assertThat(tx.counterpartyName()).isEqualTo(recipient.holderName());
                         confirmedCents.computeIfAbsent(recipient.holderName(), name -> new AtomicInteger())

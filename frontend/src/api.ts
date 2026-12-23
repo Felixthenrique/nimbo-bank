@@ -61,6 +61,14 @@ export type ErrorKind =
   | 'pix_key_ambiguous'
   | 'pix_key_taken'
   | 'pix_key_limit'
+  // Confirmação de movimentação (PIN e aparelho).
+  | 'pin_incorrect'
+  | 'pin_locked'
+  | 'pin_not_configured'
+  | 'pin_invalid'
+  | 'authorization'
+  | 'device_failed'
+  | 'device_unavailable'
   | 'server';
 
 export class ApiError extends Error {
@@ -70,11 +78,48 @@ export class ApiError extends Error {
     // true quando não dá para saber se o servidor executou a operação.
     readonly uncertain = false,
     readonly detail = '',
+    // Tentativas restantes ou segundos de bloqueio, quando a API informa.
+    readonly info: { remainingAttempts?: number; retryAfterSeconds?: number } = {},
   ) {
     super(message);
     this.name = 'ApiError';
   }
 }
+
+/** Movimentação a confirmar. A autorização emitida vale só para este conteúdo exato. */
+export type MovementOperation =
+  | { type: 'PIX'; key: string; keyType?: PixKeyType; keyId: string; amountCents: number; description?: string }
+  | { type: 'TRANSFER'; toAccountId: string; amountCents: number }
+  | { type: 'WITHDRAWAL'; amountCents: number };
+
+export interface DeviceCredential {
+  credentialId: string;
+  createdAt: string;
+}
+
+export interface SecurityStatus {
+  pinConfigured: boolean;
+  pinLocked: boolean;
+  retryAfterSeconds: number | null;
+  remainingAttempts: number;
+  device: { enabled: boolean; rpId: string; credentials: DeviceCredential[] };
+}
+
+export interface Authorization {
+  token: string;
+  expiresAt: string;
+  method: 'PIN' | 'WEBAUTHN';
+}
+
+/** Opções do WebAuthn geradas pelo servidor (JSON, binários em base64url). */
+export interface DeviceOptions {
+  requestId: string;
+  publicKey: Record<string, unknown>;
+  expiresAt: string;
+}
+
+// Header que leva o token de autorização nas rotas que tiram dinheiro da conta.
+export const AUTH_HEADER = 'X-Nimbo-Authorization';
 
 // Todas as chamadas passam pelo proxy do Vite (/api -> localhost:8080).
 const BASE = '/api';
@@ -86,13 +131,17 @@ export function isUuid(value: string): boolean {
   return UUID_RE.test(value.trim());
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, token?: string): Promise<T> {
   const mutation = (init.method ?? 'GET') !== 'GET';
+  const headers: Record<string, string> = {};
+  if (init.body) headers['Content-Type'] = 'application/json';
+  // O token vai só no header, nunca na URL, e não é guardado em lugar nenhum.
+  if (token) headers[AUTH_HEADER] = token;
   let res: Response;
   try {
     res = await fetch(BASE + path, {
       ...init,
-      headers: init.body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: Object.keys(headers).length ? headers : undefined,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch {
@@ -160,6 +209,46 @@ function toApiError(status: number, body: unknown, mutation: boolean): ApiError 
       return new ApiError('pix_key_limit', 'Cada conta pode ter no máximo 5 chaves Pix.', false, detail);
     case 'INVALID_DESCRIPTION':
       return new ApiError('invalid', 'A descrição precisa ter até 140 caracteres, sem quebras de linha.', false, detail);
+    case 'PIN_INCORRECT': {
+      const left = numberProp(body, 'remainingAttempts');
+      const tail = left === undefined ? '' : left === 1 ? ' Resta 1 tentativa.' : ` Restam ${left} tentativas.`;
+      return new ApiError('pin_incorrect', `PIN incorreto.${tail}`, false, detail, { remainingAttempts: left });
+    }
+    case 'PIN_LOCKED': {
+      const seconds = numberProp(body, 'retryAfterSeconds');
+      return new ApiError(
+        'pin_locked',
+        `Muitas tentativas erradas. Por segurança, a confirmação está bloqueada${waitText(seconds)}.`,
+        false,
+        detail,
+        { retryAfterSeconds: seconds },
+      );
+    }
+    case 'PIN_NOT_CONFIGURED':
+      return new ApiError('pin_not_configured', 'Cadastre o PIN de movimentação antes de confirmar.', false, detail);
+    case 'PIN_ALREADY_CONFIGURED':
+      return new ApiError('pin_invalid', 'Esta conta já tem um PIN. Para trocar, informe o PIN atual.', false, detail);
+    case 'INVALID_PIN_FORMAT':
+      return new ApiError('pin_invalid', 'O PIN precisa ter exatamente 6 dígitos.', false, detail);
+    case 'WEAK_PIN':
+      return new ApiError('pin_invalid', 'Evite dígitos repetidos (111111) e sequências (123456, 654321).', false, detail);
+    case 'PIN_CONFIRMATION_MISMATCH':
+      return new ApiError('pin_invalid', 'Os dois PINs digitados não são iguais.', false, detail);
+    // A autorização não serviu: o servidor recusou antes de mexer no saldo.
+    case 'AUTHORIZATION_REQUIRED':
+    case 'AUTHORIZATION_INVALID':
+    case 'AUTHORIZATION_MISMATCH':
+      return new ApiError('authorization', 'A confirmação não vale para esta operação. Nada foi enviado. Confirme de novo.', false, detail);
+    case 'AUTHORIZATION_EXPIRED':
+      return new ApiError('authorization', 'A confirmação expirou. Nada foi enviado. Confirme de novo.', false, detail);
+    case 'AUTHORIZATION_ALREADY_USED':
+      return new ApiError('authorization', 'Essa confirmação já foi usada. Nada foi enviado de novo.', false, detail);
+    case 'WEBAUTHN_FAILED':
+    case 'WEBAUTHN_CHALLENGE_INVALID':
+      return new ApiError('device_failed', 'Não foi possível confirmar com o aparelho. Use o PIN.', false, detail);
+    case 'WEBAUTHN_NOT_REGISTERED':
+    case 'WEBAUTHN_DISABLED':
+      return new ApiError('device_unavailable', 'A biometria do aparelho não está disponível para esta conta. Use o PIN.', false, detail);
   }
   if (status === 404) {
     return new ApiError('not_found', 'Conta não encontrada.', false, detail);
@@ -174,6 +263,67 @@ function toApiError(status: number, body: unknown, mutation: boolean): ApiError 
     mutation,
     detail,
   );
+}
+
+function numberProp(body: unknown, name: string): number | undefined {
+  if (typeof body !== 'object' || !body || !(name in body)) return undefined;
+  const value = (body as Record<string, unknown>)[name];
+  return typeof value === 'number' ? value : undefined;
+}
+
+function waitText(seconds?: number): string {
+  if (!seconds) return '';
+  if (seconds < 60) return ` por ${seconds} s`;
+  const minutes = Math.ceil(seconds / 60);
+  return ` por cerca de ${minutes} min`;
+}
+
+// Segurança: PIN de movimentação e aparelho (WebAuthn). O PIN só vai no corpo JSON.
+
+export function getSecurity(accountId: string): Promise<SecurityStatus> {
+  return request<SecurityStatus>(`/accounts/${accountId}/security`);
+}
+
+export function createPin(accountId: string, pin: string, pinConfirmation: string): Promise<SecurityStatus> {
+  return post<SecurityStatus>(`/accounts/${accountId}/security/pin`, { pin, pinConfirmation });
+}
+
+export function changePin(
+  accountId: string,
+  currentPin: string,
+  newPin: string,
+  newPinConfirmation: string,
+): Promise<SecurityStatus> {
+  return request<SecurityStatus>(`/accounts/${accountId}/security/pin`, {
+    method: 'PUT',
+    body: JSON.stringify({ currentPin, newPin, newPinConfirmation }),
+  });
+}
+
+/** Confere o PIN e recebe um token que vale só para esta movimentação, uma vez. */
+export function authorizeWithPin(accountId: string, pin: string, operation: MovementOperation): Promise<Authorization> {
+  return post<Authorization>(`/accounts/${accountId}/security/authorizations`, { pin, operation });
+}
+
+export function deviceRegistrationOptions(accountId: string, pin: string): Promise<DeviceOptions> {
+  return post<DeviceOptions>(`/accounts/${accountId}/security/webauthn/registration-options`, { pin });
+}
+
+export function registerDevice(accountId: string, requestId: string, credential: unknown): Promise<DeviceCredential> {
+  return post<DeviceCredential>(`/accounts/${accountId}/security/webauthn/registrations`, { requestId, credential });
+}
+
+export function deviceAuthenticationOptions(accountId: string, operation: MovementOperation): Promise<DeviceOptions> {
+  return post<DeviceOptions>(`/accounts/${accountId}/security/webauthn/authentication-options`, { operation });
+}
+
+/** O servidor confere a assinatura do aparelho e só então emite a autorização. */
+export function authorizeWithDevice(accountId: string, requestId: string, credential: unknown): Promise<Authorization> {
+  return post<Authorization>(`/accounts/${accountId}/security/webauthn/authorizations`, { requestId, credential });
+}
+
+export function removeDevice(accountId: string, credentialId: string, pin: string): Promise<void> {
+  return post<void>(`/accounts/${accountId}/security/webauthn/credentials/removal`, { credentialId, pin });
 }
 
 export function listPixKeys(accountId: string): Promise<PixKey[]> {
@@ -200,20 +350,24 @@ export function lookupPixRecipient(accountId: string, key: string, type?: PixKey
   return request<PixRecipient>(`/accounts/${accountId}/pix/recipient?${params}`);
 }
 
-/** Envia o Pix para o registro consultado; o keyId vem de lookupPixRecipient. */
+/**
+ * Envia o Pix para o registro consultado; o keyId vem de lookupPixRecipient. O token vem da
+ * confirmação (PIN ou aparelho) para exatamente estes dados.
+ */
 export function sendPix(
   accountId: string,
   pix: { key: string; keyType?: PixKeyType; keyId: string; amountCents: number; description?: string },
+  token: string,
 ): Promise<Transaction> {
-  return post<Transaction>(`/accounts/${accountId}/pix/transfers`, pix);
+  return post<Transaction>(`/accounts/${accountId}/pix/transfers`, pix, token);
 }
 
 export function createDemoRecipient(): Promise<DemoRecipient> {
   return post<DemoRecipient>('/pix/demo-recipients');
 }
 
-function post<T>(path: string, body?: unknown): Promise<T> {
-  return request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
+function post<T>(path: string, body?: unknown, token?: string): Promise<T> {
+  return request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }, token);
 }
 
 export function createAccount(): Promise<string> {
@@ -232,13 +386,19 @@ export function deposit(accountId: string, amountCents: number): Promise<Transac
   return post<Transaction>(`/accounts/${accountId}/deposits`, { amountCents });
 }
 
-export function withdraw(accountId: string, amountCents: number): Promise<Transaction> {
-  return post<Transaction>(`/accounts/${accountId}/withdrawals`, { amountCents });
+// Saque e transferência por ID também exigem a autorização (rotas legadas, sem tela no app).
+export function withdraw(accountId: string, amountCents: number, token: string): Promise<Transaction> {
+  return post<Transaction>(`/accounts/${accountId}/withdrawals`, { amountCents }, token);
 }
 
-export async function transfer(fromAccountId: string, toAccountId: string, amountCents: number): Promise<Transaction> {
+export async function transfer(
+  fromAccountId: string,
+  toAccountId: string,
+  amountCents: number,
+  token: string,
+): Promise<Transaction> {
   try {
-    return await post<Transaction>('/transfers', { fromAccountId, toAccountId, amountCents });
+    return await post<Transaction>('/transfers', { fromAccountId, toAccountId, amountCents }, token);
   } catch (e) {
     // O 404 vale para as duas contas; o detalhe traz o ID que faltou.
     if (e instanceof ApiError && e.kind === 'not_found' && e.detail.includes(toAccountId.toLowerCase())) {

@@ -23,6 +23,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 import com.jayway.jsonpath.JsonPath;
+import com.nimbo.security.TestAuth;
 
 // Testa o Pix simulado pela API: chaves, consulta do destinatário, transferência e extrato.
 // Cada teste usa valores próprios porque o contexto Spring (e o cadastro em memória) é compartilhado.
@@ -500,8 +501,9 @@ class PixApiTest {
         return id;
     }
 
+    // O Pix passa pela confirmação real: PIN de teste e um token pedido para o mesmo conteúdo.
     private ResultActions postJson(String path, String json) throws Exception {
-        return mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(json));
+        return TestAuth.postAuthorized(mvc, path, json);
     }
 
     private static String tag() {

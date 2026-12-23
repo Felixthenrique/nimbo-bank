@@ -1486,3 +1486,18 @@ button.icon-btn:hover:not(:disabled) {
   .mascot--focused, .processing-dots i, .result--success::before, .result--failure::before { animation: none !important; }
   .result--success::before, .result--failure::before { opacity: .4; }
 }
+
+/* Confirmação com PIN e Segurança */
+.pin-input { font-size: 1.375rem; letter-spacing: .5em; text-align: center; font-variant-numeric: tabular-nums; }
+.pin-dots { display: flex; justify-content: center; gap: 10px; }
+.pin-dots i { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--fog-deep); }
+.pin-dots i.is-filled { background: var(--night); border-color: var(--night); }
+.confirm-summary { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.device-option .btn { gap: 8px; }
+.security-state { display: flex; align-items: center; gap: 8px; color: var(--green); font-weight: 600; }
+.device-list { display: flex; flex-direction: column; }
+.device-list li {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 0; border-top: 1px solid var(--line);
+}
+.device-list li > span { display: flex; flex-direction: column; }
