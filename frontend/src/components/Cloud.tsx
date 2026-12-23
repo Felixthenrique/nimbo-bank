@@ -20,7 +20,31 @@ export function Logo({ size = 32 }: { size?: number }) {
   );
 }
 
-export type Mood = 'calm' | 'happy' | 'sad' | 'busy';
+/** Nuvem decorativa e discreta, usada no fundo do cartão de saldo. */
+export function CloudMark({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="7 7 50 35" aria-hidden="true" focusable="false">
+      <CloudShape fill="currentColor" />
+    </svg>
+  );
+}
+
+// A nuvem de olhos fechados guarda o saldo até o usuário decidir mostrá-lo.
+export function HiddenBalance({ size = 60 }: { size?: number }) {
+  return (
+    <span role="img" aria-label="Saldo oculto" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <span aria-hidden="true">R$</span>
+      <svg width={size} height={size * 0.72} viewBox="5 1 54 46" aria-hidden="true">
+        <CloudShape className="mascot__body" />
+        <g className="mascot__face" fill="none" strokeWidth="2" strokeLinecap="round">
+          <path d="M23.5 27q2.5 3 5 0M33.5 27q2.5 3 5 0M28.5 33q2.5 2 5 0" />
+        </g>
+      </svg>
+    </span>
+  );
+}
+
+export type Mood = 'calm' | 'happy' | 'sad' | 'busy' | 'focused';
 
 const faces: Record<Mood, ReactNode> = {
   calm: (
@@ -41,6 +65,15 @@ const faces: Record<Mood, ReactNode> = {
       <circle cx="26" cy="28.5" r="1.6" />
       <circle cx="36" cy="28.5" r="1.6" />
       <path d="M27.5 35q3.5-3 7 0" />
+    </>
+  ),
+
+  focused: (
+    <>
+      <path d="M23 24.5l5 2M39 24.5l-5 2" />
+      <circle cx="26" cy="29" r="1.45" />
+      <circle cx="36" cy="29" r="1.45" />
+      <path d="M28.5 34h5" />
     </>
   ),
   busy: (

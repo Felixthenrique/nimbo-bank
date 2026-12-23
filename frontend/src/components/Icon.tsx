@@ -1,7 +1,8 @@
 import {
   ArrowDownToLine, ArrowUpToLine, ArrowLeftRight, ReceiptText, ChevronLeft,
   RefreshCw, Copy, Plus, Check, KeyRound, Trash2, Search, Shuffle, Mail,
-  IdCard, Smartphone,
+  IdCard, Smartphone, Eye, EyeOff, QrCode, ScanQrCode, ClipboardPaste, CreditCard,
+  Cloud, House, LayoutGrid, Pencil, ShieldCheck, LogOut, CircleX, HandCoins, Camera, CameraOff, ImageUp, Download, Send, ChevronRight,
 } from 'lucide-react';
 
 const icons = {
@@ -21,6 +22,26 @@ const icons = {
   email: Mail,
   cpf: IdCard,
   phone: Smartphone,
+  show: Eye,
+  hide: EyeOff,
+  qr: QrCode,
+  scan: ScanQrCode,
+  paste: ClipboardPaste,
+  card: CreditCard,
+  reserve: Cloud,
+  home: House,
+  menu: LayoutGrid,
+  edit: Pencil,
+  shield: ShieldCheck,
+  logout: LogOut,
+  closeAccount: CircleX,
+  loan: HandCoins,
+  camera: Camera,
+  cameraOff: CameraOff,
+  image: ImageUp,
+  download: Download,
+  send: Send,
+  next: ChevronRight,
 };
 
 export type IconName = keyof typeof icons | 'pix';

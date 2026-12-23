@@ -15,9 +15,29 @@ import {
   transfer,
   withdraw,
 } from './api';
+import QRCode from 'qrcode';
 import { filterTransactions, normalizeText, toDateInput } from './history';
 import { parseBRL } from './money';
 import { parsePixKey } from './pix';
+import { encodePixCode, parsePixCode } from './pixCode';
+import { decodeQrPixels } from './qrImage';
+import { receiveKey } from './screens/PixReceive';
+
+/** Desenha o QR em pixels RGBA, com margem, para ler de volta com o jsQR. */
+function qrPixels(text: string, scale = 4, margin = 4) {
+  const { modules } = QRCode.create(text, { errorCorrectionLevel: 'M' });
+  const side = (modules.size + margin * 2) * scale;
+  const data = new Uint8ClampedArray(side * side * 4).fill(255);
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      const row = Math.floor(y / scale) - margin;
+      const col = Math.floor(x / scale) - margin;
+      if (row < 0 || col < 0 || row >= modules.size || col >= modules.size || !modules.get(row, col)) continue;
+      data.fill(0, (y * side + x) * 4, (y * side + x) * 4 + 3);
+    }
+  }
+  return { data, side };
+}
 
 // Roda só com `npm run test:integration`, com a API (8080) e o Vite (5173) no ar.
 // Usa o cliente real do app e passa pelo proxy /api, como o navegador.
@@ -198,5 +218,63 @@ describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
     await sendPix(me, { key: email, keyId: fresh.keyId, amountCents: 100 });
     expect(await getBalance(second)).toBe(100);
     expect(await getBalance(first)).toBe(0);
+  });
+
+  it('QR Code do Nimbo: gera, lê dos pixels, confere o keyId atual e paga; código antigo deixa de valer', async () => {
+    const payer = await createAccount();
+    const receiver = await createAccount();
+    await deposit(payer, 5000);
+    const email = `qr.${crypto.randomUUID().slice(0, 8)}@nimbo.test`;
+    await registerPixKey(receiver, email);
+    const [key] = await listPixKeys(receiver);
+
+    // Como na tela Gerar QR Code: chave cadastrada, valor com centavos.
+    const text = encodePixCode({ keyType: key.type, key: key.value, keyId: key.keyId, amountCents: 1999 });
+    const { data, side } = qrPixels(text);
+    const parsed = parsePixCode(decodeQrPixels(data, side, side)!);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    // Como no pagamento: consulta atual, compara o keyId e só então envia.
+    const found = await lookupPixRecipient(payer, parsed.code.key, parsed.code.keyType);
+    expect(found.keyId).toBe(parsed.code.keyId);
+    expect(found.holderName).toBe((await getStatement(receiver)).holderName);
+    const tx = await sendPix(payer, {
+      key: found.key,
+      keyType: found.keyType,
+      keyId: found.keyId,
+      amountCents: parsed.code.amountCents!,
+    });
+    expect(tx.balanceAfterCents).toBe(3001);
+    expect(await getBalance(receiver)).toBe(1999);
+
+    // Recadastro da mesma chave: o código antigo não bate mais com a consulta nem com o envio.
+    await removePixKey(receiver, key.keyId);
+    await registerPixKey(receiver, email);
+    const again = await lookupPixRecipient(payer, email);
+    expect(again.keyId).not.toBe(parsed.code.keyId);
+    const stale = { key: email, keyId: parsed.code.keyId, amountCents: 1 };
+    expect((await rejected(sendPix(payer, stale))).kind).toBe('pix_key_changed');
+    expect(await getBalance(payer)).toBe(3001);
+  });
+
+  it('Gerar QR Code: escolhe a chave sozinho e só cria uma aleatória quando não há nenhuma', async () => {
+    // Conta sem chaves: cria uma aleatória, e a próxima geração reaproveita a mesma.
+    const empty = await createAccount();
+    const created = await receiveKey(empty);
+    expect(created.type).toBe('RANDOM');
+    expect((await receiveKey(empty)).keyId).toBe(created.keyId);
+    expect(await listPixKeys(empty)).toHaveLength(1);
+
+    // Conta com e-mail: usa o e-mail; depois de ganhar uma aleatória, passa a preferi-la.
+    const withEmail = await createAccount();
+    const email = await registerPixKey(withEmail, `auto.${crypto.randomUUID().slice(0, 8)}@nimbo.test`);
+    expect((await receiveKey(withEmail)).keyId).toBe(email.keyId);
+    const random = await createRandomPixKey(withEmail);
+    expect((await receiveKey(withEmail)).keyId).toBe(random.keyId);
+    expect(await listPixKeys(withEmail)).toHaveLength(2);
+    // Nada disso movimenta saldo.
+    expect(await getBalance(empty)).toBe(0);
+    expect(await getBalance(withEmail)).toBe(0);
   });
 });

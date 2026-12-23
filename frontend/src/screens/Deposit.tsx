@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { deposit, type ApiError, type Transaction } from '../api';
 import { AmountField } from '../components/AmountField';
-import { FailureScreen, SuccessScreen, type ExitTo } from '../components/Result';
+import { FailureScreen, SuccessScreen, ProcessingScreen, finishProcessing, type ExitTo } from '../components/Result';
 import { Icon } from '../components/Icon';
 import { MAX_CENTS, checkAmount, formatAmount, formatBRL, parseBRL } from '../money';
 import { formatDateTime } from '../format';
@@ -46,11 +46,13 @@ export function Deposit({ accountId, balanceCents, onSettled, onExit }: Props) {
     if (inFlight.current || cents === null) return;
     inFlight.current = true;
     setSending(true);
+    const startedAt = performance.now();
     try {
       setResult({ tx: await deposit(accountId, cents) });
     } catch (e) {
       setResult({ error: asApiError(e) });
     } finally {
+      await finishProcessing(startedAt);
       setSending(false);
       setStep('done');
       // Mesmo após erro o saldo pode ter mudado (por exemplo, em outra aba).
@@ -63,6 +65,8 @@ export function Deposit({ accountId, balanceCents, onSettled, onExit }: Props) {
     setResult(null);
     setStep('form');
   }
+
+  if (sending) return <ProcessingScreen title="Processando crédito de teste" />;
 
   if (step === 'done' && result) {
     return 'tx' in result ? (

@@ -11,6 +11,24 @@ export interface DetailRow {
   mono?: boolean;
 }
 
+// A animação tem uma duração mínima, mas nunca decide o resultado da operação.
+const MIN_PROCESSING_MS = 750;
+export async function finishProcessing(startedAt: number) {
+  const remaining = MIN_PROCESSING_MS - (performance.now() - startedAt);
+  if (remaining > 0) await new Promise<void>((resolve) => setTimeout(resolve, remaining));
+}
+
+export function ProcessingScreen({ title }: { title: string }) {
+  return (
+    <main className="screen result processing-screen" aria-busy="true" role="status">
+      <Mascot mood="focused" size={120} />
+      <h1 className="result__title">{title}</h1>
+      <p className="muted">Aguarde a confirmação da operação.</p>
+      <span className="processing-dots" aria-hidden="true"><i/><i/><i/></span>
+    </main>
+  );
+}
+
 /** Tela de operação concluída, com os dados devolvidos pela API. */
 export function SuccessScreen({
   title,
@@ -24,7 +42,7 @@ export function SuccessScreen({
   onExit: (to: ExitTo) => void;
 }) {
   return (
-    <main className="screen result">
+    <main className="screen result result--success">
       <Mascot mood="happy" size={104} />
       <h1 className="result__title result__title--ok">{title}</h1>
       <strong className="result__amount">{formatBRL(amountCents)}</strong>
@@ -66,7 +84,7 @@ export function FailureScreen({
     : (message ?? error.message);
 
   return (
-    <main className="screen result">
+    <main className="screen result result--failure">
       <Mascot mood="sad" size={104} />
       <h1 className="result__title">
         {error.uncertain ? 'Não sabemos se a operação foi concluída' : 'Operação não concluída'}

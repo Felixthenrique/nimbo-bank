@@ -1,21 +1,37 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { ExitTo } from './components/Result';
 import { Home } from './screens/Home';
+import { BottomNav, type MainTab } from './components/BottomNav';
+import { Menu } from './screens/Menu';
+import { Profile } from './screens/Profile';
 import { Deposit } from './screens/Deposit';
+import { PixHub } from './screens/PixHub';
 import { PixKeys } from './screens/PixKeys';
+import { PixPaste } from './screens/PixPaste';
+import { PixReceive } from './screens/PixReceive';
+import { PixScan } from './screens/PixScan';
 import { PixTransfer } from './screens/PixTransfer';
 import { StatementView } from './screens/StatementView';
 import { Welcome } from './screens/Welcome';
-import { saveAccount } from './storage';
+import type { PixCode } from './pixCode';
+import { saveAccount, type PixContact } from './storage';
 import { useStatement } from './useStatement';
 
-export type View = 'home' | 'statement' | 'deposit' | 'transfer' | 'keys';
+export type View = 'home' | 'statement' | 'deposit' | 'pix' | 'transfer' | 'keys' | 'scan' | 'paste' | 'receive' | 'menu' | 'profile';
+
+type TransferStart = { contact: PixContact } | { code: PixCode } | undefined;
 
 export function App() {
   // Sempre começa na tela de entrada: o usuário escolhe usar a conta de teste.
   const [accountId, setAccountId] = useState<string | null>(null);
-  const [view, setView] = useState<View>('home');
+  // Pilha de telas: o voltar sempre leva à tela de onde o usuário veio.
+  const [stack, setStack] = useState<View[]>(['home']);
+  const [transferStart, setTransferStart] = useState<TransferStart>(undefined);
+  // Muda a cada nova transferência para montar o fluxo do zero.
+  const [transferRun, setTransferRun] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const { statement, error, loading, updatedAt, refresh } = useStatement(accountId);
+  const view = stack[stack.length - 1];
 
   // A API perde as contas ao reiniciar; nesse caso voltamos à entrada explicando o motivo.
   useEffect(() => {
@@ -31,42 +47,90 @@ export function App() {
     window.scrollTo(0, 0);
   }, [view, accountId]);
 
+  const open = (next: View) => setStack((s) => [...s, next]);
+  const back = () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
+  const exit = (to: ExitTo) => setStack(to === 'home' ? ['home'] : ['home', 'statement']);
+
+  // Os atalhos principais não acumulam telas na pilha.
+  function navigateTab(tab: MainTab) {
+    setStack(tab === 'home' ? ['home'] : ['home', tab]);
+  }
+
+  function leaveAccount() {
+    setAccountId(null);
+    setNotice(null);
+  }
+
+  function logout() {
+    saveAccount(null);
+    leaveAccount();
+  }
+
+  function mainPage(content: ReactNode, active: MainTab) {
+    return <div className="app-shell">{content}<BottomNav active={active} onNavigate={navigateTab} /></div>;
+  }
+
+  function startTransfer(start?: TransferStart) {
+    setTransferStart(start);
+    setTransferRun((n) => n + 1);
+    open('transfer');
+  }
+
   function enter(id: string, message?: string) {
     saveAccount(id);
     setNotice(message ?? null);
     setAccountId(id);
-    setView('home');
+    setStack(['home']);
   }
 
   if (!accountId) return <Welcome notice={notice} onEnter={enter} />;
 
-  if (view === 'statement') {
-    return (
-      <StatementView
-        statement={statement}
-        error={error}
-        loading={loading}
-        onRefresh={refresh}
-        onBack={() => setView('home')}
-      />
-    );
+  switch (view) {
+    case 'statement':
+      return mainPage(<StatementView statement={statement} error={error} loading={loading} onRefresh={refresh} onBack={back} />, 'statement');
+    case 'pix':
+      return mainPage(
+        <PixHub
+          balanceCents={statement?.balanceCents}
+          onBack={back}
+          onOpen={open}
+          onPickContact={(contact) => startTransfer({ contact })}
+          onNewTransfer={() => startTransfer()}
+        />, 'pix'
+      );
+    case 'menu':
+      return mainPage(<Menu onBack={back} onOpen={open} />, 'menu');
+    case 'profile':
+      return <Profile accountId={accountId} holderName={statement?.holderName} onBack={back} onSwitch={leaveAccount} onLogout={logout} />;
+    case 'keys':
+      return <PixKeys accountId={accountId} onBack={back} />;
+    case 'scan':
+      return <PixScan onBack={back} onCode={(code) => startTransfer({ code })} onPaste={() => open('paste')} />;
+    case 'paste':
+      return <PixPaste onBack={back} onCode={(code) => startTransfer({ code })} />;
+    case 'receive':
+      return <PixReceive accountId={accountId} onBack={back} />;
   }
 
-  if (view === 'keys') return <PixKeys accountId={accountId} onBack={() => setView('home')} />;
-
   if (view === 'deposit' && statement) {
-    return (
-      <Deposit accountId={accountId} balanceCents={statement.balanceCents} onSettled={refresh} onExit={setView} />
-    );
+    return <Deposit accountId={accountId} balanceCents={statement.balanceCents} onSettled={refresh} onExit={exit} />;
   }
 
   if (view === 'transfer' && statement) {
     return (
-      <PixTransfer accountId={accountId} balanceCents={statement.balanceCents} onSettled={refresh} onExit={setView} />
+      <PixTransfer
+        key={transferRun}
+        accountId={accountId}
+        balanceCents={statement.balanceCents}
+        onSettled={refresh}
+        onExit={exit}
+        onBack={back}
+        start={transferStart}
+      />
     );
   }
 
-  return (
+  return mainPage(
     <>
       {notice && (
         <div className="toast" role="status">
@@ -83,12 +147,9 @@ export function App() {
         loading={loading}
         updatedAt={updatedAt}
         onRefresh={refresh}
-        onNavigate={setView}
-        onLeave={() => {
-          setAccountId(null);
-          setNotice(null);
-        }}
+        onNavigate={(target) => (target === 'transfer' ? startTransfer() : open(target))}
+        onProfile={() => open('profile')}
       />
-    </>
+    </>, 'home'
   );
 }

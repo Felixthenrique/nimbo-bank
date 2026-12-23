@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   createDemoRecipient,
   lookupPixRecipient,
@@ -8,12 +8,15 @@ import {
   type Transaction,
 } from '../api';
 import { AmountField } from '../components/AmountField';
-import { FailureScreen, SuccessScreen, type ExitTo } from '../components/Result';
+import { Mascot } from '../components/Cloud';
+import { FailureScreen, SuccessScreen, ProcessingScreen, finishProcessing, type ExitTo } from '../components/Result';
 import { Icon } from '../components/Icon';
 import { KeyInput, confirmedType } from '../components/KeyInput';
+import { TopBar } from '../components/TopBar';
 import { checkAmount, formatAmount, formatBRL, parseBRL } from '../money';
 import { formatDateTime } from '../format';
 import { MAX_DESCRIPTION, formatPixKey, keyTypeLabel, parsePixKey, type PixKeyType } from '../pix';
+import type { PixCode } from '../pixCode';
 import { savedContacts, saveContacts, type PixContact } from '../storage';
 import { asApiError } from '../useStatement';
 
@@ -22,13 +25,22 @@ interface Props {
   balanceCents: number;
   onSettled: () => void;
   onExit: (to: ExitTo) => void;
+  // Volta para a tela de origem (área Pix, leitor). Sem ele, volta ao início.
+  onBack?: () => void;
+  // Ponto de partida: um destinatário de exemplo ou um código do Nimbo já validado.
+  start?: { contact: PixContact } | { code: PixCode };
 }
+
+// O keyId do código não bate com o cadastro atual: a chave foi removida ou recadastrada.
+const STALE_CODE =
+  'Esse código não vale mais: a chave foi removida ou recadastrada depois que ele foi gerado. Nada foi enviado. Peça um novo código a quem vai receber.';
 
 type Step = 'key' | 'amount' | 'review' | 'done';
 type Result = { tx: Transaction } | { error: ApiError };
 
 /** Pix simulado: encontra o destinatário pela chave, confere os dados e só então envia. */
-export function PixTransfer({ accountId, balanceCents, onSettled, onExit }: Props) {
+export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack, start }: Props) {
+  const code = start && 'code' in start ? start.code : null;
   const [step, setStep] = useState<Step>('key');
   const [keyText, setKeyText] = useState('');
   const [chosenType, setChosenType] = useState<PixKeyType | null>(null);
@@ -42,6 +54,8 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit }: Prop
   const [result, setResult] = useState<Result | null>(null);
   const inFlight = useRef(false);
   const [contacts, setContacts] = useState(savedContacts);
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const started = useRef(false);
 
   function updateContacts(next: PixContact[]) {
     saveContacts(next);
@@ -78,6 +92,37 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit }: Prop
     }
   }
 
+  // Com código, o destinatário vem da consulta atual na API e precisa ser o mesmo cadastro do código.
+  async function lookupCode(code: PixCode) {
+    setLooking(true);
+    setCodeError(null);
+    try {
+      const found = await lookupPixRecipient(accountId, code.key, code.keyType);
+      if (found.keyId !== code.keyId || found.key !== code.key || found.keyType !== code.keyType) {
+        setCodeError(STALE_CODE);
+        return;
+      }
+      setRecipient(found);
+      if (code.amountCents !== null) setAmountText(formatAmount(code.amountCents));
+      setStep('amount');
+    } catch (e) {
+      const error = asApiError(e);
+      if (error.kind === 'self_transfer') setCodeError('Esse código é de uma chave da sua própria conta.');
+      else if (error.kind === 'pix_key_not_found') setCodeError(STALE_CODE);
+      else setCodeError(error.message);
+    } finally {
+      setLooking(false);
+    }
+  }
+
+  // O ponto de partida roda uma única vez, mesmo com o StrictMode montando duas vezes.
+  useEffect(() => {
+    if (started.current || !start) return;
+    started.current = true;
+    if ('code' in start) void lookupCode(start.code);
+    else pickContact(start.contact);
+  }, []);
+
   function submitKey(event: FormEvent) {
     event.preventDefault();
     void lookup(keyText, confirmedType(keyText, chosenType));
@@ -101,6 +146,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit }: Prop
     if (inFlight.current || cents === null || !recipient) return;
     inFlight.current = true;
     setSending(true);
+    const startedAt = performance.now();
     try {
       // O keyId amarra a confirmação ao registro consultado; se a chave mudou, o servidor recusa.
       const tx = await sendPix(accountId, {
@@ -114,6 +160,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit }: Prop
     } catch (e) {
       setResult({ error: asApiError(e) });
     } finally {
+      await finishProcessing(startedAt);
       setSending(false);
       setStep('done');
       onSettled();
@@ -126,10 +173,13 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit }: Prop
     const lostKey = kind === 'pix_key_not_found' || kind === 'pix_key_changed';
     setResult(null);
     // Chave sumiu ou mudou de registro: descarta o destinatário antigo e volta à busca,
-    // mantendo a chave digitada, o valor e a descrição.
+    // mantendo a chave digitada, o valor e a descrição. Com código, ele deixa de valer.
     if (lostKey) setRecipient(null);
+    if (lostKey && code) setCodeError(STALE_CODE);
     setStep(lostKey ? 'key' : 'amount');
   }
+
+  if (sending) return <ProcessingScreen title="Enviando Pix" />;
 
   if (step === 'done' && result) {
     if ('error' in result) {
@@ -159,24 +209,43 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit }: Prop
     );
   }
 
+  const leave = onBack ?? (() => onExit('home'));
   const back = () => {
     if (step === 'review') setStep('amount');
-    else if (step === 'amount') setStep('key');
-    else onExit('home');
+    else if (step === 'amount' && !code) setStep('key');
+    else leave();
   };
-  const title = step === 'review' ? 'Revise antes de confirmar' : 'Pix';
+  const title = step === 'review' ? 'Revise antes de confirmar' : code ? 'Pagar com código' : 'Pix';
+  const fixedAmount = code?.amountCents != null;
 
   return (
     <main className="screen">
-      <header className="topbar">
-        <button className="icon-btn" onClick={back} disabled={sending} aria-label="Voltar">
-          <Icon name="back" />
-        </button>
-        <h1 className="topbar__title">{title}</h1>
-        <span className="icon-btn" aria-hidden="true" />
-      </header>
+      <TopBar title={title} onBack={back} disabled={sending} />
 
-      {step === 'key' && (
+      {step === 'key' && code && (
+        <section className="stack">
+          {codeError ? (
+            <>
+              <div className="empty">
+                <Mascot mood="sad" size={72} />
+              </div>
+              <p className="alert alert--error" role="alert">
+                {codeError}
+              </p>
+              <button className="btn btn--primary" onClick={leave}>
+                Voltar
+              </button>
+            </>
+          ) : (
+            <div className="empty" role="status">
+              <Mascot mood="busy" size={72} />
+              <p>Consultando o destinatário do código…</p>
+            </div>
+          )}
+        </section>
+      )}
+
+      {step === 'key' && !code && (
         <>
           <form className="stack" onSubmit={submitKey} noValidate>
             <p className="muted">
@@ -212,11 +281,16 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit }: Prop
 
       {step === 'amount' && recipient && (
         <form className="stack" onSubmit={toReview} noValidate>
-          <RecipientCard recipient={recipient} onChange={() => setStep('key')} />
+          <RecipientCard recipient={recipient} onChange={code ? undefined : () => setStep('key')} />
           <p className="muted">
             Saldo disponível: <strong>{formatBRL(balanceCents)}</strong>
           </p>
-          <AmountField value={amountText} onChange={setAmountText} error={showErrors ? amountError : null} />
+          <AmountField
+            value={amountText}
+            onChange={setAmountText}
+            error={showErrors || fixedAmount ? amountError : null}
+            locked={fixedAmount}
+          />
           <div className="field">
             <label className="field__label" htmlFor="pix-description">
               Descrição (opcional)
@@ -283,7 +357,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit }: Prop
   );
 }
 
-function RecipientCard({ recipient, onChange }: { recipient: PixRecipient; onChange: () => void }) {
+function RecipientCard({ recipient, onChange }: { recipient: PixRecipient; onChange?: () => void }) {
   return (
     <div className="recipient is-selected">
       <span className="recipient__avatar">{recipient.holderName.charAt(0)}</span>
@@ -293,9 +367,11 @@ function RecipientCard({ recipient, onChange }: { recipient: PixRecipient; onCha
           {keyTypeLabel[recipient.keyType]} · {formatPixKey(recipient.keyType, recipient.key)}
         </span>
       </span>
-      <button type="button" className="btn btn--text" onClick={onChange}>
-        Trocar
-      </button>
+      {onChange && (
+        <button type="button" className="btn btn--text" onClick={onChange}>
+          Trocar
+        </button>
+      )}
     </div>
   );
 }

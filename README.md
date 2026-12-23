@@ -51,12 +51,37 @@ npm run dev
 Open http://127.0.0.1:5173 and choose **Usar conta de teste**. Create a recipient account in the transfer flow to try transfers. All balances and transaction histories are maintained by the backend and reset on restart.
 
 ```bash
-npm test                 # 164 frontend tests (the 4 integration tests are skipped here)
+npm test                 # frontend unit and component tests (the 6 integration tests are skipped here)
 npm run build            # TypeScript check and production build
-npm run test:integration # 4 real API tests; start both local servers first
+npm run test:integration # 6 real API tests; start both local servers first
 ```
 
+### Screens
+
+The layout is mobile-first and checked at 320 px and 430–440 px wide (large phones such as the iPhone 16 Pro Max); on a desktop it is shown as a centred column. The visual identity is Nimbo's own: mist white, night-blue text, soft fog blue, green only for success.
+
+- **Home.** A top bar with the Nimbo logo and profile avatar that stays pinned while scrolling (opaque, below the notch safe area). Greeting with the fictitious holder name, a light balance card with a show/hide toggle (remembered in this browser), the account id as a secondary copy button and a refresh button. A fixed bottom navigation links Home, Pix, Statement and Menu, and is hidden during transfers and other focused flows. The hidden balance uses the closed-eye Nimbo cloud mark. Main actions: **Pix** (opens the Pix area), **Transferir** (goes straight to the transfer by key), **Crédito de teste** and **Extrato**. Then the latest entries and a short list of **upcoming features** (credit card, Nimbo Reserva, loan) marked *Em breve*. They are not implemented: nothing can be contracted and no credit balance is shown. *Meu perfil* stores an optional photo and display nickname only in this browser, per test account. The nickname is not the account holder name. Switch account returns to the entry screen; sign out clears the remembered account ID. Account closure is marked as upcoming.
+- **Pix area.** Four shortcuts (*Ler QR Code*, *Pix Copia e Cola*, *Minhas chaves*, *Gerar QR Code*), suggestions taken from the fictitious example recipients already saved in this browser, and **Nova transferência**, which opens the usual lookup → amount → review → confirm flow. Back always returns to the screen you came from.
+
+### Simulated QR Code and Copia e Cola
+
+This is **not** the Central Bank's Pix QR Code (EMV/BR Code). Nimbo uses its own text format, readable only by Nimbo:
+
+```
+NIMBO-PIX|1|<key type>|<canonical key>|<keyId>|<amount in cents, or empty>
+NIMBO-PIX|1|EMAIL|lia.cirro.1234@nimbo.test|6f1c…|1250
+```
+
+- **Generate.** *Gerar QR Code* always receives into the session's own test account, so there is no key or holder to choose. The screen asks only for the amount (required and positive by default) or, with **Quem paga escolhe o valor** ticked, no amount at all. On tapping *Gerar QR Code* the app lists the account's keys and uses the random key if there is one, otherwise the first registered key. If there are none, it asks the backend for a fictitious random key, only at that moment. The list is read again on every generation, so a key created once is reused instead of duplicated. Repeated taps are ignored while a generation is running, and a result requested before the user edited the form is discarded. The key appears only after the code is generated. The code is drawn locally with the [`qrcode`](https://www.npmjs.com/package/qrcode) package, with a 4-module quiet zone. The text can be copied and the PNG downloaded. The holder name is not in the code; the payer sees the name returned by the API lookup.
+- **Read.** *Ler QR Code* reads a PNG/JPG chosen by the user, or the camera, which turns on only after a tap on *Usar câmera* (`getUserMedia`, rear camera preferred). The stream stops when a code is recognised, when the user stops it, when the tab is hidden and when the screen closes. A refused permission or a missing camera shows a message, and the file option is always available. Decoding uses [`jsQR`](https://www.npmjs.com/package/jsqr) in the browser; images and codes are never sent to external services.
+- **Validation.** *Pix Copia e Cola* accepts the same text. Real Pix codes (`000201…`, `br.gov.bcb.pix`), links and any other content are refused, and links in a QR Code are never opened. Every field is checked: prefix, version, key type, canonical key, lowercase UUID `keyId`, and an optional positive whole number of cents up to the balance limit.
+- **Payment.** A valid code does not send anything by itself. The app looks the key up again in the API and requires the current `keyId` to match the one in the code. If the key was removed or registered again, the code is refused, so an old QR Code never redirects money to a new holder. Then it goes through the existing amount (locked when the code has one), review and confirmation steps. The transfer still sends the `keyId`, so the backend repeats the check.
+
+No backend change was needed for this.
+
 The app is intended for local demonstrations only. Do not expose the simulator publicly because accounts are not authenticated.
+
+Outputs show a short processing animation while the request is pending; a blue wave and a smiling cloud appear only after a successful API response, and a red wave with the sad cloud appears for failure or uncertainty. Reduced-motion preferences are respected.
 
 ## API
 
@@ -170,4 +195,4 @@ A refused request never changes any balance or statement.
 
 ## Tech stack
 
-Java 21, Spring Boot 3.5 (Spring Web), Maven, JUnit 5 + AssertJ + Spring MockMvc. React, TypeScript, Vite and Vitest power the local web interface.
+Java 21, Spring Boot 3.5 (Spring Web), Maven, JUnit 5 + AssertJ + Spring MockMvc. React, TypeScript, Vite and Vitest power the local web interface, with Lucide icons, `qrcode` for generating and `jsqr` for reading the simulated QR Codes.

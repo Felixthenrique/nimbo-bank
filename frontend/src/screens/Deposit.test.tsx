@@ -68,7 +68,8 @@ describe('Crédito de teste', () => {
     expect(posts()).toHaveLength(1);
     expect(posts()[0][0]).toBe(`/api/accounts/${ME}/deposits`);
     expect(posts()[0][1].body).toBe('{"amountCents":1050}');
-    expect(screen.getByRole('button', { name: /Enviando/ })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('status').textContent).toContain('Processando crédito de teste');
+    expect(screen.queryByRole('button', { name: 'Confirmar crédito de teste' })).toBeNull();
 
     finish(json(200, credit(1050, 6050)));
     expect(await screen.findByText('Crédito de teste concluído')).toBeTruthy();

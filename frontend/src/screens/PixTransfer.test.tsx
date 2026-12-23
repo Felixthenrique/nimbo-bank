@@ -30,10 +30,20 @@ function sent(amountCents: number, balanceAfterCents: number, description: strin
   };
 }
 
-function setup(balanceCents = 5000) {
+function setup(balanceCents = 5000, start?: Parameters<typeof PixTransfer>[0]['start']) {
   const onSettled = vi.fn();
-  render(<PixTransfer accountId={ME} balanceCents={balanceCents} onSettled={onSettled} onExit={vi.fn()} />);
-  return { onSettled };
+  const onBack = vi.fn();
+  render(
+    <PixTransfer
+      accountId={ME}
+      balanceCents={balanceCents}
+      onSettled={onSettled}
+      onExit={vi.fn()}
+      onBack={onBack}
+      start={start}
+    />,
+  );
+  return { onSettled, onBack };
 }
 
 const typeKey = (value: string) =>
@@ -135,6 +145,8 @@ describe('Pix', () => {
       description: 'Almoço de sexta',
     });
 
+    expect(screen.getByText('Enviando Pix')).toBeTruthy();
+    expect(screen.queryByText('Pix enviado')).toBeNull();
     finish(json(200, sent(1250, 3750, 'Almoço de sexta')));
     expect(await screen.findByText('Pix enviado')).toBeTruthy();
     expect(screen.getByText('Tomás Cúmulo')).toBeTruthy();
@@ -283,5 +295,122 @@ describe('Pix', () => {
     expect(await screen.findByText(/não existe mais no servidor/)).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('button', { name: /Nina Brisa/ })).toBeNull());
     expect(JSON.parse(localStorage.getItem('nimbo.pixContacts')!)).toEqual([]);
+  });
+
+  it('começa por um destinatário de exemplo vindo da área Pix', async () => {
+    fetchMock.mockResolvedValue(json(200, RECIPIENT));
+    setup(5000, { contact: { name: RECIPIENT.holderName, keyType: 'EMAIL', key: RECIPIENT.key } });
+    expect(await screen.findByText('Tomás Cúmulo')).toBeTruthy();
+    expect(calls('/pix/recipient')).toHaveLength(1);
+    expect(calls('/pix/transfers')).toHaveLength(0);
+  });
+
+  it('volta para a tela de origem a partir da busca', () => {
+    const { onBack } = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    expect(onBack).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Pix por código do Nimbo', () => {
+  const code = { keyType: 'EMAIL' as const, key: RECIPIENT.key, keyId: KEY_ID, amountCents: 1999 };
+
+  it('consulta o destinatário atual, trava o valor com centavos e só envia após revisar e confirmar', async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url.includes('/pix/recipient') ? json(200, RECIPIENT) : json(200, sent(1999, 3001)),
+    );
+    setup(5000, { code });
+
+    // O nome vem da API, não do código.
+    expect(await screen.findByText('Tomás Cúmulo')).toBeTruthy();
+    expect(calls('/pix/recipient')[0][0]).toBe(
+      `/api/accounts/${ME}/pix/recipient?key=tomas.4821%40nimbo.test&type=EMAIL`,
+    );
+    const amount = screen.getByPlaceholderText('0,00') as HTMLInputElement;
+    expect(amount.value).toBe('19,99');
+    expect(amount.readOnly).toBe(true);
+    expect(screen.getByText('Valor definido por quem gerou o código.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Trocar' })).toBeNull();
+    expect(calls('/pix/transfers')).toHaveLength(0);
+
+    next();
+    expect(screen.getByText('Revise antes de confirmar')).toBeTruthy();
+    expect(screen.getByText('R$ 19,99')).toBeTruthy();
+    expect(calls('/pix/transfers')).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+    expect(await screen.findByText('Pix enviado')).toBeTruthy();
+    expect(JSON.parse(calls('/pix/transfers')[0][1].body)).toEqual({
+      key: RECIPIENT.key,
+      keyType: 'EMAIL',
+      keyId: KEY_ID,
+      amountCents: 1999,
+    });
+  });
+
+  it('sem valor no código, quem paga digita o valor', async () => {
+    fetchMock.mockResolvedValue(json(200, RECIPIENT));
+    setup(5000, { code: { ...code, amountCents: null } });
+    await screen.findByText('Tomás Cúmulo');
+    const amount = screen.getByPlaceholderText('0,00') as HTMLInputElement;
+    expect(amount.value).toBe('');
+    expect(amount.readOnly).toBe(false);
+  });
+
+  it('valor do código acima do saldo não segue para a revisão', async () => {
+    fetchMock.mockResolvedValue(json(200, RECIPIENT));
+    setup(1000, { code });
+    await screen.findByText('Tomás Cúmulo');
+    expect(screen.getByText(/Saldo insuficiente\. Disponível: R\$ 10,00/)).toBeTruthy();
+    next();
+    expect(screen.queryByText('Revise antes de confirmar')).toBeNull();
+  });
+
+  it.each([
+    ['recadastrada (outro keyId)', () => json(200, { ...RECIPIENT, keyId: '55555555-5555-4555-8555-555555555555', holderName: 'Caio Neblina' })],
+    ['removida', () => problem(404, 'PIX_KEY_NOT_FOUND')],
+  ])('recusa código de chave %s sem mostrar o novo titular', async (_case, response) => {
+    fetchMock.mockImplementation(async () => response());
+    const { onBack } = setup(5000, { code });
+
+    expect(await screen.findByText(/Esse código não vale mais/)).toBeTruthy();
+    expect(screen.queryByText('Caio Neblina')).toBeNull();
+    expect(screen.queryByPlaceholderText('0,00')).toBeNull();
+    expect(screen.queryByLabelText('Chave Pix do destinatário')).toBeNull();
+    expect(calls('/pix/transfers')).toHaveLength(0);
+    // O botão principal da tela, além da seta da barra superior.
+    const buttons = screen.getAllByRole('button', { name: 'Voltar' });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[1]);
+    expect(onBack).toHaveBeenCalledOnce();
+  });
+
+  it('recusa código da própria conta', async () => {
+    fetchMock.mockResolvedValue(problem(422, 'SELF_TRANSFER'));
+    setup(5000, { code });
+    expect(await screen.findByText('Esse código é de uma chave da sua própria conta.')).toBeTruthy();
+  });
+
+  it('chave recadastrada entre a revisão e a confirmação invalida o código', async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url.includes('/pix/recipient') ? json(200, RECIPIENT) : problem(409, 'PIX_KEY_CHANGED'),
+    );
+    setup(5000, { code });
+    await screen.findByText('Tomás Cúmulo');
+    next();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar Pix' }));
+    expect(await screen.findByText('Operação não concluída')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar e tentar de novo' }));
+    expect(screen.getByText(/Esse código não vale mais/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Confirmar Pix' })).toBeNull();
+    expect(calls('/pix/transfers')).toHaveLength(1);
+  });
+
+  it('voltar do valor sai do fluxo, sem abrir a busca por chave', async () => {
+    fetchMock.mockResolvedValue(json(200, RECIPIENT));
+    const { onBack } = setup(5000, { code });
+    await screen.findByText('Tomás Cúmulo');
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    expect(onBack).toHaveBeenCalledOnce();
   });
 });
