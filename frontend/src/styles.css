@@ -244,6 +244,12 @@ button.icon-btn:hover:not(:disabled) {
   font-weight: 600;
 }
 
+.chip--light.is-selected {
+  background: var(--night);
+  border-color: var(--night);
+  color: var(--mist);
+}
+
 /* Cartões e avisos */
 .card {
   padding: 18px;
@@ -423,6 +429,8 @@ button.icon-btn:hover:not(:disabled) {
   font-size: 0.8125rem;
   font-weight: 600;
   color: var(--night);
+  text-align: center;
+  line-height: 1.25;
 }
 
 .action__icon {
@@ -691,6 +699,105 @@ button.icon-btn:hover:not(:disabled) {
   min-width: 0;
   font-weight: 600;
   font-size: 0.9375rem;
+}
+
+.recipient:disabled {
+  opacity: 0.6;
+}
+
+.recipient .btn--text {
+  flex-shrink: 0;
+}
+
+/* Chaves Pix */
+.card__title {
+  font-size: 1rem;
+}
+
+.key-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.key-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.key-row + .key-row {
+  border-top: 1px solid var(--line);
+}
+
+.key-row__actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.danger {
+  color: var(--red);
+}
+
+.key-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.key-choice .quick {
+  margin-top: 0;
+}
+
+/* Filtros do extrato */
+.filters {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.filters .quick {
+  margin-top: 0;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1.5px solid var(--fog);
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink-muted);
+}
+
+.search:focus-within {
+  border-color: var(--night);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+}
+
+.search input:focus {
+  outline: none;
+}
+
+.date-range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.tx__desc {
+  font-style: italic;
 }
 
 /* Revisão e resultado */

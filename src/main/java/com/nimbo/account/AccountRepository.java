@@ -17,4 +17,13 @@ public class AccountRepository {
     public Account findById(UUID accountID) {
         return accounts.get(accountID);
     }
+
+    /** Busca a conta ou lança {@link AccountNotFoundException} (HTTP 404). */
+    public Account require(UUID accountId) {
+        Account account = accounts.get(accountId);
+        if (account == null) {
+            throw new AccountNotFoundException(accountId);
+        }
+        return account;
+    }
 }

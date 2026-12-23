@@ -1,7 +1,9 @@
+import { useMemo, useState } from 'react';
 import type { ApiError, Statement } from '../api';
 import { Mascot } from '../components/Cloud';
 import { Icon } from '../components/Icon';
 import { TransactionList } from '../components/TransactionList';
+import { filterTransactions, periodError, presetLabel, presetRange, type Preset } from '../history';
 import { formatBRL } from '../money';
 
 interface Props {
@@ -12,7 +14,34 @@ interface Props {
   onBack: () => void;
 }
 
+const PRESETS: Preset[] = ['all', 'today', '7d', '30d', 'month', 'custom'];
+
 export function StatementView({ statement, error, loading, onRefresh, onBack }: Props) {
+  const [preset, setPreset] = useState<Preset>('all');
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [query, setQuery] = useState('');
+
+  const all = statement?.transactions ?? [];
+  const rangeError = periodError({ start, end });
+  const filtered = useMemo(() => filterTransactions(all, { start, end, query }), [all, start, end, query]);
+  const filtering = preset !== 'all' || query.trim() !== '';
+
+  function choosePreset(next: Preset) {
+    setPreset(next);
+    // "Período" mantém as datas atuais para o usuário ajustar; os demais atalhos as recalculam.
+    if (next !== 'custom') {
+      const range = presetRange(next);
+      setStart(range.start);
+      setEnd(range.end);
+    }
+  }
+
+  function clear() {
+    choosePreset('all');
+    setQuery('');
+  }
+
   return (
     <main className="screen">
       <header className="topbar">
@@ -29,8 +58,10 @@ export function StatementView({ statement, error, loading, onRefresh, onBack }: 
         <section className="summary">
           <span className="muted">Saldo atual</span>
           <strong>{formatBRL(statement.balanceCents)}</strong>
-          <span className="hint">
-            {statement.transactions.length} {statement.transactions.length === 1 ? 'lançamento' : 'lançamentos'}
+          <span className="hint" aria-live="polite">
+            {filtering
+              ? `${filtered.length} de ${all.length} ${all.length === 1 ? 'lançamento' : 'lançamentos'}`
+              : `${all.length} ${all.length === 1 ? 'lançamento' : 'lançamentos'}`}
           </span>
         </section>
       )}
@@ -48,17 +79,86 @@ export function StatementView({ statement, error, loading, onRefresh, onBack }: 
         </div>
       )}
 
-      {statement && statement.transactions.length === 0 && (
+      {statement && all.length === 0 && (
         <div className="empty">
           <Mascot mood="calm" size={80} />
           <p>Seu extrato está vazio. As operações aparecem aqui assim que forem concluídas.</p>
         </div>
       )}
 
-      {statement && statement.transactions.length > 0 && (
-        <section className="card">
-          <TransactionList items={statement.transactions} />
-        </section>
+      {statement && all.length > 0 && (
+        <>
+          <section className="filters" aria-label="Filtros do extrato">
+            <label className="search">
+              <Icon name="search" size={18} />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Buscar por nome, descrição ou tipo"
+                aria-label="Buscar no extrato"
+              />
+            </label>
+            <div className="quick" role="group" aria-label="Período">
+              {PRESETS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className={`chip chip--light ${preset === p ? 'is-selected' : ''}`}
+                  aria-pressed={preset === p}
+                  onClick={() => choosePreset(p)}
+                >
+                  {presetLabel[p]}
+                </button>
+              ))}
+            </div>
+            {preset === 'custom' && (
+              <div className="date-range">
+                <label className="field">
+                  <span className="field__label">De</span>
+                  <input
+                    className={`input ${rangeError ? 'is-invalid' : ''}`}
+                    type="date"
+                    value={start}
+                    max={end || undefined}
+                    onChange={(e) => setStart(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field__label">Até</span>
+                  <input
+                    className={`input ${rangeError ? 'is-invalid' : ''}`}
+                    type="date"
+                    value={end}
+                    min={start || undefined}
+                    onChange={(e) => setEnd(e.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+            {rangeError && (
+              <p className="field__error" role="alert">
+                {rangeError}
+              </p>
+            )}
+          </section>
+
+          {filtered.length > 0 ? (
+            <section className="card">
+              <TransactionList items={filtered} />
+            </section>
+          ) : (
+            !rangeError && (
+              <div className="empty">
+                <Mascot mood="calm" size={72} />
+                <p>Nenhum lançamento encontrado com esses filtros.</p>
+                <button className="btn btn--text" onClick={clear}>
+                  Limpar filtros
+                </button>
+              </div>
+            )
+          )}
+        </>
       )}
     </main>
   );

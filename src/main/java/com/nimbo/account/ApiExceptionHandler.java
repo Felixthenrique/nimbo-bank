@@ -11,10 +11,14 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import com.nimbo.pix.PixException;
+
 /**
  * Padroniza as respostas de erro da API no formato application/problem+json.
  *
- * <p>400: requisição inválida. 404: conta não encontrada. 422: operação recusada por uma regra de negócio.
+ * <p>400: requisição inválida. 404: conta ou chave Pix não encontrada. 409: chave Pix já cadastrada
+ * ou alterada depois da consulta do destinatário.
+ * 422: operação recusada por uma regra de negócio.
  * A classe também padroniza os erros gerados pelo Spring.
  */
 @RestControllerAdvice
@@ -35,13 +39,19 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return problem(HttpStatus.UNPROCESSABLE_ENTITY, e.getReason().name(), e.getMessage());
     }
 
+    @ExceptionHandler(PixException.class)
+    ProblemDetail pix(PixException e) {
+        return problem(e.getCode().status(), e.getCode().name(), e.getMessage());
+    }
+
     // Retorna uma mensagem clara para JSON inválido ou valores fora do formato esperado.
     @Override
     protected ResponseEntity<Object> handleHttpMessageNotReadable(
             HttpMessageNotReadableException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         ProblemDetail body = problem(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST",
                 "Request body is missing or malformed. Amounts must be JSON integers of cents "
-                        + "between 1 and " + Integer.MAX_VALUE + "; account ids must be UUIDs.");
+                        + "between 1 and " + Integer.MAX_VALUE + "; account ids and Pix keyIds must be UUIDs; "
+                        + "Pix key types must be EMAIL, CPF, PHONE or RANDOM.");
         return handleExceptionInternal(ex, body, headers, HttpStatus.BAD_REQUEST, request);
     }
 

@@ -18,10 +18,12 @@ interface Props {
   onLeave: () => void;
 }
 
+// O saque não aparece na interface: sem dinheiro físico, ele não faz sentido aqui.
+// A regra continua no backend (POST /accounts/{id}/withdrawals).
 const actions: { view: View; label: string; icon: IconName }[] = [
-  { view: 'deposit', label: 'Depositar', icon: 'deposit' },
-  { view: 'withdraw', label: 'Sacar', icon: 'withdraw' },
-  { view: 'transfer', label: 'Transferir', icon: 'transfer' },
+  { view: 'deposit', label: 'Crédito de teste', icon: 'deposit' },
+  { view: 'transfer', label: 'Pix', icon: 'pix' },
+  { view: 'keys', label: 'Minhas chaves', icon: 'key' },
   { view: 'statement', label: 'Extrato', icon: 'statement' },
 ];
 
@@ -56,7 +58,7 @@ export function Home({ accountId, statement, error, loading, updatedAt, onRefres
 
       <section className="balance-card" aria-live="polite">
         <div className="balance-card__top">
-          <span>Conta de teste</span>
+          <span>{statement?.holderName ? `${statement.holderName} · conta de teste` : 'Conta de teste'}</span>
           <button className="chip" onClick={copyId} title={accountId}>
             {copied ? <Icon name="check" size={14} /> : <Icon name="copy" size={14} />}
             {copied ? 'ID copiado' : shortId(accountId)}
@@ -107,7 +109,7 @@ export function Home({ accountId, statement, error, loading, updatedAt, onRefres
         {statement && recent.length === 0 && (
           <div className="empty">
             <Mascot mood="calm" size={72} />
-            <p>Nenhuma movimentação ainda. Faça um depósito de teste para começar.</p>
+            <p>Nenhuma movimentação ainda. Adicione um crédito de teste para começar.</p>
           </div>
         )}
         {recent.length > 0 && <TransactionList items={recent} />}

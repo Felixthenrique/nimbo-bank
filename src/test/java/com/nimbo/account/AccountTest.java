@@ -9,6 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.nimbo.account.OperationRejectedException.Reason;
+import com.nimbo.pix.PixKeyType;
 
 class AccountTest {
 
@@ -191,5 +192,45 @@ class AccountTest {
         // Quem recebe o extrato não pode alterar o histórico da conta.
         assertThatThrownBy(() -> statement.transactions().clear())
                 .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void transferRecordsNamesKeyAndDescriptionOnBothSides() {
+        Account alice = new Account(5_000, "Lia Cirro");
+        Account bob = new Account(0, "Tomás Cúmulo");
+
+        Transaction debit = alice.transferTo(bob, 1_200,
+                new TransferNote(PixKeyType.EMAIL, "tomas@nimbo.test", "Almoço de sexta"));
+
+        assertThat(debit.counterpartyName()).isEqualTo("Tomás Cúmulo");
+        assertThat(debit.pixKeyType()).isEqualTo(PixKeyType.EMAIL);
+        assertThat(debit.pixKey()).isEqualTo("tomas@nimbo.test");
+        assertThat(debit.description()).isEqualTo("Almoço de sexta");
+        assertThat(debit.counterpartyAccountId()).isNull();
+
+        Transaction credit = bob.statement().transactions().getFirst();
+        assertThat(credit.counterpartyName()).isEqualTo("Lia Cirro");
+        assertThat(credit.counterpartyAccountId()).isNull();
+        assertThat(credit.description()).isEqualTo("Almoço de sexta");
+        assertThat(credit.pixKey()).isEqualTo("tomas@nimbo.test");
+        assertThat(bob.statement().holderName()).isEqualTo("Tomás Cúmulo");
+    }
+
+    @Test
+    void plainOperationsHaveNoTransferMetadata() {
+        Account alice = new Account(0, "Lia Cirro");
+        Account bob = new Account(0);
+        Transaction deposit = alice.deposit(1_000);
+        Transaction debit = alice.transferTo(bob, 100);
+
+        assertThat(deposit.counterpartyName()).isNull();
+        assertThat(deposit.description()).isNull();
+        assertThat(debit.counterpartyName()).isEqualTo("Conta de teste");
+        assertThat(debit.pixKey()).isNull();
+    }
+
+    @Test
+    void rejectsBlankHolderName() {
+        assertThatThrownBy(() -> new Account(0, " ")).isInstanceOf(IllegalArgumentException.class);
     }
 }

@@ -51,9 +51,9 @@ npm run dev
 Open http://127.0.0.1:5173 and choose **Usar conta de teste**. Create a recipient account in the transfer flow to try transfers. All balances and transaction histories are maintained by the backend and reset on restart.
 
 ```bash
-npm test                 # 75 frontend tests
+npm test                 # 164 frontend tests (the 4 integration tests are skipped here)
 npm run build            # TypeScript check and production build
-npm run test:integration # 2 real API tests; start both local servers first
+npm run test:integration # 4 real API tests; start both local servers first
 ```
 
 The app is intended for local demonstrations only. Do not expose the simulator publicly because accounts are not authenticated.
@@ -101,6 +101,22 @@ curl -s localhost:8080/accounts/$ALICE/statement
 
 Both sides of a transfer share the same `transactionId`, so the `TRANSFER_OUT` on one statement can be matched with the `TRANSFER_IN` on the other.
 
+### Simulated Pix
+
+Pix here is a local simulation: no Central Bank, no real banks, fictitious names and test-only e-mail domains (`@nimbo.test`, `example.com`, …). Account ids never leave the server in Pix responses.
+
+| Method | Path | Body | Success |
+|---|---|---|---|
+| `GET` | `/accounts/{id}/pix-keys` | – | `200`, the account's keys |
+| `POST` | `/accounts/{id}/pix-keys` | `{"key": "ana@nimbo.test"}` (`"type"` only for ambiguous 11 digits) | `201`, the new key with its `keyId` |
+| `POST` | `/accounts/{id}/pix-keys/random` | – | `201`, a server-generated random key |
+| `DELETE` | `/accounts/{id}/pix-keys/{keyId}` | – | `204` |
+| `GET` | `/accounts/{id}/pix/recipient?key=…[&type=…]` | – | `200`, `{"keyId", "holderName", "keyType", "key"}` |
+| `POST` | `/accounts/{id}/pix/transfers` | `{"key": "…", "keyId": "…", "amountCents": 1250, "description": "…"}` | `200`, the debit entry |
+| `POST` | `/pix/demo-recipients` | – | `201`, a fictitious recipient with an e-mail and a random key |
+
+**Lookup, then confirm.** The lookup returns the `keyId` of the key record it found. It identifies that registration, not the account, and a new one is generated every time a key is registered, even when the same account registers the same value again. The transfer must send that `keyId` back. If the key was removed or registered again between the lookup and the confirmation, the current record has a different `keyId` (or none) and the transfer is refused with `409 PIX_KEY_CHANGED`. No balance or statement changes. The destination account comes from the immutable record that was checked, so a removal that happens at the same moment can never send the money to a new holder of the key. The web app reacts by returning to the recipient search, with the key, amount and description still filled in, so the user sees the current holder before confirming again.
+
 ### Errors
 
 Errors (except the legacy `404` of `GET /accounts/{id}`) are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem documents with a stable `code`:
@@ -116,24 +132,33 @@ curl -s -X POST localhost:8080/accounts/$BOB/withdrawals \
 | Status | `code` | When |
 |---|---|---|
 | 400 | `INVALID_AMOUNT` | `amountCents` missing, `null`, zero or negative |
-| 400 | `MALFORMED_REQUEST` | invalid JSON, fractional or string amount (`10.5`, `"100"`), amount above `2147483647`, invalid UUID in the body |
+| 400 | `MALFORMED_REQUEST` | invalid JSON, fractional or string amount (`10.5`, `"100"`), amount above `2147483647`, invalid UUID in the body (including `keyId`), unknown Pix key type |
 | 400 | – | `fromAccountId`/`toAccountId` missing, or invalid UUID in the path |
+| 400 | `INVALID_PIX_KEY` / `AMBIGUOUS_PIX_KEY` | Pix key in a wrong format, or 11 digits that need `type` (CPF or phone) |
+| 400 | `INVALID_DESCRIPTION` | Pix description over 140 characters or with control characters |
+| 400 | `PIX_KEY_ID_REQUIRED` | Pix transfer without the `keyId` from the lookup |
 | 404 | `ACCOUNT_NOT_FOUND` | an account in the path or the transfer body does not exist |
+| 404 | `PIX_KEY_NOT_FOUND` | no account uses the Pix key (lookup, removal) |
+| 409 | `PIX_KEY_ALREADY_REGISTERED` | the Pix key is already registered |
+| 409 | `PIX_KEY_CHANGED` | the Pix key was removed or registered again after the lookup |
+| 422 | `PIX_KEY_LIMIT_REACHED` | the account already has 5 Pix keys |
 | 415 | – | body not sent as `application/json` |
 | 422 | `INSUFFICIENT_FUNDS` | withdrawal/transfer larger than the balance |
-| 422 | `SELF_TRANSFER` | `fromAccountId` equals `toAccountId` |
+| 422 | `SELF_TRANSFER` | `fromAccountId` equals `toAccountId`, or the Pix key belongs to the payer |
 | 422 | `BALANCE_LIMIT_EXCEEDED` | the credited balance would exceed `2147483647` cents |
 
 A refused request never changes any balance or statement.
 
 ## Tests
 
-`mvn test` runs 62 tests:
+`mvn test` runs 155 tests:
 
 - `AccountTest`: business rules of the domain class (successful operations, invalid amounts, insufficient funds, self-transfer, overflow, no partial effects, statement order).
 - `AccountConcurrencyTest`: thousands of operations from 32 threads at once: opposite-direction transfers (deadlock detection by timeout), racing withdrawals that must never overdraw, lost-update checks for deposits, and random transfers across six accounts with money-conservation and history-replay invariants.
 - `AccountApiTest`: the HTTP API through Spring MVC, including the compatibility of `POST /accounts` and `GET /accounts/{id}`, every error status above, and statements.
 - `ConcurrentHttpTransfersTest`: concurrent transfers against a real embedded Tomcat on a random port.
+- `PixKeysTest`, `PixKeyRegistryTest`, `PixApiTest`: Pix key formats, the key registry, lookup and transfer by key, including a missing `keyId` and keys removed and registered again by another account or by the same one.
+- `PixKeyRaceTest`: a key keeps changing owner while 8 threads look it up and pay; every cent must reach the holder shown by its own lookup.
 
 ## Current limitations
 

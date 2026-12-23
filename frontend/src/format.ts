@@ -5,12 +5,19 @@ export function shortId(id: string): string {
   return `${id.slice(0, 8)}…${id.slice(-4)}`;
 }
 
+// O depósito é um crédito fictício: não há integração com bancos nem dinheiro real.
 export const typeLabel: Record<Transaction['type'], string> = {
-  DEPOSIT: 'Depósito',
+  DEPOSIT: 'Crédito de teste',
   WITHDRAWAL: 'Saque',
   TRANSFER_OUT: 'Transferência enviada',
   TRANSFER_IN: 'Transferência recebida',
 };
+
+/** Título do lançamento; transferências feitas por chave aparecem como Pix. */
+export function transactionLabel(t: Transaction): string {
+  if (t.pixKey) return t.type === 'TRANSFER_OUT' ? 'Pix enviado' : 'Pix recebido';
+  return typeLabel[t.type];
+}
 
 export function isCredit(t: Transaction): boolean {
   return t.type === 'DEPOSIT' || t.type === 'TRANSFER_IN';

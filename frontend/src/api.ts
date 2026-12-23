@@ -1,4 +1,5 @@
 import { MAX_CENTS, formatBRL } from './money';
+import type { PixKeyType } from './pix';
 
 export type TransactionType = 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER_OUT' | 'TRANSFER_IN';
 
@@ -9,12 +10,41 @@ export interface Transaction {
   balanceAfterCents: number;
   counterpartyAccountId: string | null;
   timestamp: string;
+  // Preenchidos só em transferências. O nome é fictício.
+  counterpartyName?: string | null;
+  pixKeyType?: PixKeyType | null;
+  pixKey?: string | null;
+  description?: string | null;
 }
 
 export interface Statement {
   accountId: string;
+  holderName?: string;
   balanceCents: number;
   transactions: Transaction[];
+}
+
+export interface PixKey {
+  keyId: string;
+  type: PixKeyType;
+  value: string;
+  createdAt: string;
+}
+
+/**
+ * Destinatário encontrado pela chave: nome fictício, chave e keyId, nunca o ID da conta.
+ * O keyId identifica o registro consultado e precisa ir junto na confirmação.
+ */
+export interface PixRecipient {
+  keyId: string;
+  holderName: string;
+  keyType: PixKeyType;
+  key: string;
+}
+
+export interface DemoRecipient {
+  holderName: string;
+  keys: PixKey[];
 }
 
 export type ErrorKind =
@@ -25,6 +55,12 @@ export type ErrorKind =
   | 'self_transfer'
   | 'limit'
   | 'invalid'
+  | 'pix_key_not_found'
+  | 'pix_key_changed'
+  | 'pix_key_invalid'
+  | 'pix_key_ambiguous'
+  | 'pix_key_taken'
+  | 'pix_key_limit'
   | 'server';
 
 export class ApiError extends Error {
@@ -69,6 +105,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     );
   }
 
+  if (res.status === 204) return undefined as T;
   if (res.ok) return (await res.json()) as T;
 
   const body = await res.json().catch(() => null);
@@ -91,6 +128,38 @@ function toApiError(status: number, body: unknown, mutation: boolean): ApiError 
         false,
         detail,
       );
+    case 'PIX_KEY_NOT_FOUND':
+      return new ApiError('pix_key_not_found', 'Nenhuma conta usa essa chave Pix neste simulador.', false, detail);
+    // Nos dois casos nada foi debitado; a saída é consultar o destinatário de novo.
+    case 'PIX_KEY_CHANGED':
+      return new ApiError(
+        'pix_key_changed',
+        'Essa chave Pix foi removida ou recadastrada depois da consulta. Nada foi enviado. Busque o destinatário de novo.',
+        false,
+        detail,
+      );
+    case 'PIX_KEY_ID_REQUIRED':
+      return new ApiError(
+        'pix_key_changed',
+        'Faltou a consulta do destinatário. Nada foi enviado. Busque o destinatário de novo.',
+        false,
+        detail,
+      );
+    case 'INVALID_PIX_KEY':
+      return new ApiError('pix_key_invalid', 'Chave Pix inválida. Confira o formato.', false, detail);
+    case 'AMBIGUOUS_PIX_KEY':
+      return new ApiError(
+        'pix_key_ambiguous',
+        'Esses 11 dígitos podem ser um CPF ou um celular. Escolha o tipo da chave.',
+        false,
+        detail,
+      );
+    case 'PIX_KEY_ALREADY_REGISTERED':
+      return new ApiError('pix_key_taken', 'Essa chave já está cadastrada no simulador.', false, detail);
+    case 'PIX_KEY_LIMIT_REACHED':
+      return new ApiError('pix_key_limit', 'Cada conta pode ter no máximo 5 chaves Pix.', false, detail);
+    case 'INVALID_DESCRIPTION':
+      return new ApiError('invalid', 'A descrição precisa ter até 140 caracteres, sem quebras de linha.', false, detail);
   }
   if (status === 404) {
     return new ApiError('not_found', 'Conta não encontrada.', false, detail);
@@ -105,6 +174,42 @@ function toApiError(status: number, body: unknown, mutation: boolean): ApiError 
     mutation,
     detail,
   );
+}
+
+export function listPixKeys(accountId: string): Promise<PixKey[]> {
+  return request<PixKey[]>(`/accounts/${accountId}/pix-keys`);
+}
+
+/** Cadastra a chave. O tipo só é obrigatório quando a entrada é ambígua (CPF ou celular). */
+export function registerPixKey(accountId: string, key: string, type?: PixKeyType): Promise<PixKey> {
+  return post<PixKey>(`/accounts/${accountId}/pix-keys`, { key, type });
+}
+
+/** A chave aleatória é gerada pelo servidor. */
+export function createRandomPixKey(accountId: string): Promise<PixKey> {
+  return post<PixKey>(`/accounts/${accountId}/pix-keys/random`);
+}
+
+export function removePixKey(accountId: string, keyId: string): Promise<void> {
+  return request<void>(`/accounts/${accountId}/pix-keys/${keyId}`, { method: 'DELETE' });
+}
+
+export function lookupPixRecipient(accountId: string, key: string, type?: PixKeyType): Promise<PixRecipient> {
+  const params = new URLSearchParams({ key });
+  if (type) params.set('type', type);
+  return request<PixRecipient>(`/accounts/${accountId}/pix/recipient?${params}`);
+}
+
+/** Envia o Pix para o registro consultado; o keyId vem de lookupPixRecipient. */
+export function sendPix(
+  accountId: string,
+  pix: { key: string; keyType?: PixKeyType; keyId: string; amountCents: number; description?: string },
+): Promise<Transaction> {
+  return post<Transaction>(`/accounts/${accountId}/pix/transfers`, pix);
+}
+
+export function createDemoRecipient(): Promise<DemoRecipient> {
+  return post<DemoRecipient>('/pix/demo-recipients');
 }
 
 function post<T>(path: string, body?: unknown): Promise<T> {

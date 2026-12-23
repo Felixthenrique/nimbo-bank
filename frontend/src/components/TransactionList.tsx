@@ -1,22 +1,24 @@
 import type { Transaction } from '../api';
 import { formatBRL } from '../money';
-import { formatDay, formatTime, isCredit, shortId, typeLabel } from '../format';
+import { formatDay, formatTime, isCredit, shortId, transactionLabel } from '../format';
 import { Icon } from './Icon';
 
 function Row({ t }: { t: Transaction }) {
   const credit = isCredit(t);
-  const party = t.counterpartyAccountId;
+  // Transferências antigas, feitas sem nome, mostram um trecho do ID como antes.
+  const party = t.counterpartyName ?? (t.counterpartyAccountId && shortId(t.counterpartyAccountId));
   return (
     <li className="tx">
       <span className={`tx__icon ${credit ? 'tx__icon--in' : ''}`}>
         <Icon name={t.type.startsWith('TRANSFER') ? 'transfer' : credit ? 'deposit' : 'withdraw'} size={18} />
       </span>
       <span className="tx__main">
-        <span className="tx__title">{typeLabel[t.type]}</span>
+        <span className="tx__title">{transactionLabel(t)}</span>
         <span className="tx__meta">
           {formatTime(t.timestamp)}
-          {party && ` · ${t.type === 'TRANSFER_OUT' ? 'para' : 'de'} ${shortId(party)}`}
+          {party && ` · ${t.type === 'TRANSFER_OUT' ? 'para' : 'de'} ${party}`}
         </span>
+        {t.description && <span className="tx__meta tx__desc">{t.description}</span>}
       </span>
       <span className="tx__values">
         <span className={`tx__amount ${credit ? 'tx__amount--in' : ''}`}>

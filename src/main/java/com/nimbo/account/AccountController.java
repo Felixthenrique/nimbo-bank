@@ -21,7 +21,8 @@ public class AccountController {
 
     @PostMapping("/accounts")
     public UUID createAccount() {
-        Account account = new Account(0);
+        // A resposta continua sendo só o UUID; o nome fictício aparece no extrato.
+        Account account = new Account(0, FictitiousNames.next());
         accountRepository.save(account);
         return account.getAccountId();
     }
@@ -66,11 +67,7 @@ public class AccountController {
     }
 
     private Account findOrThrow(UUID accountId) {
-        Account account = accountRepository.findById(accountId);
-        if (account == null) {
-            throw new AccountNotFoundException(accountId);
-        }
-        return account;
+        return accountRepository.require(accountId);
     }
 
     private static int requireAmount(Integer amountCents) {

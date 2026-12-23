@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Home } from './screens/Home';
-import { Operation, type OpKind } from './screens/Operation';
+import { Deposit } from './screens/Deposit';
+import { PixKeys } from './screens/PixKeys';
+import { PixTransfer } from './screens/PixTransfer';
 import { StatementView } from './screens/StatementView';
 import { Welcome } from './screens/Welcome';
 import { saveAccount } from './storage';
 import { useStatement } from './useStatement';
 
-export type View = 'home' | 'statement' | OpKind;
+export type View = 'home' | 'statement' | 'deposit' | 'transfer' | 'keys';
 
 export function App() {
   // Sempre começa na tela de entrada: o usuário escolhe usar a conta de teste.
@@ -50,16 +52,17 @@ export function App() {
     );
   }
 
-  if (view !== 'home' && statement) {
+  if (view === 'keys') return <PixKeys accountId={accountId} onBack={() => setView('home')} />;
+
+  if (view === 'deposit' && statement) {
     return (
-      <Operation
-        key={view}
-        kind={view}
-        accountId={accountId}
-        balanceCents={statement.balanceCents}
-        onSettled={refresh}
-        onExit={setView}
-      />
+      <Deposit accountId={accountId} balanceCents={statement.balanceCents} onSettled={refresh} onExit={setView} />
+    );
+  }
+
+  if (view === 'transfer' && statement) {
+    return (
+      <PixTransfer accountId={accountId} balanceCents={statement.balanceCents} onSettled={refresh} onExit={setView} />
     );
   }
 

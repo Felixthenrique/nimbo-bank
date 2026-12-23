@@ -1,5 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, createAccount, deposit, getBalance, getStatement, isUuid, transfer, withdraw } from './api';
+import {
+  ApiError,
+  createAccount,
+  createDemoRecipient,
+  createRandomPixKey,
+  deposit,
+  getBalance,
+  getStatement,
+  isUuid,
+  listPixKeys,
+  lookupPixRecipient,
+  registerPixKey,
+  removePixKey,
+  sendPix,
+  transfer,
+  withdraw,
+} from './api';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -132,6 +148,72 @@ describe('erros', () => {
     const e = await failure(transfer(A, B, 100));
     expect(e.kind).toBe('server');
     expect(e.uncertain).toBe(true);
+  });
+});
+
+describe('Pix simulado', () => {
+  it('cadastra, lista, gera e remove chaves', async () => {
+    const fetchMock = reply(201, {});
+    await registerPixKey(A, '11900000083', 'CPF');
+    await registerPixKey(A, 'ana@nimbo.test');
+    await createRandomPixKey(A);
+    await listPixKeys(A);
+    expect(fetchMock.mock.calls[0][0]).toBe(`/api/accounts/${A}/pix-keys`);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ key: '11900000083', type: 'CPF' });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ key: 'ana@nimbo.test' });
+    expect(fetchMock.mock.calls[2][0]).toBe(`/api/accounts/${A}/pix-keys/random`);
+    expect(fetchMock.mock.calls[2][1].method).toBe('POST');
+    expect(fetchMock.mock.calls[3][1].method).toBeUndefined();
+  });
+
+  it('remoção com 204 sem corpo', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(removePixKey(A, B)).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls[0][0]).toBe(`/api/accounts/${A}/pix-keys/${B}`);
+    expect(fetchMock.mock.calls[0][1].method).toBe('DELETE');
+  });
+
+  it('consulta o destinatário codificando a chave na URL e recebe o keyId', async () => {
+    const fetchMock = reply(200, { keyId: B, holderName: 'Lia Cirro', keyType: 'PHONE', key: '+5511987654321' });
+    const recipient = await lookupPixRecipient(A, '+5511987654321', 'PHONE');
+    expect(fetchMock.mock.calls[0][0]).toBe(`/api/accounts/${A}/pix/recipient?key=%2B5511987654321&type=PHONE`);
+    expect(recipient.keyId).toBe(B);
+  });
+
+  it('envia Pix com chave, keyId consultado, valor e descrição', async () => {
+    const fetchMock = reply(200, {});
+    await sendPix(A, { key: 'ana@nimbo.test', keyType: 'EMAIL', keyId: B, amountCents: 1050, description: 'Almoço' });
+    expect(fetchMock.mock.calls[0][0]).toBe(`/api/accounts/${A}/pix/transfers`);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      key: 'ana@nimbo.test',
+      keyType: 'EMAIL',
+      keyId: B,
+      amountCents: 1050,
+      description: 'Almoço',
+    });
+  });
+
+  it('cria destinatário de exemplo', async () => {
+    const fetchMock = reply(201, { holderName: 'Nina Brisa', keys: [] });
+    await expect(createDemoRecipient()).resolves.toEqual({ holderName: 'Nina Brisa', keys: [] });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/pix/demo-recipients');
+  });
+
+  it.each([
+    [404, 'PIX_KEY_NOT_FOUND', 'pix_key_not_found'],
+    [409, 'PIX_KEY_CHANGED', 'pix_key_changed'],
+    [400, 'PIX_KEY_ID_REQUIRED', 'pix_key_changed'],
+    [400, 'INVALID_PIX_KEY', 'pix_key_invalid'],
+    [400, 'AMBIGUOUS_PIX_KEY', 'pix_key_ambiguous'],
+    [409, 'PIX_KEY_ALREADY_REGISTERED', 'pix_key_taken'],
+    [422, 'PIX_KEY_LIMIT_REACHED', 'pix_key_limit'],
+    [400, 'INVALID_DESCRIPTION', 'invalid'],
+  ])('%i %s → %s', async (status, code, kind) => {
+    problem(status, code);
+    const e = await failure(sendPix(A, { key: 'x@nimbo.test', keyId: B, amountCents: 1 }));
+    expect(e.kind).toBe(kind);
+    expect(e.uncertain).toBe(false);
   });
 });
 

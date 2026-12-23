@@ -80,7 +80,7 @@ export function Welcome({ notice, onEnter }: Props) {
         <Mascot mood={busy ? 'busy' : 'calm'} size={112} />
         <h1>Seu banco leve, para testar sem medo.</h1>
         <p className="muted">
-          Um simulador de conta digital. Experimente depósitos, saques, transferências e extrato com valores fictícios.
+          Um simulador de conta digital. Experimente créditos de teste, Pix simulado e extrato com valores e dados fictícios.
         </p>
       </section>
 
