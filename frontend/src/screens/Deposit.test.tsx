@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Deposit } from './Deposit';
 
@@ -68,11 +68,14 @@ describe('Crédito de teste', () => {
     expect(posts()).toHaveLength(1);
     expect(posts()[0][0]).toBe(`/api/accounts/${ME}/deposits`);
     expect(posts()[0][1].body).toBe('{"amountCents":1050}');
-    expect(screen.getByRole('status').textContent).toContain('Processando crédito de teste');
-    expect(screen.queryByRole('button', { name: 'Confirmar crédito de teste' })).toBeNull();
+    expect(screen.getByText('Revise antes de confirmar')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Enviando…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(document.querySelector('.processing-screen')).toBeNull();
+    expect(screen.queryByText('Crédito de teste concluído')).toBeNull();
 
-    finish(json(200, credit(1050, 6050)));
-    expect(await screen.findByText('Crédito de teste concluído')).toBeTruthy();
+    // A resposta da API basta; não precisamos avançar nenhum timer.
+    await act(async () => finish(json(200, credit(1050, 6050))));
+    expect(screen.getByText('Crédito de teste concluído')).toBeTruthy();
     expect(screen.getByText('R$ 60,50')).toBeTruthy(); // novo saldo vindo da resposta
     expect(onSettled).toHaveBeenCalledOnce();
     expect(posts()).toHaveLength(1);

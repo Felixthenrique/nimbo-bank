@@ -245,7 +245,7 @@ describe('segurança', () => {
     [403, { code: 'PIN_INCORRECT', remainingAttempts: 1 }, 'pin_incorrect', 'PIN incorreto. Resta 1 tentativa.'],
     [429, { code: 'PIN_LOCKED', retryAfterSeconds: 300 }, 'pin_locked', 'Muitas tentativas erradas. Por segurança, a confirmação está bloqueada por cerca de 5 min.'],
     [409, { code: 'PIN_NOT_CONFIGURED' }, 'pin_not_configured', 'Cadastre o PIN de movimentação antes de confirmar.'],
-    [400, { code: 'WEAK_PIN' }, 'pin_invalid', 'Evite dígitos repetidos (111111) e sequências (123456, 654321).'],
+    [400, { code: 'WEAK_PIN' }, 'pin_invalid', 'Evite dígitos repetidos, sequências e padrões como 111111, 123456, 121212, 123123 e 112233.'],
     [403, { code: 'AUTHORIZATION_EXPIRED' }, 'authorization', 'A confirmação expirou. Nada foi enviado. Confirme de novo.'],
     [403, { code: 'AUTHORIZATION_ALREADY_USED' }, 'authorization', 'Essa confirmação já foi usada. Nada foi enviado de novo.'],
     [403, { code: 'AUTHORIZATION_MISMATCH' }, 'authorization', 'A confirmação não vale para esta operação. Nada foi enviado. Confirme de novo.'],

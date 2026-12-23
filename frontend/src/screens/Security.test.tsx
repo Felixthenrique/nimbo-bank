@@ -75,6 +75,13 @@ describe('Segurança', () => {
     render(<Security accountId={ME} onBack={vi.fn()} />);
     expect(await screen.findByText(/Não use a senha do seu banco/)).toBeTruthy();
     expect(screen.getByText('Cadastre o PIN primeiro. Ele é pedido para ativar a biometria.')).toBeTruthy();
+    for (const weak of ['121212', '909090', '123123', '456456', '112233', '998877', '119922']) {
+      fireEvent.change(screen.getByLabelText('Novo PIN de movimentação'), { target: { value: weak } });
+      fireEvent.change(screen.getByLabelText('Repita o PIN'), { target: { value: weak } });
+      fireEvent.click(screen.getByRole('button', { name: 'Cadastrar PIN' }));
+      expect(screen.getByText(/Evite dígitos repetidos/)).toBeTruthy();
+      expect(bodies('/security/pin')).toHaveLength(0);
+    }
     fireEvent.change(screen.getByLabelText('Novo PIN de movimentação'), { target: { value: PIN } });
     fireEvent.change(screen.getByLabelText('Repita o PIN'), { target: { value: '246811' } });
     fireEvent.click(screen.getByRole('button', { name: 'Cadastrar PIN' }));
@@ -91,6 +98,14 @@ describe('Segurança', () => {
     state.pinConfigured = true;
     render(<Security accountId={ME} onBack={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Alterar PIN' }));
+    fireEvent.change(screen.getByLabelText('PIN atual'), { target: { value: PIN } });
+    for (const weak of ['121212', '123123', '112233']) {
+      fireEvent.change(screen.getByLabelText('Novo PIN'), { target: { value: weak } });
+      fireEvent.change(screen.getByLabelText('Repita o novo PIN'), { target: { value: weak } });
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar novo PIN' }));
+      expect(screen.getByText(/Evite dígitos repetidos/)).toBeTruthy();
+      expect(bodies('/security/pin')).toHaveLength(0);
+    }
     fireEvent.change(screen.getByLabelText('PIN atual'), { target: { value: '975310' } });
     fireEvent.change(screen.getByLabelText('Novo PIN'), { target: { value: '135792' } });
     fireEvent.change(screen.getByLabelText('Repita o novo PIN'), { target: { value: '135792' } });

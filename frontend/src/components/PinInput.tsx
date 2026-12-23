@@ -60,8 +60,13 @@ export function PinInput({
 export function pinProblem(pin: string): string | null {
   if (!/^\d{6}$/.test(pin)) return 'O PIN precisa ter exatamente 6 dígitos.';
   const steps = [...pin].slice(1).map((d, i) => Number(d) - Number(pin[i]));
-  if (steps.every((s) => s === 0) || steps.every((s) => s === 1) || steps.every((s) => s === -1)) {
-    return 'Evite dígitos repetidos (111111) e sequências (123456, 654321).';
+  // As mesmas regras da API: blocos de dois ou três dígitos e três pares iguais.
+  const repeatedTwo = pin.slice(0, 2).repeat(3) === pin;
+  const repeatedThree = pin.slice(0, 3).repeat(2) === pin;
+  const paired = pin[0] === pin[1] && pin[2] === pin[3] && pin[4] === pin[5];
+  if (steps.every((s) => s === 0) || steps.every((s) => s === 1) || steps.every((s) => s === -1)
+      || repeatedTwo || repeatedThree || paired) {
+    return 'Evite dígitos repetidos, sequências e padrões como 111111, 123456, 121212, 123123 e 112233.';
   }
   return null;
 }

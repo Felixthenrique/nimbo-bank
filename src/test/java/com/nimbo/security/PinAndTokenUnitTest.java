@@ -59,6 +59,10 @@ class PinAndTokenUnitTest {
         assertThat(PinService.isWeak("111111".toCharArray())).isTrue();
         assertThat(PinService.isWeak("345678".toCharArray())).isTrue();
         assertThat(PinService.isWeak("876543".toCharArray())).isTrue();
+        for (String weak : new String[] {"121212", "909090", "123123", "456456", "112233", "998877", "119922"}) {
+            assertThat(PinService.isWeak(weak.toCharArray())).as(weak).isTrue();
+        }
+        assertThat(PinService.isWeak("112238".toCharArray())).isFalse();
         assertThat(PinService.isWeak("246810".toCharArray())).isFalse();
         assertThat(PinService.isWeak("123457".toCharArray())).isFalse();
     }

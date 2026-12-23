@@ -12,7 +12,7 @@ export interface DetailRow {
 }
 
 // A animação tem uma duração mínima, mas nunca decide o resultado da operação.
-const MIN_PROCESSING_MS = 750;
+const MIN_PROCESSING_MS = 3_000;
 export async function finishProcessing(startedAt: number) {
   const remaining = MIN_PROCESSING_MS - (performance.now() - startedAt);
   if (remaining > 0) await new Promise<void>((resolve) => setTimeout(resolve, remaining));
@@ -21,7 +21,7 @@ export async function finishProcessing(startedAt: number) {
 export function ProcessingScreen({ title }: { title: string }) {
   return (
     <main className="screen result processing-screen" aria-busy="true" role="status">
-      <Mascot mood="focused" size={120} />
+      <Mascot mood="calm" size={120} />
       <h1 className="result__title">{title}</h1>
       <p className="muted">Aguarde a confirmação da operação.</p>
       <span className="processing-dots" aria-hidden="true"><i/><i/><i/></span>

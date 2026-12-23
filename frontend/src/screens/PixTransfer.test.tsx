@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, configure, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PixTransfer } from './PixTransfer';
+
+// A tela de processamento dura pelo menos 3 segundos, mesmo com a API rápida.
+configure({ asyncUtilTimeout: 4_500 });
+vi.setConfig({ testTimeout: 12_000 });
 
 const ME = '11111111-1111-4111-8111-111111111111';
 const KEY_ID = '44444444-4444-4444-8444-444444444444';
@@ -184,6 +188,7 @@ describe('Pix', () => {
     expect(calls('/pix/transfers')).toHaveLength(0);
     typePin(PIN);
     const confirm = screen.getByRole('button', { name: 'Confirmar Pix' });
+    const startedAt = performance.now();
     fireEvent.click(confirm);
     fireEvent.click(confirm);
     await waitFor(() => expect(calls('/pix/transfers')).toHaveLength(1));
@@ -211,9 +216,13 @@ describe('Pix', () => {
     });
 
     expect(screen.getByText('Enviando Pix')).toBeTruthy();
+    expect(document.querySelector('.processing-screen .mascot--calm')).toBeTruthy();
+    expect(document.querySelector('.mascot--happy, .mascot--sad')).toBeNull();
     expect(screen.queryByText('Pix enviado')).toBeNull();
     finish(json(200, sent(1250, 3750, 'Almoço de sexta')));
     expect(await screen.findByText('Pix enviado')).toBeTruthy();
+    expect(document.querySelector('.result--success .mascot--happy')).toBeTruthy();
+    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(3_000);
     expect(screen.getByText('Tomás Cúmulo')).toBeTruthy();
     expect(screen.getByText('R$ 37,50')).toBeTruthy();
     expect(onSettled).toHaveBeenCalledOnce();
@@ -262,6 +271,7 @@ describe('Pix', () => {
     await confirmPix();
 
     expect(await screen.findByText('Operação não concluída')).toBeTruthy();
+    expect(document.querySelector('.result--failure .mascot--sad')).toBeTruthy();
     expect(screen.getByText('Saldo insuficiente para esta operação.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Revisar e tentar de novo' }));
     expect((screen.getByPlaceholderText('0,00') as HTMLInputElement).value).toBe('20,00');

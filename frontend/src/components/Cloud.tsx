@@ -44,7 +44,7 @@ export function HiddenBalance({ size = 60 }: { size?: number }) {
   );
 }
 
-export type Mood = 'calm' | 'happy' | 'sad' | 'busy' | 'focused';
+export type Mood = 'calm' | 'happy' | 'sad' | 'busy';
 
 const faces: Record<Mood, ReactNode> = {
   calm: (
@@ -68,14 +68,6 @@ const faces: Record<Mood, ReactNode> = {
     </>
   ),
 
-  focused: (
-    <>
-      <path d="M23 24.5l5 2M39 24.5l-5 2" />
-      <circle cx="26" cy="29" r="1.45" />
-      <circle cx="36" cy="29" r="1.45" />
-      <path d="M28.5 34h5" />
-    </>
-  ),
   busy: (
     <>
       <circle cx="26.5" cy="26.5" r="1.6" />

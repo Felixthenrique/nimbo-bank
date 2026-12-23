@@ -165,7 +165,7 @@ public class PinService {
         }
         if (isWeak(pin)) {
             throw new AuthException(Code.WEAK_PIN,
-                    "Avoid repeated digits (111111) and straight sequences (123456, 654321).");
+                    "Avoid identical digits, straight sequences and repeated blocks or pairs.");
         }
     }
 
@@ -189,7 +189,17 @@ public class PinService {
             up &= step == 1;
             down &= step == -1;
         }
-        return same || up || down;
+        // Bloqueia blocos repetidos (121212, 123123) e três pares de dígitos (112233).
+        boolean repeatedTwo = true;
+        boolean repeatedThree = true;
+        for (int i = 2; i < pin.length; i++) {
+            repeatedTwo &= pin[i] == pin[i % 2];
+            if (i >= 3) {
+                repeatedThree &= pin[i] == pin[i % 3];
+            }
+        }
+        boolean paired = pin[0] == pin[1] && pin[2] == pin[3] && pin[4] == pin[5];
+        return same || up || down || repeatedTwo || repeatedThree || paired;
     }
 
     private static void wipe(char[]... values) {

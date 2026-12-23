@@ -231,7 +231,7 @@ function toApiError(status: number, body: unknown, mutation: boolean): ApiError 
     case 'INVALID_PIN_FORMAT':
       return new ApiError('pin_invalid', 'O PIN precisa ter exatamente 6 dígitos.', false, detail);
     case 'WEAK_PIN':
-      return new ApiError('pin_invalid', 'Evite dígitos repetidos (111111) e sequências (123456, 654321).', false, detail);
+      return new ApiError('pin_invalid', 'Evite dígitos repetidos, sequências e padrões como 111111, 123456, 121212, 123123 e 112233.', false, detail);
     case 'PIN_CONFIRMATION_MISMATCH':
       return new ApiError('pin_invalid', 'Os dois PINs digitados não são iguais.', false, detail);
     // A autorização não serviu: o servidor recusou antes de mexer no saldo.

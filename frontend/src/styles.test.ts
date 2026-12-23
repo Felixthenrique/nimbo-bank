@@ -59,6 +59,12 @@ describe('estilos', () => {
     expect(css).toMatch(/--pad-top:\s*max\(16px, env\(safe-area-inset-top\)\)/);
   });
 
+  it('suaviza a entrada de sucesso e falha, respeitando a redução de movimento', () => {
+    expect(css).toMatch(/result--success > :not\(\.mascot\), \.result--failure > :not\(\.mascot\)\s*\{\s*animation: result-reveal/);
+    expect(css).toMatch(/animation: result-wave 1\.25s/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*,\s*\*::before,\s*\*::after\s*\{\s*animation: none !important/);
+  });
+
   it('grades de atalhos encolhem sem estourar em 320px', () => {
     expect(css).toMatch(/grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
     expect(css).toMatch(/@media \(max-width: 359px\)/);

@@ -110,7 +110,7 @@ class SecurityApiTest {
         UUID id = createAccount();
         postJson("/accounts/" + id + "/security/pin", "{\"pin\": 246810, \"pinConfirmation\": 246810}")
                 .andExpect(status().isBadRequest());
-        for (String weak : new String[] {"000000", "777777", "123456", "654321", "012345", "987654"}) {
+        for (String weak : new String[] {"000000", "777777", "123456", "654321", "012345", "987654", "121212", "909090", "123123", "456456", "112233", "998877", "119922"}) {
             postJson("/accounts/" + id + "/security/pin",
                     "{\"pin\": \"" + weak + "\", \"pinConfirmation\": \"" + weak + "\"}")
                     .andExpect(jsonPath("$.code").value("WEAK_PIN"));
@@ -129,6 +129,10 @@ class SecurityApiTest {
         changePin(id, WRONG, "135792").andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("PIN_INCORRECT"))
                 .andExpect(jsonPath("$.remainingAttempts").value(4));
+        for (String weak : new String[] {"121212", "123123", "112233"}) {
+            changePin(id, PIN, weak).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("WEAK_PIN"));
+        }
         changePin(id, PIN, "135792").andExpect(status().isOk());
         verify(id, PIN).andExpect(jsonPath("$.code").value("PIN_INCORRECT"));
         verify(id, "135792").andExpect(status().isNoContent());
