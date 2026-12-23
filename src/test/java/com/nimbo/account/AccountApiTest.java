@@ -1,0 +1,343 @@
+package com.nimbo.account;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+
+import com.jayway.jsonpath.JsonPath;
+
+// Testa as rotas, a leitura do JSON e as respostas de erro da API.
+@SpringBootTest
+@AutoConfigureMockMvc
+class AccountApiTest {
+
+    @Autowired
+    MockMvc mvc;
+
+    // Confere o formato de resposta dos endpoints originais.
+
+    @Test
+    void createsAccount() throws Exception {
+        String body = mvc.perform(post("/accounts"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(body).matches("\"[0-9a-f-]{36}\"");
+        UUID id = UUID.fromString(body.replace("\"", ""));
+
+        mvc.perform(get("/accounts/{id}", id))
+                .andExpect(status().isOk())
+                .andExpect(content().string("0"));
+    }
+
+    @Test
+    void getBalanceUnknownAccount() throws Exception {
+        mvc.perform(get("/accounts/{id}", UUID.randomUUID()))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string(""));
+    }
+
+    @Test
+    void getBalanceInvalidId() throws Exception {
+        mvc.perform(get("/accounts/not-a-uuid")).andExpect(status().isBadRequest());
+    }
+
+    // Depósitos e saques
+
+    @Test
+    void depositThenWithdraw() throws Exception {
+        UUID id = createAccount();
+
+        postJson("/accounts/" + id + "/deposits", "{\"amountCents\": 10000}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("DEPOSIT"))
+                .andExpect(jsonPath("$.amountCents").value(10000))
+                .andExpect(jsonPath("$.balanceAfterCents").value(10000))
+                .andExpect(jsonPath("$.transactionId").isString())
+                .andExpect(jsonPath("$.timestamp").isString());
+
+        postJson("/accounts/" + id + "/withdrawals", "{\"amountCents\": 2500}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("WITHDRAWAL"))
+                .andExpect(jsonPath("$.balanceAfterCents").value(7500));
+
+        assertBalance(id, 7500);
+    }
+
+    @Test
+    void withdrawRejectsInsufficientFunds() throws Exception {
+        UUID id = createAccountWith(1000);
+
+        postJson("/accounts/" + id + "/withdrawals", "{\"amountCents\": 1001}")
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("INSUFFICIENT_FUNDS"))
+                .andExpect(jsonPath("$.detail", containsString("Insufficient funds")));
+
+        assertBalance(id, 1000);
+        mvc.perform(get("/accounts/{id}/statement", id)).andExpect(jsonPath("$.transactions", hasSize(1)));
+    }
+
+    @Test
+    void depositUnknownAccount() throws Exception {
+        UUID unknown = UUID.randomUUID();
+        postJson("/accounts/" + unknown + "/deposits", "{\"amountCents\": 100}")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"))
+                .andExpect(jsonPath("$.detail", containsString(unknown.toString())));
+    }
+
+    @Test
+    void withdrawUnknownAccount() throws Exception {
+        postJson("/accounts/" + UUID.randomUUID() + "/withdrawals", "{\"amountCents\": 100}")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"amountCents\": 0}", "{\"amountCents\": -100}", "{\"amountCents\": null}", "{}"})
+    void rejectsInvalidAmount(String body) throws Exception {
+        UUID id = createAccountWith(1000);
+
+        postJson("/accounts/" + id + "/deposits", body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_AMOUNT"));
+        postJson("/accounts/" + id + "/withdrawals", body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_AMOUNT"));
+
+        assertBalance(id, 1000);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"amountCents\": 10.5}",        // centavo fracionado não pode ser truncado
+            "{\"amountCents\": \"100\"}",     // texto não pode virar número
+            "{\"amountCents\": 2147483648}",  // não cabe em int
+            "{\"amountCents\": 99999999999999999999}",
+            "{\"amountCents\": true}",
+            "not json",
+            ""})
+    void rejectsMalformedBody(String body) throws Exception {
+        UUID id = createAccountWith(1000);
+
+        postJson("/accounts/" + id + "/deposits", body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
+
+        assertBalance(id, 1000);
+    }
+
+    @Test
+    void depositRejectsOverflow() throws Exception {
+        UUID id = createAccountWith(Integer.MAX_VALUE);
+
+        postJson("/accounts/" + id + "/deposits", "{\"amountCents\": 1}")
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("BALANCE_LIMIT_EXCEEDED"));
+
+        assertBalance(id, Integer.MAX_VALUE);
+    }
+
+    @Test
+    void rejectsNonJsonBody() throws Exception {
+        UUID id = createAccount();
+        mvc.perform(post("/accounts/{id}/deposits", id).contentType(MediaType.TEXT_PLAIN).content("100"))
+                .andExpect(status().isUnsupportedMediaType());
+        assertBalance(id, 0);
+    }
+
+    // Transferências
+
+    @Test
+    void transferMovesMoney() throws Exception {
+        UUID alice = createAccountWith(10_000);
+        UUID bob = createAccount();
+
+        postJson("/transfers", transfer(alice, bob, "3000"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.type").value("TRANSFER_OUT"))
+                .andExpect(jsonPath("$.amountCents").value(3000))
+                .andExpect(jsonPath("$.balanceAfterCents").value(7000))
+                .andExpect(jsonPath("$.counterpartyAccountId").value(bob.toString()));
+
+        assertBalance(alice, 7000);
+        assertBalance(bob, 3000);
+    }
+
+    @Test
+    void transferRejectsInsufficientFunds() throws Exception {
+        UUID alice = createAccountWith(1000);
+        UUID bob = createAccount();
+
+        postJson("/transfers", transfer(alice, bob, "1001"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("INSUFFICIENT_FUNDS"));
+
+        assertBalance(alice, 1000);
+        assertBalance(bob, 0);
+        mvc.perform(get("/accounts/{id}/statement", bob)).andExpect(jsonPath("$.transactions", hasSize(0)));
+    }
+
+    @Test
+    void transferRejectsSameAccount() throws Exception {
+        UUID alice = createAccountWith(1000);
+
+        postJson("/transfers", transfer(alice, alice, "100"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("SELF_TRANSFER"));
+
+        assertBalance(alice, 1000);
+    }
+
+    @Test
+    void transferUnknownDestination() throws Exception {
+        UUID alice = createAccountWith(1000);
+
+        postJson("/transfers", transfer(alice, UUID.randomUUID(), "100"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+
+        // Confere se a transferência recusada não gerou um débito.
+        assertBalance(alice, 1000);
+        mvc.perform(get("/accounts/{id}/statement", alice)).andExpect(jsonPath("$.transactions", hasSize(1)));
+    }
+
+    @Test
+    void transferUnknownSource() throws Exception {
+        UUID bob = createAccount();
+        postJson("/transfers", transfer(UUID.randomUUID(), bob, "100"))
+                .andExpect(status().isNotFound());
+        assertBalance(bob, 0);
+    }
+
+    @Test
+    void transferRejectsDestinationOverflow() throws Exception {
+        UUID alice = createAccountWith(1000);
+        UUID nearLimit = createAccountWith(Integer.MAX_VALUE);
+
+        postJson("/transfers", transfer(alice, nearLimit, "1"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("BALANCE_LIMIT_EXCEEDED"));
+
+        assertBalance(alice, 1000);
+        assertBalance(nearLimit, Integer.MAX_VALUE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-5", "null"})
+    void transferRejectsInvalidAmount(String amount) throws Exception {
+        UUID alice = createAccountWith(1000);
+        UUID bob = createAccount();
+
+        postJson("/transfers", transfer(alice, bob, amount))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_AMOUNT"));
+
+        assertBalance(alice, 1000);
+        assertBalance(bob, 0);
+    }
+
+    @Test
+    void transferRejectsInvalidAccountIds() throws Exception {
+        UUID alice = createAccountWith(1000);
+        postJson("/transfers", "{\"fromAccountId\": \"" + alice + "\", \"amountCents\": 100}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail", containsString("toAccountId")));
+        postJson("/transfers", "{\"fromAccountId\": \"not-a-uuid\", \"toAccountId\": \"" + alice
+                + "\", \"amountCents\": 100}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
+        assertBalance(alice, 1000);
+    }
+
+    // Extrato
+
+    @Test
+    void statementListsOperations() throws Exception {
+        UUID alice = createAccount();
+        UUID bob = createAccount();
+        postJson("/accounts/" + alice + "/deposits", "{\"amountCents\": 5000}");
+        postJson("/accounts/" + alice + "/withdrawals", "{\"amountCents\": 1000}");
+        postJson("/transfers", transfer(alice, bob, "1500"));
+        postJson("/accounts/" + alice + "/withdrawals", "{\"amountCents\": 999999}"); // recusado: não entra no extrato
+
+        mvc.perform(get("/accounts/{id}/statement", alice))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accountId").value(alice.toString()))
+                .andExpect(jsonPath("$.balanceCents").value(2500))
+                .andExpect(jsonPath("$.transactions", hasSize(3)))
+                .andExpect(jsonPath("$.transactions[0].type").value("DEPOSIT"))
+                .andExpect(jsonPath("$.transactions[0].balanceAfterCents").value(5000))
+                .andExpect(jsonPath("$.transactions[1].type").value("WITHDRAWAL"))
+                .andExpect(jsonPath("$.transactions[1].balanceAfterCents").value(4000))
+                .andExpect(jsonPath("$.transactions[2].type").value("TRANSFER_OUT"))
+                .andExpect(jsonPath("$.transactions[2].counterpartyAccountId").value(bob.toString()))
+                .andExpect(jsonPath("$.transactions[2].balanceAfterCents").value(2500));
+
+        String debitId = JsonPath.read(
+                mvc.perform(get("/accounts/{id}/statement", alice)).andReturn().getResponse().getContentAsString(),
+                "$.transactions[2].transactionId");
+
+        // O crédito no destino tem o mesmo id do débito na origem.
+        mvc.perform(get("/accounts/{id}/statement", bob))
+                .andExpect(jsonPath("$.balanceCents").value(1500))
+                .andExpect(jsonPath("$.transactions", hasSize(1)))
+                .andExpect(jsonPath("$.transactions[0].type").value("TRANSFER_IN"))
+                .andExpect(jsonPath("$.transactions[0].counterpartyAccountId").value(alice.toString()))
+                .andExpect(jsonPath("$.transactions[0].transactionId").value(debitId));
+    }
+
+    @Test
+    void statementUnknownAccount() throws Exception {
+        mvc.perform(get("/accounts/{id}/statement", UUID.randomUUID()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+    }
+
+    private UUID createAccount() throws Exception {
+        String body = mvc.perform(post("/accounts")).andReturn().getResponse().getContentAsString();
+        return UUID.fromString(body.replace("\"", ""));
+    }
+
+    // Abre a conta e deposita pela própria API.
+    private UUID createAccountWith(int cents) throws Exception {
+        UUID id = createAccount();
+        if (cents > 0) {
+            postJson("/accounts/" + id + "/deposits", "{\"amountCents\": " + cents + "}")
+                    .andExpect(status().isOk());
+        }
+        return id;
+    }
+
+    private ResultActions postJson(String path, String json) throws Exception {
+        return mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    private static String transfer(UUID from, UUID to, String amount) {
+        return "{\"fromAccountId\": \"" + from + "\", \"toAccountId\": \"" + to + "\", \"amountCents\": " + amount + "}";
+    }
+
+    private void assertBalance(UUID id, int expected) throws Exception {
+        mvc.perform(get("/accounts/{id}", id))
+                .andExpect(status().isOk())
+                .andExpect(content().string(Integer.toString(expected)));
+    }
+}

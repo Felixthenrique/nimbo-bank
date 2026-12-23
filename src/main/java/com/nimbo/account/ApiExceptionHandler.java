@@ -1,0 +1,53 @@
+package com.nimbo.account;
+
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+
+/**
+ * Padroniza as respostas de erro da API no formato application/problem+json.
+ *
+ * <p>400: requisição inválida. 404: conta não encontrada. 422: operação recusada por uma regra de negócio.
+ * A classe também padroniza os erros gerados pelo Spring.
+ */
+@RestControllerAdvice
+public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
+
+    @ExceptionHandler(AccountNotFoundException.class)
+    ProblemDetail accountNotFound(AccountNotFoundException e) {
+        return problem(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND", e.getMessage());
+    }
+
+    @ExceptionHandler(InvalidAmountException.class)
+    ProblemDetail invalidAmount(InvalidAmountException e) {
+        return problem(HttpStatus.BAD_REQUEST, "INVALID_AMOUNT", e.getMessage());
+    }
+
+    @ExceptionHandler(OperationRejectedException.class)
+    ProblemDetail rejected(OperationRejectedException e) {
+        return problem(HttpStatus.UNPROCESSABLE_ENTITY, e.getReason().name(), e.getMessage());
+    }
+
+    // Retorna uma mensagem clara para JSON inválido ou valores fora do formato esperado.
+    @Override
+    protected ResponseEntity<Object> handleHttpMessageNotReadable(
+            HttpMessageNotReadableException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        ProblemDetail body = problem(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST",
+                "Request body is missing or malformed. Amounts must be JSON integers of cents "
+                        + "between 1 and " + Integer.MAX_VALUE + "; account ids must be UUIDs.");
+        return handleExceptionInternal(ex, body, headers, HttpStatus.BAD_REQUEST, request);
+    }
+
+    private static ProblemDetail problem(HttpStatus status, String code, String detail) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+        problem.setProperty("code", code);
+        return problem;
+    }
+}
