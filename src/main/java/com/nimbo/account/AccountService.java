@@ -1,0 +1,85 @@
+package com.nimbo.account;
+
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Movimentações persistidas. Cada método é uma transação do PostgreSQL: o saldo novo e os
+ * lançamentos do extrato são gravados juntos ou nada é gravado.
+ *
+ * <p>Antes de aplicar as regras de {@link Account}, as contas envolvidas são travadas com
+ * {@code SELECT ... FOR UPDATE}, sempre em ordem crescente de ID. Com a ordem fixa, duas
+ * transferências opostas (A→B e B→A) não entram em deadlock, e nenhuma operação lê um saldo que
+ * outra ainda vai mudar (sem atualizações perdidas).
+ */
+@Service
+public class AccountService {
+
+    private final AccountRepository accounts;
+    private final LedgerEntryRepository ledger;
+
+    public AccountService(AccountRepository accounts, LedgerEntryRepository ledger) {
+        this.accounts = accounts;
+        this.ledger = ledger;
+    }
+
+    /** Abre uma conta com saldo zero. */
+    @Transactional
+    public Account open(String holderName) {
+        return accounts.save(new Account(0, holderName));
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<Integer> balance(UUID accountId) {
+        return accounts.findById(accountId).map(Account::getBalanceCents);
+    }
+
+    @Transactional
+    public Transaction deposit(UUID accountId, int amountCents) {
+        Account account = accounts.requireForUpdate(accountId);
+        Transaction entry = account.deposit(amountCents);
+        ledger.save(new LedgerEntry(accountId, null, entry));
+        return entry;
+    }
+
+    @Transactional
+    public Transaction withdraw(UUID accountId, int amountCents) {
+        Account account = accounts.requireForUpdate(accountId);
+        Transaction entry = account.withdraw(amountCents);
+        ledger.save(new LedgerEntry(accountId, null, entry));
+        return entry;
+    }
+
+    /** Transfere entre contas e devolve o lançamento de saída (o da conta de origem). */
+    @Transactional
+    public Transaction transfer(UUID fromAccountId, UUID toAccountId, int amountCents, TransferNote note) {
+        // Trava as duas linhas sempre na mesma ordem. Se for a mesma conta, a segunda busca devolve o
+        // mesmo objeto e Account recusa com SELF_TRANSFER.
+        boolean fromFirst = fromAccountId.compareTo(toAccountId) <= 0;
+        Account first = accounts.requireForUpdate(fromFirst ? fromAccountId : toAccountId);
+        Account second = accounts.requireForUpdate(fromFirst ? toAccountId : fromAccountId);
+        Account from = fromFirst ? first : second;
+        Account to = fromFirst ? second : first;
+
+        Account.Transfer transfer = from.transfer(to, amountCents, note);
+        // Débito antes do crédito: os dois lançamentos saem nesta transação, com o mesmo transactionId.
+        ledger.save(new LedgerEntry(fromAccountId, toAccountId, transfer.debit()));
+        ledger.save(new LedgerEntry(toAccountId, fromAccountId, transfer.credit()));
+        return transfer.debit();
+    }
+
+    /**
+     * Saldo e lançamentos lidos na mesma foto do banco (REPEATABLE READ): o último
+     * {@code balanceAfterCents} sempre bate com o saldo, mesmo com transferências em andamento.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Statement statement(UUID accountId) {
+        Account account = accounts.require(accountId);
+        return new Statement(accountId, account.getHolderName(), account.getBalanceCents(),
+                ledger.findByAccountIdOrderByEntryIdAsc(accountId).stream().map(LedgerEntry::toTransaction).toList());
+    }
+}

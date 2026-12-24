@@ -5,13 +5,18 @@ Um roteiro curto para entender o código e explicá-lo numa entrevista. Leia os 
 ## 1. Caminho de uma requisição
 
 ```
-HTTP ──► AccountController ──► AccountRepository (busca por UUID)
+HTTP ──► AccountController (valida, confere se as contas existem, gasta o token)
                 │
-                └──► Account (regras + trava + extrato) ──► lançamentos Transaction
+                └──► AccountService (@Transactional)
+                        ├──► AccountRepository.findForUpdate  (SELECT … FOR UPDATE, em ordem de id)
+                        ├──► Account (regras) ──► lançamentos Transaction
+                        └──► LedgerEntryRepository (grava os lançamentos na mesma transação)
 erros ──► ApiExceptionHandler ──► 400 / 404 / 422 em problem+json
 ```
 
-Não existe camada de serviço de propósito. O controller só lê a entrada e busca as contas, e todas as regras ficam em `Account`. Com um único agregado e sem transação de banco, um serviço só repassaria chamadas. Quando entrar persistência, um `@Service` com `@Transactional` é o lugar natural para ele.
+Com o PostgreSQL, a camada de serviço passou a ter um papel claro: abrir a transação, travar as linhas na ordem certa e gravar saldo e lançamentos juntos. As regras continuam todas em `Account`, que segue testável sem Spring nem banco (`AccountTest`).
+
+O esquema vem só das migrações do Flyway (`src/main/resources/db/migration`). O Hibernate apenas confere se as entidades batem com as tabelas (`ddl-auto=validate`).
 
 ## 2. `Account`: a classe central
 
@@ -36,6 +41,11 @@ Ele torna atômica a alteração de *uma* conta, mas a transferência muda *dois
 ### Por que uma trava por conta e não uma global?
 Uma trava global também estaria correta, mas serializaria o banco inteiro. Com travas por conta, transferências sem relação (A→B e C→D) rodam em paralelo.
 
+### E no banco?
+O `synchronized` só vale dentro de uma JVM. No fluxo persistido, quem protege o saldo é o PostgreSQL: `AccountService.transfer` faz `SELECT … FOR UPDATE` nas duas contas, sempre a de menor id primeiro (a mesma ideia de ordem global, agora entre conexões e até entre instâncias). Quem chega depois espera o commit e lê o saldo já atualizado, então nenhuma atualização se perde. Os lançamentos ganham um `entry_id` sequencial enquanto a trava está presa, e por isso o extrato fica na mesma ordem em que o saldo mudou. Sem a trava, 10 testes de concorrência com o banco falham (conferido).
+
+Por que travar (pessimista) e não `@Version` (otimista)? Num simulador com poucas contas muito disputadas, a trava é simples e nunca precisa de nova tentativa. A versão otimista exigiria repetir a operação em caso de conflito, com cuidado para não repetir efeitos.
+
 ### Lançamentos de transferência
 Uma transferência grava `TRANSFER_OUT` na origem e `TRANSFER_IN` no destino com o **mesmo** `transactionId`. Cada lançamento guarda `balanceAfterCents`, então dá para refazer o extrato e auditar o saldo. O teste `randomTransfers` faz exatamente isso.
 
@@ -58,12 +68,14 @@ Uma transferência grava `TRANSFER_OUT` na origem e `TRANSFER_IN` no destino com
 - `AccountConcurrencyTest`: um latch solta milhares de tarefas ao mesmo tempo em 32 threads. Verifica que não há deadlock (timeout), que exatamente 10 de 100 saques de 100 passam num saldo de 1000, que nenhum depósito se perde, e que o dinheiro se conserva e o extrato bate com o saldo.
 - `AccountApiTest`: o contrato HTTP inteiro, via MockMvc.
 - `ConcurrentHttpTransfersTest`: as mesmas garantias por um Tomcat real em porta aleatória.
+- `PersistentLedgerTest`: as garantias de concorrência de novo, agora com conexões reais ao PostgreSQL, mais rollback (falha depois da transferência, erro do banco no meio dela) e as restrições `CHECK` do esquema.
+- `RestartPersistenceTest`: sobe a aplicação três vezes no mesmo banco e confere o que sobrevive ao reinício (saldo, extrato, chaves Pix, PIN, bloqueio, aparelho) e o que não deve sobreviver (tokens e desafios).
 
 Os testes de concorrência foram conferidos contra uma versão quebrada de propósito: trocando as travas da transferência por `synchronized (new Object())`, 9 dos 15 testes de concorrência falham.
 
 ## 6. Limitações (esteja pronto para discutir)
 
-- **Persistência**: tudo fica em memória e se perde ao reiniciar. As travas valem só dentro de uma JVM, então duas instâncias não seriam consistentes. Próximo passo: banco relacional, uma transação por operação, `SELECT … FOR UPDATE` (na mesma ordem de contas) ou `@Version` otimista com nova tentativa, e uma tabela de lançamentos como fonte da verdade.
+- **Persistência**: saldo, extrato, chaves Pix, PIN e aparelhos ficam no PostgreSQL. Os tokens de autorização e os desafios WebAuthn continuam só em memória, de propósito: duram minutos e um reinício os invalida. Com duas instâncias, saldo e bloqueio de PIN ficam consistentes, mas um token emitido numa instância não vale na outra.
 - **Autenticação**: não há. Quem tem o id movimenta a conta. Próximo passo: Spring Security, usuário dono das contas e checagem de dono antes de debitar.
 - **Idempotência**: um retry repete a operação. Próximo passo: cabeçalho `Idempotency-Key` guardado com o resultado.
 - **Limites**: centavos em `int` limitam o saldo a cerca de R$ 21 milhões, e o extrato cresce sem limite e sem paginação.

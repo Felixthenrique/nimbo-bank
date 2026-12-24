@@ -1,29 +1,32 @@
 package com.nimbo.account;
 
-import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
-import org.springframework.stereotype.Repository;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
-@Repository
-public class AccountRepository {
-    private final Map<UUID, Account> accounts = new ConcurrentHashMap<>();
+import jakarta.persistence.LockModeType;
 
-    public void save(Account account) {
-        accounts.put(account.getAccountId(), account);
-    }
+public interface AccountRepository extends JpaRepository<Account, UUID> {
 
-    public Account findById(UUID accountID) {
-        return accounts.get(accountID);
-    }
+    /**
+     * Carrega a conta com {@code SELECT ... FOR UPDATE}: outras transações que queiram travar a mesma
+     * linha esperam o commit. Só faz sentido dentro de uma transação.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Account a where a.accountId = :accountId")
+    Optional<Account> findForUpdate(@Param("accountId") UUID accountId);
 
     /** Busca a conta ou lança {@link AccountNotFoundException} (HTTP 404). */
-    public Account require(UUID accountId) {
-        Account account = accounts.get(accountId);
-        if (account == null) {
-            throw new AccountNotFoundException(accountId);
-        }
-        return account;
+    default Account require(UUID accountId) {
+        return findById(accountId).orElseThrow(() -> new AccountNotFoundException(accountId));
+    }
+
+    /** Trava a conta ou lança {@link AccountNotFoundException} (HTTP 404). */
+    default Account requireForUpdate(UUID accountId) {
+        return findForUpdate(accountId).orElseThrow(() -> new AccountNotFoundException(accountId));
     }
 }

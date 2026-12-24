@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.nimbo.account.Account;
 import com.nimbo.account.AccountRepository;
+import com.nimbo.account.AccountService;
 import com.nimbo.account.FictitiousNames;
 import com.nimbo.account.OperationRejectedException;
 import com.nimbo.account.OperationRejectedException.Reason;
@@ -44,11 +46,14 @@ public class PixController {
     static final int MAX_DESCRIPTION_LENGTH = 140;
 
     private final AccountRepository accounts;
+    private final AccountService accountService;
     private final PixKeyRegistry registry;
     private final MovementAuthorizations authorizations;
 
-    public PixController(AccountRepository accounts, PixKeyRegistry registry, MovementAuthorizations authorizations) {
+    public PixController(AccountRepository accounts, AccountService accountService, PixKeyRegistry registry,
+                         MovementAuthorizations authorizations) {
         this.accounts = accounts;
+        this.accountService = accountService;
         this.registry = registry;
         this.authorizations = authorizations;
     }
@@ -106,36 +111,33 @@ public class PixController {
         // Valida valor, keyId, descrição e formato da chave antes de gastar o token.
         MovementIntent intent = MovementIntent.pix(accountId, request.key(), request.keyType(), request.keyId(),
                 request.amountCents(), request.description());
-        Account source = accounts.require(accountId);
+        accounts.require(accountId);
         // Consome a autorização antes de executar: se ela não servir, nada muda.
         authorizations.consume(token, intent);
         PixKey key = resolveConfirmed(request.key(), request.keyType(), request.keyId());
-        // O destino vem do registro imutável já conferido. Se a chave for removida e recadastrada
-        // por outra conta a partir daqui, o dinheiro ainda vai para o titular que foi confirmado.
-        Account destination = accounts.require(key.accountId());
-        // A atomicidade e as regras de saldo continuam em Account.transferTo.
-        return source.transferTo(destination, intent.amountCents(),
+        // O destino vem do registro já conferido. Se a chave for removida e recadastrada por outra
+        // conta a partir daqui, o dinheiro ainda vai para o titular que foi confirmado.
+        // Saldo, limites e os dois lançamentos ficam numa única transação em AccountService.
+        return accountService.transfer(accountId, key.accountId(), intent.amountCents(),
                 new TransferNote(key.type(), key.value(), intent.description()));
     }
 
-    /** Cria um destinatário de exemplo com nome fictício, e-mail @nimbo.test e chave aleatória. */
+    /**
+     * Cria um destinatário de exemplo com nome fictício, e-mail @nimbo.test e chave aleatória.
+     * Conta e chaves são gravadas na mesma transação: ou o destinatário sai completo, ou nada fica.
+     */
     @PostMapping("/pix/demo-recipients")
     @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
     public DemoRecipient createDemoRecipient() {
-        Account account = new Account(0, FictitiousNames.next());
-        accounts.save(account);
+        Account account = accountService.open(FictitiousNames.next());
         UUID id = account.getAccountId();
         PixKey email = null;
         while (email == null) {
             String value = FictitiousNames.slug(account.getHolderName()) + "."
                     + ThreadLocalRandom.current().nextInt(1000, 10000) + "@nimbo.test";
-            if (registry.find(value).isEmpty()) {
-                try {
-                    email = registry.register(id, PixKeyType.EMAIL, value);
-                } catch (PixException taken) {
-                    // Outro cadastro usou o mesmo valor ao mesmo tempo; tenta outro número.
-                }
-            }
+            // Se o número já estiver em uso, tryRegister devolve vazio sem desfazer a transação.
+            email = registry.tryRegister(id, PixKeyType.EMAIL, value).orElse(null);
         }
         return new DemoRecipient(account.getHolderName(), List.of(email, registry.registerRandom(id)));
     }

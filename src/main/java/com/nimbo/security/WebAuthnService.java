@@ -5,6 +5,7 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -55,8 +58,9 @@ import com.yubico.webauthn.exception.RegistrationFailedException;
  * e o contador de assinaturas. Só então emitimos a autorização, presa à movimentação guardada
  * no servidor quando o desafio foi criado — nada que o cliente diga depois muda o que foi autorizado.
  *
- * <p>Desafios pendentes são de uso único (removidos do mapa antes da verificação) e expiram.
- * Tudo fica em memória e some ao reiniciar.
+ * <p>Os aparelhos cadastrados (ID da credencial, chave pública e contador) ficam no PostgreSQL e
+ * continuam valendo depois de reiniciar. Desafios pendentes são de uso único (removidos do mapa
+ * antes da verificação), expiram e ficam só em memória: um reinício os invalida de propósito.
  */
 @Service
 public class WebAuthnService {
@@ -68,20 +72,24 @@ public class WebAuthnService {
     private final Duration challengeTtl;
     private final ObjectMapper json;
     private final SecureRandom random = new SecureRandom();
-    private final MemoryCredentials credentials = new MemoryCredentials();
+    private final DatabaseCredentials credentials;
+    private final TransactionTemplate transaction;
     private final RelyingParty relyingParty;
     private final Map<String, PendingRegistration> registrations = new ConcurrentHashMap<>();
     private final Map<String, PendingAssertion> assertions = new ConcurrentHashMap<>();
-    private final Map<UUID, Object> accountLocks = new ConcurrentHashMap<>();
 
     public WebAuthnService(SecurityProperties properties, PinService pins, MovementAuthorizations authorizations,
-                           Clock clock, ObjectMapper json) {
+                           Clock clock, ObjectMapper json, WebAuthnUserHandleRepository handles,
+                           WebAuthnCredentialRepository storedCredentials,
+                           PlatformTransactionManager transactionManager) {
         this.config = properties.webauthn();
         this.pins = pins;
         this.authorizations = authorizations;
         this.clock = clock;
         this.challengeTtl = properties.challengeTtl();
         this.json = json;
+        this.credentials = new DatabaseCredentials(handles, storedCredentials);
+        this.transaction = new TransactionTemplate(transactionManager);
         this.relyingParty = RelyingParty.builder()
                 .identity(RelyingPartyIdentity.builder().id(config.rpId()).name(config.rpName()).build())
                 .credentialRepository(credentials)
@@ -122,7 +130,7 @@ public class WebAuthnService {
 
     public List<DeviceCredential> devicesOf(UUID accountId) {
         return credentials.of(accountId).stream()
-                .map(c -> new DeviceCredential(c.credentialId().getBase64Url(), c.createdAt()))
+                .map(c -> new DeviceCredential(c.credentialId(), c.createdAt()))
                 .toList();
     }
 
@@ -170,9 +178,8 @@ public class WebAuthnService {
             if (!result.isUserVerified()) {
                 throw failed("The device did not verify the user.");
             }
-            StoredCredential stored = credentials.add(accountId, result.getKeyId().getId(),
-                    result.getPublicKeyCose(), result.getSignatureCount(), clock.instant());
-            return new DeviceCredential(stored.credentialId().getBase64Url(), stored.createdAt());
+            return credentials.add(accountId, result.getKeyId().getId(), result.getPublicKeyCose(),
+                    result.getSignatureCount(), clock.instant().truncatedTo(ChronoUnit.MICROS));
         } catch (RegistrationFailedException | IOException | IllegalArgumentException e) {
             throw failed("The device registration could not be verified.");
         }
@@ -181,7 +188,7 @@ public class WebAuthnService {
     /** Cria o desafio para autorizar uma movimentação específica com o aparelho. */
     public Options startAssertion(UUID accountId, MovementIntent intent) {
         requireEnabled();
-        if (credentials.of(accountId).isEmpty()) {
+        if (!credentials.hasAny(accountId)) {
             throw new AuthException(Code.WEBAUTHN_NOT_REGISTERED,
                     "No device is registered for this account. Use the PIN or register the device in Profile > Security.");
         }
@@ -209,8 +216,13 @@ public class WebAuthnService {
         requireEnabled();
         PendingAssertion pending = takePending(assertions, requestId, accountId,
                 PendingAssertion::accountId, PendingAssertion::expiresAt);
-        // Uma verificação por conta de cada vez: o contador lido e o gravado não se cruzam.
-        synchronized (accountLocks.computeIfAbsent(accountId, id -> new Object())) {
+        // Uma verificação por conta de cada vez, numa transação com a linha do user handle travada:
+        // o contador lido pela biblioteca e o gravado aqui não se cruzam, nem entre instâncias.
+        // Qualquer falha lança dentro da transação, que é desfeita sem gravar nada.
+        transaction.executeWithoutResult(status -> {
+            if (credentials.lockAccount(accountId).isEmpty()) {
+                throw failed("The device confirmation could not be verified.");
+            }
             AssertionResult result;
             try {
                 result = relyingParty.finishAssertion(FinishAssertionOptions.builder()
@@ -220,23 +232,25 @@ public class WebAuthnService {
             } catch (AssertionFailedException | IOException | IllegalArgumentException e) {
                 throw failed("The device confirmation could not be verified.");
             }
-            StoredCredential stored = credentials.find(result.getCredential().getCredentialId()).orElse(null);
+            String credentialId = result.getCredential().getCredentialId().getBase64Url();
+            WebAuthnCredential stored = credentials.find(credentialId).orElse(null);
             boolean owner = stored != null && stored.accountId().equals(accountId)
                     && result.getUsername().equals(accountId.toString());
             if (!result.isSuccess() || !owner || !result.isUserVerified() || !result.isSignatureCounterValid()) {
                 throw failed("The device confirmation could not be verified.");
             }
-            credentials.updateCounter(stored, result.getSignatureCount());
-        }
+            credentials.updateCounter(credentialId, result.getSignatureCount());
+        });
         return authorizations.issue(pending.intent());
     }
 
     /** Remove um aparelho cadastrado; exige o PIN. */
     public void remove(UUID accountId, String credentialId, char[] pin) {
         pins.verify(accountId, pin);
-        ByteArray id;
+        String id;
         try {
-            id = ByteArray.fromBase64Url(credentialId == null ? "" : credentialId);
+            // Normaliza o base64url para a mesma forma gravada no cadastro.
+            id = ByteArray.fromBase64Url(credentialId == null ? "" : credentialId).getBase64Url();
         } catch (Exception e) {
             throw notFound();
         }
@@ -291,59 +305,64 @@ public class WebAuthnService {
         return new AuthException(Code.WEBAUTHN_CREDENTIAL_NOT_FOUND, "This device is not registered on this account.");
     }
 
-    record StoredCredential(UUID accountId, ByteArray credentialId, ByteArray userHandle, ByteArray publicKeyCose,
-                            long signatureCount, Instant createdAt) {
-    }
-
     /**
-     * Credenciais em memória no formato que a Yubico consulta. O "username" é o ID da conta e o
-     * user handle é aleatório, sem dados pessoais.
+     * Credenciais gravadas no PostgreSQL, no formato que a Yubico consulta. O "username" é o ID da
+     * conta e o user handle é aleatório, sem dados pessoais.
      */
-    private final class MemoryCredentials implements CredentialRepository {
-        private final Map<UUID, ByteArray> handles = new ConcurrentHashMap<>();
-        private final Map<ByteArray, UUID> accountsByHandle = new ConcurrentHashMap<>();
-        private final Map<ByteArray, StoredCredential> byId = new ConcurrentHashMap<>();
+    private final class DatabaseCredentials implements CredentialRepository {
+        private final WebAuthnUserHandleRepository handles;
+        private final WebAuthnCredentialRepository stored;
+
+        DatabaseCredentials(WebAuthnUserHandleRepository handles, WebAuthnCredentialRepository stored) {
+            this.handles = handles;
+            this.stored = stored;
+        }
 
         ByteArray userHandleOf(UUID accountId) {
-            return handles.computeIfAbsent(accountId, id -> {
+            Optional<WebAuthnUserHandle> existing = handles.findById(accountId);
+            if (existing.isEmpty()) {
                 byte[] bytes = new byte[32];
                 random.nextBytes(bytes);
-                ByteArray handle = new ByteArray(bytes);
-                accountsByHandle.put(handle, id);
-                return handle;
-            });
+                // Em cadastros simultâneos só um handle é gravado; os dois leem o mesmo em seguida.
+                handles.insertIfAbsent(accountId, bytes);
+                existing = handles.findById(accountId);
+            }
+            return new ByteArray(existing.orElseThrow().userHandle());
         }
 
-        List<StoredCredential> of(UUID accountId) {
-            return byId.values().stream()
-                    .filter(c -> c.accountId().equals(accountId))
-                    .sorted(java.util.Comparator.comparing(StoredCredential::createdAt))
-                    .toList();
+        Optional<WebAuthnUserHandle> lockAccount(UUID accountId) {
+            return handles.findForUpdate(accountId);
         }
 
-        Optional<StoredCredential> find(ByteArray credentialId) {
-            return Optional.ofNullable(byId.get(credentialId));
+        boolean hasAny(UUID accountId) {
+            return stored.existsByAccountId(accountId);
         }
 
-        StoredCredential add(UUID accountId, ByteArray credentialId, ByteArray publicKeyCose, long counter,
+        List<WebAuthnCredential> of(UUID accountId) {
+            return stored.findByAccountIdOrderByCreatedAtAscCredentialIdAsc(accountId);
+        }
+
+        Optional<WebAuthnCredential> find(String credentialId) {
+            return stored.findById(credentialId);
+        }
+
+        DeviceCredential add(UUID accountId, ByteArray credentialId, ByteArray publicKeyCose, long counter,
                              Instant createdAt) {
-            StoredCredential stored = new StoredCredential(accountId, credentialId, userHandleOf(accountId),
-                    publicKeyCose, counter, createdAt);
+            userHandleOf(accountId);
             // Um mesmo ID de credencial nunca troca de dono.
-            if (byId.putIfAbsent(credentialId, stored) != null) {
+            if (stored.insertIfAbsent(credentialId.getBase64Url(), accountId, publicKeyCose.getBytes(), counter,
+                    createdAt) == 0) {
                 throw failed("This device credential is already registered.");
             }
-            return stored;
+            return new DeviceCredential(credentialId.getBase64Url(), createdAt);
         }
 
-        void updateCounter(StoredCredential stored, long counter) {
-            byId.computeIfPresent(stored.credentialId(), (id, current) -> new StoredCredential(current.accountId(),
-                    id, current.userHandle(), current.publicKeyCose(), counter, current.createdAt()));
+        void updateCounter(String credentialId, long counter) {
+            stored.updateSignatureCount(credentialId, counter);
         }
 
-        boolean remove(UUID accountId, ByteArray credentialId) {
-            StoredCredential current = byId.get(credentialId);
-            return current != null && current.accountId().equals(accountId) && byId.remove(credentialId, current);
+        boolean remove(UUID accountId, String credentialId) {
+            return stored.deleteOwnCredential(accountId, credentialId) > 0;
         }
 
         @Override
@@ -353,40 +372,52 @@ public class WebAuthnService {
                 return Set.of();
             }
             return of(accountId).stream()
-                    .map(c -> PublicKeyCredentialDescriptor.builder().id(c.credentialId()).build())
+                    .map(c -> PublicKeyCredentialDescriptor.builder().id(fromBase64Url(c.credentialId())).build())
                     .collect(Collectors.toSet());
         }
 
         @Override
         public Optional<ByteArray> getUserHandleForUsername(String username) {
             UUID accountId = parse(username);
-            return accountId == null ? Optional.empty() : Optional.ofNullable(handles.get(accountId));
+            return accountId == null ? Optional.empty()
+                    : handles.findById(accountId).map(h -> new ByteArray(h.userHandle()));
         }
 
         @Override
         public Optional<String> getUsernameForUserHandle(ByteArray userHandle) {
-            return Optional.ofNullable(accountsByHandle.get(userHandle)).map(UUID::toString);
+            return handles.findByUserHandle(userHandle.getBytes()).map(h -> h.accountId().toString());
         }
 
         @Override
         public Optional<RegisteredCredential> lookup(ByteArray credentialId, ByteArray userHandle) {
-            return find(credentialId)
-                    .filter(c -> c.userHandle().equals(userHandle))
-                    .map(MemoryCredentials::registered);
+            return lookupAll(credentialId).stream()
+                    .filter(c -> c.getUserHandle().equals(userHandle))
+                    .findFirst();
         }
 
         @Override
         public Set<RegisteredCredential> lookupAll(ByteArray credentialId) {
-            return find(credentialId).map(MemoryCredentials::registered).map(Set::of).orElse(Set.of());
+            return find(credentialId.getBase64Url())
+                    .flatMap(c -> handles.findById(c.accountId()).map(h -> registered(c, h)))
+                    .map(Set::of)
+                    .orElse(Set.of());
         }
 
-        private static RegisteredCredential registered(StoredCredential c) {
+        private static RegisteredCredential registered(WebAuthnCredential c, WebAuthnUserHandle handle) {
             return RegisteredCredential.builder()
-                    .credentialId(c.credentialId())
-                    .userHandle(c.userHandle())
-                    .publicKeyCose(c.publicKeyCose())
+                    .credentialId(fromBase64Url(c.credentialId()))
+                    .userHandle(new ByteArray(handle.userHandle()))
+                    .publicKeyCose(new ByteArray(c.publicKeyCose()))
                     .signatureCount(c.signatureCount())
                     .build();
+        }
+
+        private static ByteArray fromBase64Url(String value) {
+            try {
+                return ByteArray.fromBase64Url(value);
+            } catch (Exception e) {
+                throw new IllegalStateException("Stored credential id is not base64url.", e);
+            }
         }
 
         private static UUID parse(String username) {

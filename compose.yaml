@@ -1,0 +1,19 @@
+# PostgreSQL 16 local para o Nimbo. Uso: cp .env.example .env, troque a senha e rode
+#   docker compose --env-file .env up -d
+# A porta fica presa ao loopback (127.0.0.1): o banco não é exposto na rede.
+# Cria nimbo_demo (para o app) e nimbo_test (para os testes); as tabelas vêm do Flyway.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${NIMBO_DB_USER:?defina NIMBO_DB_USER no .env}
+      POSTGRES_PASSWORD: ${NIMBO_DB_PASSWORD:?defina NIMBO_DB_PASSWORD no .env}
+      POSTGRES_DB: nimbo_demo
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - nimbo-pgdata:/var/lib/postgresql/data
+      - ./docker/create-test-database.sql:/docker-entrypoint-initdb.d/create-test-database.sql:ro
+
+volumes:
+  nimbo-pgdata:

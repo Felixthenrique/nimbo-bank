@@ -28,7 +28,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * origem, RP ID, flags, assinatura e contador com a biblioteca da Yubico. Os campos públicos
  * permitem simular aparelhos com defeito ou mal-intencionados.
  */
-final class SoftwareAuthenticator {
+public final class SoftwareAuthenticator {
 
     static final int UP = 0x01;
     static final int UV = 0x04;
@@ -45,19 +45,19 @@ final class SoftwareAuthenticator {
     long counter = 0;
     byte[] userHandle;
 
-    SoftwareAuthenticator() throws Exception {
+    public SoftwareAuthenticator() throws Exception {
         new SecureRandom().nextBytes(credentialId);
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
         generator.initialize(new ECGenParameterSpec("secp256r1"));
         keys = generator.generateKeyPair();
     }
 
-    String credentialIdB64() {
+    public String credentialIdB64() {
         return B64.encodeToString(credentialId);
     }
 
     /** Resposta a navigator.credentials.create(), no formato JSON do WebAuthn L3. */
-    ObjectNode register(JsonNode publicKey) throws Exception {
+    public ObjectNode register(JsonNode publicKey) throws Exception {
         userHandle = Base64.getUrlDecoder().decode(publicKey.path("user").path("id").asText());
         byte[] clientData = clientData("webauthn.create", publicKey.path("challenge").asText());
         ByteArrayOutputStream auth = new ByteArrayOutputStream();
@@ -82,12 +82,12 @@ final class SoftwareAuthenticator {
     }
 
     /** Resposta a navigator.credentials.get(). Cada chamada incrementa o contador. */
-    ObjectNode assert_(JsonNode publicKey) throws Exception {
+    public ObjectNode assert_(JsonNode publicKey) throws Exception {
         counter++;
         return assertWithCounter(publicKey, counter);
     }
 
-    ObjectNode assertWithCounter(JsonNode publicKey, long signCount) throws Exception {
+    public ObjectNode assertWithCounter(JsonNode publicKey, long signCount) throws Exception {
         byte[] clientData = clientData("webauthn.get", publicKey.path("challenge").asText());
         ByteArrayOutputStream auth = new ByteArrayOutputStream();
         auth.write(sha256(rpId.getBytes(StandardCharsets.UTF_8)));

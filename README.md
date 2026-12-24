@@ -10,23 +10,50 @@ For a guided tour of the code (design decisions, concurrency, likely interview q
 
 Each account receives a unique `UUID` when it is created and keeps its balance in integer cents (`10_000` = R$ 100,00). Using whole numbers instead of `double` avoids the rounding errors that floating point causes with money.
 
-- **`Account`** owns the business rules and its own statement. Deposits, withdrawals and transfers reject zero or negative amounts, a withdrawal or transfer larger than the balance is refused, a transfer to the same account is refused, and no balance may go above `Integer.MAX_VALUE` cents (overflow protection).
-- **Atomicity.** Every operation validates everything first and only then changes state, so a refused operation leaves balances and history untouched. A transfer checks *both* sides (enough funds at the source, room at the destination) before moving anything.
-- **Concurrency.** Each account is guarded by its own lock (`synchronized`). A transfer holds both accounts' locks, always taken in the same order (lower account id first), so concurrent transfers in opposite directions cannot deadlock.
-- **`AccountRepository`** stores accounts in a `ConcurrentHashMap` keyed by `UUID`.
-- **`AccountController`** exposes the REST endpoints; **`ApiExceptionHandler`** turns failures into HTTP errors.
+- **`Account`** owns the business rules. Deposits, withdrawals and transfers reject zero or negative amounts, a withdrawal or transfer larger than the balance is refused, a transfer to the same account is refused, and no balance may go above `Integer.MAX_VALUE` cents (overflow protection). It is a plain domain class (unit-tested without Spring) that is also mapped as the `accounts` row.
+- **Persistence.** Everything lives in **PostgreSQL 16** through Spring Data JPA: accounts, the append-only statement (`ledger_entries`), Pix keys, PIN hashes with their failure counter and lock, and registered WebAuthn devices. Data survives restarts. The schema is owned by **Flyway** migrations; Hibernate only validates it (`ddl-auto=validate`).
+- **Atomicity.** **`AccountService`** runs each movement in one database transaction: the new balance(s) and the ledger entries (both sides of a transfer, sharing one `transactionId`) are committed together or not at all. A refused operation leaves balances and history untouched.
+- **Concurrency.** Before applying the rules, the service locks the involved account rows with `SELECT … FOR UPDATE`, always in the same order (lower account id first), so opposite transfers cannot deadlock and no update is lost, even across several app instances. The statement is ordered by an identity column written while the row lock is held, so it is always in balance order.
+- **`AccountController`** validates input, checks the accounts exist and spends the confirmation token; **`ApiExceptionHandler`** turns failures into HTTP errors.
 
 ## Running
 
-Requires Java 21 and Maven.
+Requires Java 21, Maven and a local PostgreSQL 16.
+
+The connection comes **only** from three environment variables. There is deliberately no default URL, so the app never falls back to some other database on the machine. Never commit the password.
+
+| Variable | Example |
+|---|---|
+| `NIMBO_DB_URL` | `jdbc:postgresql://127.0.0.1:55432/nimbo_demo` |
+| `NIMBO_DB_USER` | `nimbo` |
+| `NIMBO_DB_PASSWORD` | *(local secret, never committed)* |
+
+The easiest way to get a database is the included [`compose.yaml`](compose.yaml): PostgreSQL 16 bound to **127.0.0.1:55432 only** (not exposed on the network), with a `nimbo_demo` database for the app and a `nimbo_test` database for the tests.
 
 ```bash
+cp .env.example .env        # then change NIMBO_DB_PASSWORD; .env is git-ignored
+docker compose --env-file .env up -d
+set -a; source .env; set +a # export the three variables in this shell
+
 # if your default JDK is not 21:
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)   # macOS
 
-mvn test               # run the test suite
-mvn spring-boot:run    # start the API on http://localhost:8080
+mvn spring-boot:run    # migrates nimbo_demo and starts the loopback-only API on http://localhost:8080
 ```
+
+### Database schema and migrations
+
+Migrations live in [`src/main/resources/db/migration`](src/main/resources/db/migration) and run automatically at startup (Flyway, `V<n>__description.sql`). Hibernate never creates or alters tables (`ddl-auto=validate`), and Flyway `clean` is disabled. To change the schema, add a new `V2__….sql` file; never edit an applied migration.
+
+`V1__create_core_schema.sql` creates:
+
+- **`accounts`**: id, fictitious holder name, `balance_cents integer` with `CHECK (balance_cents >= 0)`. `integer` is exactly the Java `int` limit, so the database also refuses overflow.
+- **`ledger_entries`**: one immutable row per affected account (two per transfer). `entry_id` (identity) gives the order; `(account_id, transaction_id)` is unique; amounts must be positive and `balance_after_cents` non-negative. Counterparty name, Pix key and description are **snapshots** taken at the time of the operation, so removing a key later never changes the statement. The counterparty account id is always stored for transfers, but the API still hides it for Pix transfers, as before.
+- **`pix_keys`**: `key_value` is `UNIQUE` across the whole database. A new `key_id` is generated on every registration. Registration uses `INSERT … ON CONFLICT DO NOTHING`, so a taken value is reported as `409` without a SQL error that would poison the transaction. The five-keys-per-account limit is checked with the account row locked.
+- **`pin_credentials`**: 16-byte salt, iteration count, 32-byte PBKDF2 hash, `failed_attempts`, `locked_until`. No plaintext PIN.
+- **`webauthn_user_handles`** and **`webauthn_credentials`**: random 32-byte user handle per account, credential id, COSE public key and signature counter. None of these are secrets; the private key never leaves the device.
+
+**Not persisted on purpose:** movement authorization tokens and pending WebAuthn challenges stay in memory with their short expiry. A restart invalidates them, and the client simply confirms again.
 
 ## Web interface
 
@@ -34,7 +61,7 @@ The responsive React + TypeScript application lives in `frontend/`. It calls the
 
 Requirements: Node.js 24 LTS (or a compatible recent Node release), npm, Java 21 and Maven.
 
-Start the API in one terminal:
+Start the API in one terminal (with the database variables above exported):
 
 ```bash
 mvn spring-boot:run -Dspring-boot.run.arguments=--server.address=127.0.0.1
@@ -48,7 +75,7 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:5173 and choose **Usar conta de teste**. Create a recipient account in the transfer flow to try transfers. All balances and transaction histories are maintained by the backend and reset on restart.
+Open http://127.0.0.1:5173 and choose **Usar conta de teste**. Create a recipient account in the transfer flow to try transfers. All balances and transaction histories are kept by the backend in PostgreSQL and survive restarts.
 
 ```bash
 npm test                 # frontend unit and component tests (the 7 integration tests are skipped here)
@@ -83,7 +110,7 @@ The app is intended for local demonstrations only. Do not expose the simulator p
 
 ### Movement confirmation (test PIN and device biometrics)
 
-> **Demo only.** There is still **no login**: anyone who knows an account id can read it. The movement PIN is a *fictitious 6-digit test PIN* for this simulator, never a real bank or phone password. All security state (PIN hashes, lock counters, tokens, device credentials) lives **in memory** and is lost on restart. Nothing here is a production guarantee.
+> **Demo only.** There is still **no login**: anyone who knows an account id can read it. The movement PIN is a *fictitious 6-digit test PIN* for this simulator, never a real bank or phone password. PIN hashes, failure counters, locks and registered device public keys are stored in PostgreSQL, so a restart neither lets someone create a new PIN nor clears a lock. Tokens and pending device challenges are short-lived and in memory only, so a restart invalidates them on purpose. Nothing here is a production guarantee.
 
 - **Pix flow.** Key → amount → review → **Continuar** → *Confirme o Pix*: the masked 6-digit PIN field and **Confirmar Pix**. If the account has no PIN yet, the screen explains it and lets the user create and repeat a fictitious PIN; afterwards the user still types the PIN and taps **Confirmar Pix** — nothing is sent automatically. A wrong PIN stays on the screen (field cleared, attempts left). Only after the server issues the authorization does the existing `ProcessingScreen` run, and the blue/red result still comes from the API response.
 - **Profile → Segurança** creates the PIN, changes it (current PIN required; there is no reset, since there is no login to prove ownership) and manages the device.
@@ -91,9 +118,9 @@ The app is intended for local demonstrations only. Do not expose the simulator p
 
 **Backend enforcement.** `POST /accounts/{id}/pix/transfers`, the legacy `POST /transfers` and `POST /accounts/{id}/withdrawals` all require the `X-Nimbo-Authorization` header. The token is random (32 bytes, `SecureRandom`), single use, valid for 2 minutes and bound to the full operation: source account, type (`PIX`/`TRANSFER`/`WITHDRAWAL`), recipient (`toAccountId`, or Pix key type + canonical key + `keyId`), integer amount and normalized description. It is consumed atomically (compare-and-set) before the balance is touched; a missing, unknown, expired, reused or mismatched token is refused with no balance or statement change, and a mismatched token is burned. Malformed requests (invalid amount, missing `keyId`, unknown account) are refused before the token is spent. Deposits, `GET /accounts/{id}`, statements and Pix key management stay open. The `Account` domain class itself has no PIN logic; the controllers enforce it.
 
-**PIN storage.** PBKDF2-HMAC-SHA256, 600 000 iterations (OWASP 2023), 16-byte random salt per PIN, constant-time comparison (`MessageDigest.isEqual`); iterations are stored with each hash. Only the hash is kept. The PIN travels only in JSON bodies (as `char[]`, wiped after use), never in URLs, responses, logs or `localStorage`. Weak new PINs (identical digits, straight sequences, repeated two- or three-digit blocks and three pairs, such as `111111`, `123456`, `654321`, `121212`, `123123`, `112233`) are refused at registration and change. 5 wrong PINs per account lock confirmation for 5 minutes (`429`, `Retry-After`); concurrent wrong attempts are counted one by one under a per-account lock.
+**PIN storage.** PBKDF2-HMAC-SHA256, 600 000 iterations (OWASP 2023), 16-byte random salt per PIN, constant-time comparison (`MessageDigest.isEqual`); iterations are stored with each hash. Only the hash is kept. The PIN travels only in JSON bodies (as `char[]`, wiped after use), never in URLs, responses, logs or `localStorage`. Weak new PINs (identical digits, straight sequences, repeated two- or three-digit blocks and three pairs, such as `111111`, `123456`, `654321`, `121212`, `123123`, `112233`) are refused at registration and change. 5 wrong PINs per account lock confirmation for 5 minutes (`429`, `Retry-After`). Concurrent wrong attempts are counted one by one with the PIN row locked (`SELECT … FOR UPDATE`). A wrong attempt is committed before the error is returned, so the counter and the lock are durable.
 
-**WebAuthn.** Verified on the server with Yubico's official [`webauthn-server-core` 2.10.1](https://developers.yubico.com/java-webauthn-server/JavaDoc/webauthn-server-core/2.10.1/): exact RP ID and origins from properties, `userVerification: required`, platform authenticator requested, challenge single use with 2-minute expiry, signature, owner account and signature counter checked. A successful assertion only yields a movement token for the operation stored with the challenge; the client never sends a "verified" flag, and no biometric data reaches the server. Attestation is not requested (`none`); trust comes from the PIN checked at registration.
+**WebAuthn.** Verified on the server with Yubico's official [`webauthn-server-core` 2.10.1](https://developers.yubico.com/java-webauthn-server/JavaDoc/webauthn-server-core/2.10.1/): exact RP ID and origins from properties, `userVerification: required`, platform authenticator requested, challenge single use with 2-minute expiry, signature, owner account and signature counter checked. The counter is read and updated in one transaction with the account's user-handle row locked, and registered devices survive restarts. A successful assertion only yields a movement token for the operation stored with the challenge; the client never sends a "verified" flag, and no biometric data reaches the server. Attestation is not requested (`none`); trust comes from the PIN checked at registration.
 
 ```properties
 nimbo.security.webauthn.rp-id=localhost
@@ -232,24 +259,40 @@ A refused request never changes any balance or statement.
 
 ## Tests
 
-`mvn test` runs 202 tests. Withdrawal, transfer and Pix fixtures go through the real confirmation (`TestAuth` registers the test PIN and requests a token per operation); only the deliberate "no authorization" cases skip it. Tests use 1 000 PBKDF2 iterations (`src/test/resources/config/application.properties`) for speed; same algorithm and code path.
+`mvn test` runs 237 tests against a **real PostgreSQL test database**, with no mocks and no in-memory substitute. Point the same three variables at a database whose name ends in `_test`:
+
+```bash
+export NIMBO_DB_URL=jdbc:postgresql://127.0.0.1:55432/nimbo_test
+export NIMBO_DB_USER=nimbo
+export NIMBO_DB_PASSWORD=...   # your local secret
+mvn clean test
+```
+
+`TestDatabaseGuard` (test classpath only) aborts the run before any connection unless the URL is `127.0.0.1`/`localhost` and the database name ends in `_test`, so Flyway and the tests never touch `nimbo_demo` or another PostgreSQL. The tests never drop, truncate or delete data. Each test creates fresh accounts and random synthetic Pix values, so runs can be repeated on the same database.
+
+Withdrawal, transfer and Pix fixtures go through the real confirmation (`TestAuth` registers the test PIN and requests a token per operation); only the deliberate "no authorization" cases skip it. Tests use 1 000 PBKDF2 iterations (`src/test/resources/config/application.properties`) for speed; same algorithm and code path.
 
 - `SecurityApiTest`: PIN create-once, format/weak/confirmation errors, change with current PIN, 5 failures → lock and unlock (controlled clock), lock per account, missing/invalid/expired/reused/tampered tokens (amount, destination, type, account, Pix `keyId` and description), refused operations leave balance and statement intact, PIN and token absent from responses and logs.
 - `WebAuthnApiTest`: a software P-256 authenticator registers and signs through the API; success authorizes only the operation in the challenge; wrong origin/port/scheme, wrong RP ID, missing UV, other key, other challenge, reused or expired challenge, non-increasing counter, another account's device and a bare `{"verified": true}` are all refused.
 - `PinAndTokenUnitTest`: salt/hash properties, stored iterations, weak-PIN rules, token randomness, expiry, single use and a 16-thread race per token.
 - `ConcurrentHttpTransfersTest` also sends the same token from 32 parallel requests (exactly one succeeds) and 40 parallel wrong PINs (exactly 4 `PIN_INCORRECT`, then `PIN_LOCKED`).
+- `PinPersistenceTest`: the `pin_credentials` row holds only salt (16 B), iterations and hash (32 B), with no trace of the PIN; the same PIN gets different salts and hashes; wrong attempts and the lock are committed even though the request fails; a PIN change replaces salt and hash; concurrent first registrations have exactly one winner.
+- `RestartPersistenceTest`: starts the full application three times on random ports against the same test database and drives it over HTTP. It checks that statements (byte-identical JSON: `transactionId`s, timestamps, Pix snapshots), balances, Pix keys with the same `keyId`, the PIN, the failure counter, the lock and the WebAuthn device with its signature counter all survive restarts. A second PIN cannot be created after a restart. An old token and an old pending challenge are refused after restart, and a replayed device counter is refused.
+- `PersistentLedgerTest`: service-level tests over real connections. Opposite transfers neither deadlock nor lose updates; racing withdrawals never overdraw; 1 000 concurrent deposits are all counted; random transfers keep every statement replayable, conserve money and always produce exactly two matching sides. A failure after a transfer and a database error in the middle of one leave no partial write. Direct SQL that breaks the rules (negative balance, overflow, zero amount, transfer without counterparty) is refused by the schema. Removing the `FOR UPDATE` lock makes these tests fail, which was checked.
+- `TestDatabaseGuardTest`: which database URLs the test guard accepts.
 
-
-- `AccountTest`: business rules of the domain class (successful operations, invalid amounts, insufficient funds, self-transfer, overflow, no partial effects, statement order).
+- `AccountTest`: business rules of the domain class, without Spring or a database (successful operations, invalid amounts, insufficient funds, self-transfer, overflow, no partial effects, statement order).
 - `AccountConcurrencyTest`: thousands of operations from 32 threads at once: opposite-direction transfers (deadlock detection by timeout), racing withdrawals that must never overdraw, lost-update checks for deposits, and random transfers across six accounts with money-conservation and history-replay invariants.
 - `AccountApiTest`: the HTTP API through Spring MVC, including the compatibility of `POST /accounts` and `GET /accounts/{id}`, every error status above, and statements.
 - `ConcurrentHttpTransfersTest`: concurrent transfers against a real embedded Tomcat on a random port.
-- `PixKeysTest`, `PixKeyRegistryTest`, `PixApiTest`: Pix key formats, the key registry, lookup and transfer by key, including a missing `keyId` and keys removed and registered again by another account or by the same one.
+- `PixKeysTest`, `PixKeyRegistryTest`, `PixApiTest`: Pix key formats, the key registry, lookup and transfer by key, including a missing `keyId` and keys removed and registered again by another account or by the same one (new `keyId` each time). The registry tests run on PostgreSQL: concurrent registration of one value has one winner, 80 parallel registrations never exceed five keys, the `UNIQUE` constraint refuses a direct duplicate `INSERT`, and a taken value inside a transaction does not force a rollback.
 - `PixKeyRaceTest`: a key keeps changing owner while 8 threads look it up and pay; every cent must reach the holder shown by its own lookup.
 
 ## Current limitations
 
-- **In-memory persistence.** All accounts and statements live in the JVM heap and are lost on restart. Statements grow without bound and there is no pagination. A real version would use a database with transactions (for example `SELECT … FOR UPDATE` row locks or optimistic versioning) and would store the statement as an append-only ledger table. The locking here only works inside one JVM, so running two instances would break consistency.
+- **Statements are not paginated** and grow without bound. Pix key lookups are not locked against a concurrent removal; as before, a confirmed Pix still pays the holder shown by the lookup (`keyId`).
+- **Tokens and challenges are per instance.** They live in one JVM's memory. Balances and PIN locks are consistent across several instances (database locks), but a token issued by one instance is not valid on another.
+- **Local database only.** The compose file binds PostgreSQL to `127.0.0.1`; there is no TLS, backup or role separation (the app user owns the schema and runs migrations).
 - **No login.** Anyone who knows an account id can read its balance and statement and deposit into it. Money only leaves an account with a confirmation token (test PIN or registered device), but that is a per-operation check, not account authentication: no sessions, CSRF protection, rate limiting by IP or audit trail. Account ids are random UUIDs, but they are not credentials. Login, token-based auth (for example Spring Security with JWT/OAuth2) and ownership checks are still to do.
 - **No idempotency.** A retried `POST` (for example after a network timeout) executes again. Production APIs accept an `Idempotency-Key` header.
 - **Single currency, `int` cents.** The maximum balance is 2,147,483,647 cents (about R$ 21 million). Moving to `long` would raise the limit without changing the design.
@@ -257,4 +300,4 @@ A refused request never changes any balance or statement.
 
 ## Tech stack
 
-Java 21, Spring Boot 3.5 (Spring Web), Maven, JUnit 5 + AssertJ + Spring MockMvc. React, TypeScript, Vite and Vitest power the local web interface, with Lucide icons, `qrcode` for generating and `jsqr` for reading the simulated QR Codes.
+Java 21, Spring Boot 3.5 (Spring Web, Spring Data JPA/Hibernate), PostgreSQL 16, Flyway, Maven, JUnit 5 + AssertJ + Spring MockMvc. React, TypeScript, Vite and Vitest power the local web interface, with Lucide icons, `qrcode` for generating and `jsqr` for reading the simulated QR Codes.

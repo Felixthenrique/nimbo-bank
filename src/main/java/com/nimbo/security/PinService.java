@@ -6,22 +6,29 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.nimbo.security.AuthException.Code;
 import com.nimbo.security.PinHasher.PinHash;
 
 /**
- * PIN de movimentação (6 dígitos, fictício) de cada conta, guardado só como hash PBKDF2.
+ * PIN de movimentação (6 dígitos, fictício) de cada conta, guardado no PostgreSQL só como hash
+ * PBKDF2 com salt aleatório, junto do contador de tentativas falhas e do fim do bloqueio.
  *
- * <p>Cada conta tem um estado próprio, e todas as operações nele são feitas sob a trava desse
- * estado. Assim, tentativas simultâneas com PIN errado são contadas uma a uma e nunca passam
- * do limite. Ao atingir o limite, a conta fica bloqueada por um tempo curto.
+ * <p>Cada conferência trava a linha do PIN ({@code SELECT ... FOR UPDATE}). Assim, tentativas
+ * simultâneas com PIN errado são contadas uma a uma e nunca passam do limite, mesmo com mais de
+ * uma instância do servidor. Ao atingir o limite, a conta fica bloqueada por um tempo curto.
+ *
+ * <p>Um PIN errado precisa gravar a tentativa e ainda assim responder com erro. Por isso a
+ * conferência roda num {@link TransactionTemplate} que devolve o erro em vez de lançá-lo: a
+ * transação é confirmada com o contador novo e só depois o erro é lançado.
  *
  * <p>Não existe "esqueci o PIN": o simulador não tem login, então ninguém consegue provar que é
- * o dono da conta sem o PIN atual. A troca exige o PIN atual.
+ * o dono da conta sem o PIN atual. A troca exige o PIN atual. Como o PIN fica gravado, reiniciar o
+ * servidor não permite cadastrar outro.
  */
 @Service
 public class PinService {
@@ -30,55 +37,47 @@ public class PinService {
     private final Clock clock;
     private final int maxFailedAttempts;
     private final Duration lockDuration;
-    private final Map<UUID, PinState> states = new ConcurrentHashMap<>();
+    private final PinCredentialRepository pins;
+    private final TransactionTemplate transaction;
 
-    public PinService(SecurityProperties properties, Clock clock) {
+    public PinService(SecurityProperties properties, Clock clock, PinCredentialRepository pins,
+                      PlatformTransactionManager transactionManager) {
         this.hasher = new PinHasher(properties.pinIterations());
         this.clock = clock;
         this.maxFailedAttempts = properties.maxFailedAttempts();
         this.lockDuration = properties.lockDuration();
-    }
-
-    private static final class PinState {
-        PinHash pin;
-        int failures;
-        Instant lockedUntil;
+        this.pins = pins;
+        this.transaction = new TransactionTemplate(transactionManager);
     }
 
     public record PinStatus(boolean configured, boolean locked, Long retryAfterSeconds, int remainingAttempts) {
     }
 
     public PinStatus status(UUID accountId) {
-        PinState state = stateOf(accountId);
-        synchronized (state) {
-            Instant now = clock.instant();
-            expireLock(state, now);
-            boolean locked = state.lockedUntil != null;
-            return new PinStatus(state.pin != null, locked, locked ? secondsUntil(state.lockedUntil, now) : null,
-                    locked ? 0 : maxFailedAttempts - state.failures);
-        }
+        Instant now = clock.instant();
+        return pins.findById(accountId)
+                .map(pin -> {
+                    boolean locked = isLocked(pin, now);
+                    return new PinStatus(true, locked, locked ? secondsUntil(pin.lockedUntil(), now) : null,
+                            locked ? 0 : maxFailedAttempts - pin.failedAttempts());
+                })
+                .orElseGet(() -> new PinStatus(false, false, null, maxFailedAttempts));
     }
 
     public boolean isConfigured(UUID accountId) {
-        PinState state = stateOf(accountId);
-        synchronized (state) {
-            return state.pin != null;
-        }
+        return pins.existsById(accountId);
     }
 
-    /** Cadastro inicial: só funciona uma vez por conta. */
+    /** Cadastro inicial: só funciona uma vez por conta, mesmo com pedidos simultâneos. */
     public void register(UUID accountId, char[] pin, char[] confirmation) {
         try {
             requireNewPin(pin, confirmation);
-            PinState state = stateOf(accountId);
-            synchronized (state) {
-                if (state.pin != null) {
-                    throw new AuthException(Code.PIN_ALREADY_CONFIGURED,
-                            "This account already has a PIN. Change it with the current PIN.");
-                }
-                state.pin = hasher.hash(pin);
-                state.failures = 0;
-                state.lockedUntil = null;
+            PinHash hash = hasher.hash(pin);
+            Integer inserted = transaction.execute(status ->
+                    pins.insertIfAbsent(accountId, hash.salt(), hash.iterations(), hash.hash()));
+            if (inserted == null || inserted == 0) {
+                throw new AuthException(Code.PIN_ALREADY_CONFIGURED,
+                        "This account already has a PIN. Change it with the current PIN.");
             }
         } finally {
             wipe(pin, confirmation);
@@ -89,11 +88,16 @@ public class PinService {
     public void change(UUID accountId, char[] currentPin, char[] newPin, char[] confirmation) {
         try {
             requireNewPin(newPin, confirmation);
-            PinState state = stateOf(accountId);
-            synchronized (state) {
-                verifyLocked(state, currentPin);
-                state.pin = hasher.hash(newPin);
-            }
+            requireFormat(currentPin);
+            PinHash next = hasher.hash(newPin);
+            throwIfPresent(transaction.execute(status -> {
+                PinCredential pin = pins.findForUpdate(accountId).orElse(null);
+                AuthException failure = check(pin, currentPin);
+                if (failure == null) {
+                    pin.replacePin(next);
+                }
+                return failure;
+            }));
         } finally {
             wipe(currentPin, newPin, confirmation);
         }
@@ -102,45 +106,51 @@ public class PinService {
     /** Confere o PIN; um erro conta como tentativa falha. O array é apagado ao final. */
     public void verify(UUID accountId, char[] pin) {
         try {
-            PinState state = stateOf(accountId);
-            synchronized (state) {
-                verifyLocked(state, pin);
-            }
+            requireFormat(pin);
+            throwIfPresent(transaction.execute(status -> check(pins.findForUpdate(accountId).orElse(null), pin)));
         } finally {
             wipe(pin);
         }
     }
 
-    private void verifyLocked(PinState state, char[] pin) {
-        requireFormat(pin);
-        if (state.pin == null) {
-            throw new AuthException(Code.PIN_NOT_CONFIGURED,
+    /**
+     * Confere o PIN com a linha já travada e atualiza o contador. Devolve o erro (para ser lançado
+     * depois do commit) ou null se o PIN estiver certo.
+     */
+    private AuthException check(PinCredential stored, char[] pin) {
+        if (stored == null) {
+            return new AuthException(Code.PIN_NOT_CONFIGURED,
                     "Create a movement PIN in Profile > Security before confirming operations.");
         }
         Instant now = clock.instant();
-        expireLock(state, now);
-        if (state.lockedUntil != null) {
-            throw locked(state.lockedUntil, now);
+        if (isLocked(stored, now)) {
+            return locked(stored.lockedUntil(), now);
         }
-        if (PinHasher.matches(pin, state.pin)) {
-            state.failures = 0;
-            return;
+        stored.lockedUntil(null);
+        if (PinHasher.matches(pin, stored.pin())) {
+            stored.failedAttempts(0);
+            return null;
         }
-        state.failures++;
-        if (state.failures >= maxFailedAttempts) {
-            state.failures = 0;
-            state.lockedUntil = now.plus(lockDuration);
-            throw locked(state.lockedUntil, now);
+        int failures = stored.failedAttempts() + 1;
+        if (failures >= maxFailedAttempts) {
+            stored.failedAttempts(0);
+            stored.lockedUntil(now.plus(lockDuration));
+            return locked(stored.lockedUntil(), now);
         }
-        int remaining = maxFailedAttempts - state.failures;
-        throw new AuthException(Code.PIN_INCORRECT, "Incorrect PIN. " + remaining + " attempt(s) left.",
+        stored.failedAttempts(failures);
+        int remaining = maxFailedAttempts - failures;
+        return new AuthException(Code.PIN_INCORRECT, "Incorrect PIN. " + remaining + " attempt(s) left.",
                 Map.of("remainingAttempts", remaining));
     }
 
-    private static void expireLock(PinState state, Instant now) {
-        if (state.lockedUntil != null && !now.isBefore(state.lockedUntil)) {
-            state.lockedUntil = null;
+    private static void throwIfPresent(AuthException failure) {
+        if (failure != null) {
+            throw failure;
         }
+    }
+
+    private static boolean isLocked(PinCredential pin, Instant now) {
+        return pin.lockedUntil() != null && now.isBefore(pin.lockedUntil());
     }
 
     private static AuthException locked(Instant until, Instant now) {
@@ -152,10 +162,6 @@ public class PinService {
 
     private static long secondsUntil(Instant until, Instant now) {
         return Math.max(1, (Duration.between(now, until).toMillis() + 999) / 1000);
-    }
-
-    private PinState stateOf(UUID accountId) {
-        return states.computeIfAbsent(accountId, id -> new PinState());
     }
 
     private static void requireNewPin(char[] pin, char[] confirmation) {

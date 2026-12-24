@@ -19,38 +19,44 @@ import com.nimbo.security.MovementIntent;
  * Rotas da conta. Saque e transferência tiram dinheiro da conta e exigem a autorização emitida
  * pela confirmação (PIN ou aparelho), presa ao conteúdo exato da operação. Crédito de teste,
  * saldo e extrato continuam sem confirmação.
+ *
+ * <p>O controller valida a entrada, confere se as contas existem e gasta o token; a movimentação
+ * em si é uma transação do {@link AccountService}.
  */
 @RestController
 public class AccountController {
     private final AccountRepository accountRepository;
+    private final AccountService accountService;
     private final MovementAuthorizations authorizations;
 
-    public AccountController(AccountRepository accountRepository, MovementAuthorizations authorizations) {
+    public AccountController(AccountRepository accountRepository, AccountService accountService,
+                             MovementAuthorizations authorizations) {
         this.accountRepository = accountRepository;
+        this.accountService = accountService;
         this.authorizations = authorizations;
     }
 
     @PostMapping("/accounts")
     public UUID createAccount() {
         // A resposta continua sendo só o UUID; o nome fictício aparece no extrato.
-        Account account = new Account(0, FictitiousNames.next());
-        accountRepository.save(account);
-        return account.getAccountId();
+        return accountService.open(FictitiousNames.next()).getAccountId();
     }
 
     @GetMapping("/accounts/{accountId}")
     public ResponseEntity<Integer> getBalance(@PathVariable("accountId") UUID accountId) {
-        Account account = accountRepository.findById(accountId);
-        if (account == null) {
-            return ResponseEntity.notFound().build();
-        }
-        return ResponseEntity.ok(account.getBalanceCents());
+        return accountService.balance(accountId)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     @PostMapping("/accounts/{accountId}/deposits")
     public Transaction deposit(@PathVariable("accountId") UUID accountId,
                                @RequestBody DepositRequest request) {
-        return findOrThrow(accountId).deposit(requireAmount(request.amountCents()));
+        if (request.amountCents() == null) {
+            // Mantém a ordem antiga dos erros: conta inexistente (404) vem antes de valor ausente (400).
+            requireExists(accountId);
+        }
+        return accountService.deposit(accountId, requireAmount(request.amountCents()));
     }
 
     @PostMapping("/accounts/{accountId}/withdrawals")
@@ -59,9 +65,9 @@ public class AccountController {
                                 @RequestBody WithdrawalRequest request) {
         // Dados inválidos são recusados antes; o token só é gasto numa operação bem formada.
         MovementIntent intent = MovementIntent.withdrawal(accountId, request.amountCents());
-        Account account = findOrThrow(accountId);
+        requireExists(accountId);
         authorizations.consume(token, intent);
-        return account.withdraw(intent.amountCents());
+        return accountService.withdraw(accountId, intent.amountCents());
     }
 
     @PostMapping("/transfers")
@@ -73,21 +79,24 @@ public class AccountController {
         }
         MovementIntent intent = MovementIntent.transfer(request.fromAccountId(), request.toAccountId(),
                 request.amountCents());
-        // Verifica se as duas contas existem antes de realizar a transferência.
-        Account from = findOrThrow(request.fromAccountId());
-        Account to = findOrThrow(request.toAccountId());
+        // Verifica se as duas contas existem antes de gastar o token.
+        requireExists(request.fromAccountId());
+        requireExists(request.toAccountId());
         // O token precisa ter sido emitido para esta conta de origem, este destino e este valor.
         authorizations.consume(token, intent);
-        return from.transferTo(to, intent.amountCents());
+        return accountService.transfer(request.fromAccountId(), request.toAccountId(), intent.amountCents(),
+                TransferNote.NONE);
     }
 
     @GetMapping("/accounts/{accountId}/statement")
     public Statement statement(@PathVariable("accountId") UUID accountId) {
-        return findOrThrow(accountId).statement();
+        return accountService.statement(accountId);
     }
 
-    private Account findOrThrow(UUID accountId) {
-        return accountRepository.require(accountId);
+    private void requireExists(UUID accountId) {
+        if (!accountRepository.existsById(accountId)) {
+            throw new AccountNotFoundException(accountId);
+        }
     }
 
     private static int requireAmount(Integer amountCents) {

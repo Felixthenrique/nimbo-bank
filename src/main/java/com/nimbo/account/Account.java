@@ -1,25 +1,58 @@
 package com.nimbo.account;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 import com.nimbo.account.OperationRejectedException.Reason;
 
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
+
 /**
- * Representa uma conta bancária e seu histórico de transações.
+ * Representa uma conta bancária e as regras de saldo: valores positivos, saldo nunca negativo e
+ * nunca acima de {@link Integer#MAX_VALUE} centavos. Se uma operação for recusada, nada muda.
  *
- * <p>O synchronized evita que operações simultâneas alterem o saldo da mesma conta.
- * Se uma operação for recusada, o saldo e o extrato permanecem iguais.
+ * <p>A mesma classe é a linha da tabela {@code accounts}. No banco, quem garante a exclusão mútua é
+ * o {@link AccountService}: ele trava a linha ({@code SELECT ... FOR UPDATE}) antes de chamar estes
+ * métodos e grava os lançamentos que eles devolvem. O {@code synchronized} continua valendo para o
+ * uso em memória (testes de unidade), sem custo no fluxo persistido.
+ *
+ * <p>{@code history} guarda só os lançamentos feitos por este objeto. Numa conta nova, em memória, é
+ * o extrato completo; numa conta carregada do banco, o extrato verdadeiro é a tabela
+ * {@code ledger_entries}, lida pelo serviço.
  */
+@Entity
+@Table(name = "accounts")
 public class Account {
-    private final UUID accountId = UUID.randomUUID();
+
+    @Id
+    @Column(name = "account_id")
+    private UUID accountId;
+
     // Nome fictício exibido para quem envia ou recebe uma transferência.
-    private final String holderName;
-    private final List<Transaction> history = new ArrayList<>();
+    @Column(name = "holder_name", nullable = false)
+    private String holderName;
+
     // Guardamos o saldo em centavos para evitar erros de arredondamento.
+    @Column(name = "balance_cents", nullable = false)
     private int balanceCents;
+
+    @Transient
+    private final List<Transaction> history = new ArrayList<>();
+
+    /** Lado de saída e lado de entrada de uma mesma transferência. */
+    record Transfer(Transaction debit, Transaction credit) {
+    }
+
+    protected Account() {
+        // Exigido pelo JPA.
+    }
 
     public Account(int initialCents) {
         this(initialCents, "Conta de teste");
@@ -32,6 +65,7 @@ public class Account {
         if (holderName == null || holderName.isBlank()) {
             throw new IllegalArgumentException("Holder name is required.");
         }
+        this.accountId = UUID.randomUUID();
         this.balanceCents = initialCents;
         this.holderName = holderName.strip();
     }
@@ -51,13 +85,13 @@ public class Account {
     public synchronized Transaction deposit(int amountCents) {
         requirePositive(amountCents);
         ensureCanCredit(amountCents);
-        return apply(TransactionType.DEPOSIT, amountCents, null, TransferNote.NONE, UUID.randomUUID(), Instant.now());
+        return apply(TransactionType.DEPOSIT, amountCents, null, TransferNote.NONE, UUID.randomUUID(), now());
     }
 
     public synchronized Transaction withdraw(int amountCents) {
         requirePositive(amountCents);
         ensureCanDebit(amountCents);
-        return apply(TransactionType.WITHDRAWAL, amountCents, null, TransferNote.NONE, UUID.randomUUID(), Instant.now());
+        return apply(TransactionType.WITHDRAWAL, amountCents, null, TransferNote.NONE, UUID.randomUUID(), now());
     }
 
     /** Transfere o valor entre as contas. O débito e o crédito precisam ocorrer juntos. */
@@ -67,13 +101,18 @@ public class Account {
 
     /** Igual à transferência simples, registrando a chave Pix e a descrição nos dois extratos. */
     public Transaction transferTo(Account destination, int amountCents, TransferNote note) {
+        return transfer(destination, amountCents, note).debit();
+    }
+
+    /** Executa a transferência e devolve os dois lançamentos, para o serviço gravar ambos. */
+    Transfer transfer(Account destination, int amountCents, TransferNote note) {
         if (destination == null) {
             throw new IllegalArgumentException("Destination account is required.");
         }
         if (note == null) {
             throw new IllegalArgumentException("Transfer note is required; use TransferNote.NONE.");
         }
-        if (destination == this) {
+        if (destination == this || destination.accountId.equals(accountId)) {
             throw new OperationRejectedException(Reason.SELF_TRANSFER,
                     "Cannot transfer from an account to itself.");
         }
@@ -91,11 +130,12 @@ public class Account {
 
                 // Após validar as duas contas, registra o débito e o crédito.
                 UUID transactionId = UUID.randomUUID();
-                Instant now = Instant.now();
+                Instant now = now();
                 Transaction debit = this.apply(TransactionType.TRANSFER_OUT, amountCents,
                         destination, note, transactionId, now);
-                destination.apply(TransactionType.TRANSFER_IN, amountCents, this, note, transactionId, now);
-                return debit;
+                Transaction credit = destination.apply(TransactionType.TRANSFER_IN, amountCents, this, note,
+                        transactionId, now);
+                return new Transfer(debit, credit);
             }
         }
     }
@@ -126,6 +166,12 @@ public class Account {
             throw new OperationRejectedException(Reason.BALANCE_LIMIT_EXCEEDED,
                     "Operation would exceed the maximum balance of " + Integer.MAX_VALUE + " cents.");
         }
+    }
+
+    // O PostgreSQL guarda microssegundos; arredondamos aqui para a resposta da operação e o extrato
+    // lido depois mostrarem exatamente o mesmo horário.
+    private static Instant now() {
+        return Instant.now().truncatedTo(ChronoUnit.MICROS);
     }
 
     private Transaction apply(TransactionType type, int amountCents, Account counterparty, TransferNote note,

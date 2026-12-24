@@ -24,6 +24,9 @@ import com.nimbo.security.AuthException.Code;
  * <p>Guardamos só o SHA-256 do token. O consumo marca o token como usado com um
  * {@code compareAndSet} antes de qualquer outra conferência: entre requisições simultâneas com o
  * mesmo token, só uma passa, e um token apresentado para outra operação também é queimado.
+ *
+ * <p>Os tokens ficam só em memória, de propósito: valem dois minutos e um reinício do servidor
+ * os invalida. Quem estava confirmando só precisa confirmar de novo.
  */
 @Component
 public class MovementAuthorizations {

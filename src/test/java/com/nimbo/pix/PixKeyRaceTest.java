@@ -20,7 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import com.nimbo.account.Account;
-import com.nimbo.account.AccountRepository;
+import com.nimbo.account.AccountService;
 import com.nimbo.account.Transaction;
 import com.nimbo.pix.PixController.PixRecipient;
 import com.nimbo.pix.PixController.PixTransferRequest;
@@ -43,7 +43,7 @@ class PixKeyRaceTest {
     PixKeyRegistry registry;
 
     @Autowired
-    AccountRepository accounts;
+    AccountService accountService;
 
     @Autowired
     SecurityController security;
@@ -53,10 +53,11 @@ class PixKeyRaceTest {
 
     @Test
     void concurrentRemovalNeverSendsMoneyToAnotherHolder() throws Exception {
-        Account payer = new Account(1_000_000, "Pagador Teste");
-        Account bruna = new Account(0, "Bruna Teste");
-        Account caio = new Account(0, "Caio Teste");
-        List.of(payer, bruna, caio).forEach(accounts::save);
+        // Contas gravadas no banco; o saldo inicial entra por um crédito, como no app.
+        Account payer = accountService.open("Pagador Teste");
+        Account bruna = accountService.open("Bruna Teste");
+        Account caio = accountService.open("Caio Teste");
+        accountService.deposit(payer.getAccountId(), 1_000_000);
         pins.register(payer.getAccountId(), TestAuth.PIN.toCharArray(), TestAuth.PIN.toCharArray());
         String email = "corrida." + UUID.randomUUID().toString().substring(0, 8) + "@nimbo.test";
         registry.register(bruna.getAccountId(), PixKeyType.EMAIL, email);
@@ -128,11 +129,13 @@ class PixKeyRaceTest {
 
         int toBruna = sent(confirmedCents, bruna);
         int toCaio = sent(confirmedCents, caio);
-        assertThat(bruna.getBalanceCents()).isEqualTo(toBruna);
-        assertThat(caio.getBalanceCents()).isEqualTo(toCaio);
-        assertThat(payer.getBalanceCents()).isEqualTo(1_000_000 - toBruna - toCaio);
-        // Recusas não deixam rastro: o extrato de quem paga tem só os Pix aceitos.
-        assertThat(payer.statement().transactions()).hasSize(toBruna + toCaio);
+        assertThat(accountService.balance(bruna.getAccountId())).contains(toBruna);
+        assertThat(accountService.balance(caio.getAccountId())).contains(toCaio);
+        assertThat(accountService.balance(payer.getAccountId())).contains(1_000_000 - toBruna - toCaio);
+        // Recusas não deixam rastro: o extrato de quem paga tem só o crédito inicial e os Pix aceitos.
+        assertThat(accountService.statement(payer.getAccountId()).transactions()).hasSize(1 + toBruna + toCaio);
+        assertThat(accountService.statement(bruna.getAccountId()).transactions()).hasSize(toBruna);
+        assertThat(accountService.statement(caio.getAccountId()).transactions()).hasSize(toCaio);
     }
 
     private static int sent(Map<String, AtomicInteger> confirmed, Account holder) {
