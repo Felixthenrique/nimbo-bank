@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PixReceive } from './PixReceive';
 import { parsePixCode } from '../pixCode';
+import { withCsrf } from '../testing/csrf';
 
 const ME = '11111111-1111-4111-8111-111111111111';
 const EMAIL = { keyId: '66666666-6666-4666-8666-666666666666', type: 'EMAIL', value: 'lia@nimbo.test', createdAt: '' };
@@ -48,7 +49,7 @@ const generatedCode = (makeImage: ReturnType<typeof vi.fn>) => parsePixCode(make
 
 beforeEach(() => {
   fetchMock = vi.fn();
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', withCsrf(fetchMock));
 });
 
 afterEach(() => {

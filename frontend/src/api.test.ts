@@ -3,36 +3,47 @@ import {
   ApiError,
   authorizeWithPin,
   changePin,
-  createAccount,
   createPin,
   createDemoRecipient,
   createRandomPixKey,
+  currentUser,
   deposit,
+  forgetCsrf,
   getBalance,
   getStatement,
   isUuid,
   listPixKeys,
+  login,
+  logout,
   lookupPixRecipient,
+  onSessionEnd,
+  register,
   registerPixKey,
   removePixKey,
   sendPix,
   transfer,
   withdraw,
 } from './api';
+import { TEST_CSRF, withCsrf } from './testing/csrf';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
+const CSRF = { [TEST_CSRF.headerName]: TEST_CSRF.token };
+
+const respond = (status: number, body?: unknown) =>
+  new Response(body === undefined ? null : JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+// O mock devolvido só enxerga as chamadas da operação; GET /auth/csrf é respondido por withCsrf.
+function stub(fetchMock: ReturnType<typeof vi.fn>) {
+  vi.stubGlobal('fetch', withCsrf(fetchMock));
+  return fetchMock;
+}
 
 function reply(status: number, body?: unknown) {
-  const fetchMock = vi.fn().mockImplementation(
-    async () =>
-      new Response(body === undefined ? null : JSON.stringify(body), {
-        status,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-  );
-  vi.stubGlobal('fetch', fetchMock);
-  return fetchMock;
+  return stub(vi.fn().mockImplementation(async () => respond(status, body)));
 }
 
 function problem(status: number, code: string, detail = '') {
@@ -51,14 +62,24 @@ async function failure(promise: Promise<unknown>): Promise<ApiError> {
 }
 
 afterEach(() => {
+  forgetCsrf();
   vi.unstubAllGlobals();
 });
 
 describe('requisições', () => {
-  it('cria conta com POST /api/accounts', async () => {
-    const fetchMock = reply(200, A);
-    await expect(createAccount()).resolves.toBe(A);
-    expect(fetchMock).toHaveBeenCalledWith('/api/accounts', expect.objectContaining({ method: 'POST' }));
+  it('cria a conta de teste com POST /api/auth/register, sem guardar a senha', async () => {
+    const user = { accountId: A, email: 'ana@nimbo.test', holderName: 'Ana Nuvem' };
+    const fetchMock = reply(201, user);
+    const data = { email: 'ana@nimbo.test', holderName: 'Ana Nuvem', password: 'nuvem-de-teste-42', passwordConfirmation: 'nuvem-de-teste-42' };
+    await expect(register(data)).resolves.toEqual(user);
+    expect(fetchMock).toHaveBeenCalledWith('/api/auth/register', expect.objectContaining({ method: 'POST' }));
+    const init = fetchMock.mock.calls[0][1];
+    expect(JSON.parse(init.body)).toEqual(data);
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json', ...CSRF });
+    expect(init.credentials).toBe('same-origin');
+    expect(init.cache).toBe('no-store');
+    // A senha só vai no corpo: nunca na URL.
+    expect(fetchMock.mock.calls[0][0]).not.toContain('nuvem');
   });
 
   it('envia depósito e saque em centavos inteiros', async () => {
@@ -67,13 +88,14 @@ describe('requisições', () => {
     await withdraw(A, 25, 'tok-saque');
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/accounts/${A}/deposits`);
     expect(fetchMock.mock.calls[0][1].body).toBe('{"amountCents":1050}');
-    // Crédito de teste não leva token de autorização.
-    expect(fetchMock.mock.calls[0][1].headers).toEqual({ 'Content-Type': 'application/json' });
+    // Crédito de teste não leva token de autorização (só o CSRF da sessão).
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({ 'Content-Type': 'application/json', ...CSRF });
     expect(fetchMock.mock.calls[1][0]).toBe(`/api/accounts/${A}/withdrawals`);
     expect(fetchMock.mock.calls[1][1].body).toBe('{"amountCents":25}');
     expect(fetchMock.mock.calls[1][1].headers).toEqual({
       'Content-Type': 'application/json',
       'X-Nimbo-Authorization': 'tok-saque',
+      ...CSRF,
     });
   });
 
@@ -139,10 +161,20 @@ describe('erros', () => {
   });
 
   it('falha de rede numa operação fica marcada como incerta', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    stub(vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
     const e = await failure(deposit(A, 100));
     expect(e.kind).toBe('network');
     expect(e.uncertain).toBe(true);
+  });
+
+  it('falha de rede ao buscar o CSRF não é incerta: a operação nem saiu', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    vi.stubGlobal('fetch', fetchMock);
+    const e = await failure(deposit(A, 100));
+    expect(e.kind).toBe('network');
+    expect(e.uncertain).toBe(false);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/csrf');
   });
 
   it('falha de rede numa consulta não é incerta', async () => {
@@ -153,7 +185,7 @@ describe('erros', () => {
   });
 
   it('erro do proxy com a API fora do ar', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 500 })));
+    stub(vi.fn().mockResolvedValue(new Response('', { status: 500 })));
     const e = await failure(transfer(A, B, 100, 'tok'));
     expect(e.kind).toBe('server');
     expect(e.uncertain).toBe(true);
@@ -176,8 +208,7 @@ describe('Pix simulado', () => {
   });
 
   it('remoção com 204 sem corpo', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
-    vi.stubGlobal('fetch', fetchMock);
+    const fetchMock = stub(vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
     await expect(removePixKey(A, B)).resolves.toBeUndefined();
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/accounts/${A}/pix-keys/${B}`);
     expect(fetchMock.mock.calls[0][1].method).toBe('DELETE');
@@ -270,6 +301,136 @@ describe('segurança', () => {
       newPin: '135792',
       newPinConfirmation: '135792',
     });
+  });
+});
+
+describe('sessão', () => {
+  const USER = { accountId: A, email: 'ana@nimbo.test', holderName: 'Ana Nuvem' };
+
+  it('restaura a sessão com GET /api/auth/me sem buscar CSRF', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(respond(200, USER));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(currentUser()).resolves.toEqual(USER);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/me');
+    expect(fetchMock.mock.calls[0][1].credentials).toBe('same-origin');
+  });
+
+  it('login manda e-mail e senha só no corpo e troca o CSRF depois', async () => {
+    const csrfCalls: string[] = [];
+    let token = 'antes-do-login';
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/auth/csrf') {
+        csrfCalls.push(token);
+        return respond(200, { headerName: 'X-CSRF-TOKEN', token });
+      }
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      if (url === '/api/auth/login') {
+        expect(headers['X-CSRF-TOKEN']).toBe('antes-do-login');
+        // O servidor gira o token junto com a sessão.
+        token = 'depois-do-login';
+        return respond(200, USER);
+      }
+      expect(headers['X-CSRF-TOKEN']).toBe('depois-do-login');
+      return respond(200, {});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(login('ana@nimbo.test', 'nuvem-de-teste-42')).resolves.toEqual(USER);
+    const loginCall = fetchMock.mock.calls.find(([url]) => url === '/api/auth/login')!;
+    expect(loginCall[0]).not.toContain('nuvem');
+    expect(JSON.parse(loginCall[1].body)).toEqual({ email: 'ana@nimbo.test', password: 'nuvem-de-teste-42' });
+
+    await deposit(A, 100);
+    expect(csrfCalls).toEqual(['antes-do-login', 'depois-do-login']);
+  });
+
+  it('senha errada vira mensagem genérica', async () => {
+    problem(401, 'INVALID_CREDENTIALS');
+    const e = await failure(login('ana@nimbo.test', 'senha-errada-00'));
+    expect(e.kind).toBe('credentials');
+    expect(e.message).toBe('E-mail ou senha incorretos.');
+  });
+
+  it('muitas tentativas informam a espera', async () => {
+    reply(429, { status: 429, code: 'LOGIN_THROTTLED', retryAfterSeconds: 900 });
+    const e = await failure(login('ana@nimbo.test', 'senha-errada-00'));
+    expect(e.kind).toBe('throttled');
+    expect(e.message).toContain('cerca de 15 min');
+    expect(e.info.retryAfterSeconds).toBe(900);
+  });
+
+  it('e-mail recusado no cadastro não confirma se ele existe', async () => {
+    problem(409, 'REGISTRATION_REJECTED');
+    const e = await failure(
+      register({ email: 'ana@nimbo.test', holderName: 'Ana Nuvem', password: 'nuvem-de-teste-42', passwordConfirmation: 'nuvem-de-teste-42' }),
+    );
+    expect(e.kind).toBe('email_taken');
+    expect(e.message).not.toContain('já existe');
+  });
+
+  it('logout usa POST com CSRF e esquece o token mesmo se falhar', async () => {
+    const fetchMock = stub(vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+    await expect(logout()).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/logout');
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+    expect(fetchMock.mock.calls[0][1].headers).toEqual(CSRF);
+
+    const csrfFetches = vi.fn().mockImplementation(async (url: string) =>
+      url === '/api/auth/csrf' ? respond(200, TEST_CSRF) : Promise.reject(new TypeError('Failed to fetch')),
+    );
+    vi.stubGlobal('fetch', csrfFetches);
+    await failure(logout());
+    await failure(logout());
+    // Cada logout buscou um token novo: o anterior foi descartado.
+    expect(csrfFetches.mock.calls.filter(([url]) => url === '/api/auth/csrf')).toHaveLength(2);
+  });
+
+  it('token CSRF recusado: busca outro e tenta uma única vez de novo', async () => {
+    let csrfServed = 0;
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url === '/api/auth/csrf') return respond(200, { headerName: 'X-CSRF-TOKEN', token: `t${++csrfServed}` });
+      return respond(403, { status: 403, code: 'CSRF_INVALID' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const e = await failure(deposit(A, 100));
+    expect(e.code).toBe('CSRF_INVALID');
+    expect(e.kind).toBe('forbidden');
+    const posts = fetchMock.mock.calls.filter(([url]) => url !== '/api/auth/csrf');
+    expect(posts).toHaveLength(2);
+    expect(posts[0][1].headers['X-CSRF-TOKEN']).toBe('t1');
+    expect(posts[1][1].headers['X-CSRF-TOKEN']).toBe('t2');
+  });
+
+  it('401 avisa que a sessão terminou e descarta o CSRF', async () => {
+    const ended = vi.fn();
+    const stop = onSessionEnd(ended);
+    try {
+      problem(401, 'AUTHENTICATION_REQUIRED');
+      const e = await failure(getStatement(A));
+      expect(e.kind).toBe('unauthenticated');
+      expect(ended).toHaveBeenCalledOnce();
+
+      // O próximo envio precisa de um token novo.
+      const fetchMock = vi.fn().mockImplementation(async (url: string) =>
+        url === '/api/auth/csrf' ? respond(200, TEST_CSRF) : respond(200, {}),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      await deposit(A, 1);
+      expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/csrf');
+    } finally {
+      stop();
+    }
+    problem(401, 'AUTHENTICATION_REQUIRED');
+    await failure(getStatement(A));
+    expect(ended).toHaveBeenCalledOnce();
+  });
+
+  it('conta de outra pessoa vira 403 sem detalhes', async () => {
+    problem(403, 'ACCESS_DENIED');
+    const e = await failure(getStatement(B));
+    expect(e.kind).toBe('forbidden');
+    expect(e.message).toBe('Esta conta não pertence à sessão atual.');
   });
 });
 

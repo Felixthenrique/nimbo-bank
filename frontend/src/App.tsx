@@ -1,4 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { currentUser, logout, onSessionEnd, type SessionUser } from './api';
+import { Mascot } from './components/Cloud';
 import type { ExitTo } from './components/Result';
 import { Home } from './screens/Home';
 import { BottomNav, type MainTab } from './components/BottomNav';
@@ -15,8 +17,8 @@ import { Security } from './screens/Security';
 import { StatementView } from './screens/StatementView';
 import { Welcome } from './screens/Welcome';
 import type { PixCode } from './pixCode';
-import { saveAccount, type PixContact } from './storage';
-import { useStatement } from './useStatement';
+import { clearLegacyAccess, type PixContact } from './storage';
+import { asApiError, useStatement } from './useStatement';
 
 export type View =
   | 'home'
@@ -34,27 +36,63 @@ export type View =
 
 type TransferStart = { contact: PixContact } | { code: PixCode } | undefined;
 
+const LEGACY_NOTICE =
+  'Contas de teste abertas antes do login continuam guardadas no servidor, mas não dá para entrar nelas ' +
+  'nem recuperá-las pelo ID. Crie uma conta de teste nova.';
+const EXPIRED_NOTICE = 'Sua sessão terminou (saída, inatividade ou reinício do servidor). Entre de novo para continuar.';
+
 export function App() {
-  // Sempre começa na tela de entrada: o usuário escolhe usar a conta de teste.
-  const [accountId, setAccountId] = useState<string | null>(null);
+  // undefined: ainda conferindo a sessão no servidor; null: ninguém logado.
+  const [session, setSession] = useState<SessionUser | null | undefined>(undefined);
   // Pilha de telas: o voltar sempre leva à tela de onde o usuário veio.
   const [stack, setStack] = useState<View[]>(['home']);
   const [transferStart, setTransferStart] = useState<TransferStart>(undefined);
   // Muda a cada nova transferência para montar o fluxo do zero.
   const [transferRun, setTransferRun] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [endingSession, setEndingSession] = useState<'pending' | 'failed' | null>(null);
+  const accountId = session?.accountId ?? null;
   const { statement, error, loading, updatedAt, refresh } = useStatement(accountId);
   const view = stack[stack.length - 1];
 
-  // A API perde as contas ao reiniciar; nesse caso voltamos à entrada explicando o motivo.
+  // Ao abrir, a sessão vem do cookie HttpOnly (conferido em /auth/me). O ID que a versão antiga
+  // guardava no localStorage é apagado: ele nunca dá acesso.
+  const restore = useCallback(async () => {
+    setBootError(null);
+    const hadLegacyAccount = clearLegacyAccess();
+    try {
+      setSession(await currentUser());
+    } catch (e) {
+      const err = asApiError(e);
+      if (err.kind === 'unauthenticated') {
+        setSession(null);
+        if (hadLegacyAccount) setNotice(LEGACY_NOTICE);
+      } else {
+        setBootError(err.message);
+      }
+    }
+  }, []);
+
   useEffect(() => {
-    if (error?.kind !== 'not_found') return;
-    saveAccount(null);
-    setAccountId(null);
-    setNotice(
-      'Sua conta de teste não existe mais no servidor. A API guarda os dados em memória e os perde ao reiniciar.',
-    );
-  }, [error]);
+    void restore();
+  }, [restore]);
+
+  // Sessão expirada (ou encerrada em outra aba): fecha tudo e volta ao login sem dados da conta.
+  const signedIn = useRef(false);
+  signedIn.current = Boolean(session);
+  useEffect(
+    () =>
+      onSessionEnd(() => {
+        // Na abertura (session ainda undefined) o 401 só significa "ninguém logado".
+        if (!signedIn.current) return;
+        signedIn.current = false;
+        setSession(null);
+        setStack(['home']);
+        setNotice(EXPIRED_NOTICE);
+      }),
+    [],
+  );
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -69,14 +107,20 @@ export function App() {
     setStack(tab === 'home' ? ['home'] : ['home', tab]);
   }
 
-  function leaveAccount() {
-    setAccountId(null);
-    setNotice(null);
-  }
-
-  function logout() {
-    saveAccount(null);
-    leaveAccount();
+  // Esconde os dados imediatamente, mas libera um novo login só após o servidor encerrar a sessão.
+  // Assim um logout lento não pode invalidar a sessão recém-aberta de outra conta.
+  async function endSession(message: string | null) {
+    signedIn.current = false;
+    setEndingSession('pending');
+    setSession(null);
+    setStack(['home']);
+    setNotice(message);
+    try {
+      await logout();
+      setEndingSession(null);
+    } catch {
+      setEndingSession('failed');
+    }
   }
 
   function mainPage(content: ReactNode, active: MainTab) {
@@ -89,14 +133,49 @@ export function App() {
     open('transfer');
   }
 
-  function enter(id: string, message?: string) {
-    saveAccount(id);
-    setNotice(message ?? null);
-    setAccountId(id);
+  function enter(user: SessionUser) {
+    setNotice(null);
     setStack(['home']);
+    setSession(user);
   }
 
-  if (!accountId) return <Welcome notice={notice} onEnter={enter} />;
+  if (endingSession) {
+    return (
+      <main className="screen welcome">
+        <section className="welcome__hero" aria-busy={endingSession === 'pending'}>
+          <Mascot mood={endingSession === 'pending' ? 'busy' : 'calm'} size={112} />
+          {endingSession === 'pending' ? (
+            <p className="muted" role="status">Encerrando sua sessão…</p>
+          ) : (
+            <>
+              <p className="alert alert--error" role="alert">Não foi possível encerrar sua sessão no servidor. Tente de novo.</p>
+              <button className="btn btn--primary" onClick={() => void endSession(notice)}>Tentar novamente</button>
+            </>
+          )}
+        </section>
+      </main>
+    );
+  }
+
+  if (session === undefined) {
+    return (
+      <main className="screen welcome">
+        <section className="welcome__hero" aria-busy={!bootError}>
+          <Mascot mood={bootError ? 'calm' : 'busy'} size={112} />
+          {bootError ? (
+            <>
+              <p className="alert alert--error" role="alert">{bootError}</p>
+              <button className="btn btn--primary" onClick={() => void restore()}>Tentar de novo</button>
+            </>
+          ) : (
+            <p className="muted" role="status">Conferindo sua sessão…</p>
+          )}
+        </section>
+      </main>
+    );
+  }
+
+  if (!session || !accountId) return <Welcome notice={notice} onSignedIn={enter} />;
 
   switch (view) {
     case 'statement':
@@ -104,6 +183,7 @@ export function App() {
     case 'pix':
       return mainPage(
         <PixHub
+          accountId={accountId}
           balanceCents={statement?.balanceCents}
           onBack={back}
           onOpen={open}
@@ -117,10 +197,11 @@ export function App() {
       return (
         <Profile
           accountId={accountId}
-          holderName={statement?.holderName}
+          email={session.email}
+          holderName={statement?.holderName ?? session.holderName}
           onBack={back}
-          onSwitch={leaveAccount}
-          onLogout={logout}
+          onSwitch={() => void endSession('Sessão encerrada. Entre com outra conta de teste.')}
+          onLogout={() => void endSession(null)}
           onSecurity={() => open('security')}
         />
       );

@@ -12,11 +12,20 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
+import org.springframework.security.access.AccessDeniedException;
+
+import com.nimbo.auth.CurrentUser;
 import com.nimbo.security.MovementAuthorizations;
 import com.nimbo.security.MovementIntent;
 
 /**
- * Rotas da conta. Saque e transferência tiram dinheiro da conta e exigem a autorização emitida
+ * Rotas da conta. Todas exigem login: o Spring Security só deixa chegar aqui a sessão dona da conta
+ * do caminho ({@code /accounts/{accountId}/**}); em {@code POST /transfers}, a conta de origem do
+ * corpo precisa ser a da sessão. O destino da transferência pode ser outra conta qualquer.
+ *
+ * <p>Saque e transferência tiram dinheiro da conta e exigem a autorização emitida
  * pela confirmação (PIN ou aparelho), presa ao conteúdo exato da operação. Crédito de teste,
  * saldo e extrato continuam sem confirmação.
  *
@@ -36,10 +45,16 @@ public class AccountController {
         this.authorizations = authorizations;
     }
 
+    /**
+     * Rota antiga, sem login, que abria uma conta solta. Agora conta nova só nasce pelo cadastro
+     * ({@code POST /auth/register}), já ligada a um login; aqui nada é criado.
+     */
     @PostMapping("/accounts")
-    public UUID createAccount() {
-        // A resposta continua sendo só o UUID; o nome fictício aparece no extrato.
-        return accountService.open(FictitiousNames.next()).getAccountId();
+    public ResponseEntity<ProblemDetail> createAccount() {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.GONE,
+                "Accounts are created by POST /auth/register, together with their sign-in.");
+        problem.setProperty("code", "ACCOUNT_CREATION_MOVED");
+        return ResponseEntity.status(HttpStatus.GONE).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
     }
 
     @GetMapping("/accounts/{accountId}")
@@ -76,6 +91,10 @@ public class AccountController {
         if (request.fromAccountId() == null || request.toAccountId() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "fromAccountId and toAccountId are required.");
+        }
+        // Só se transfere da própria conta. Mesma recusa (403) para conta de outra pessoa ou inexistente.
+        if (!request.fromAccountId().equals(CurrentUser.require().accountId())) {
+            throw new AccessDeniedException("You cannot access this account.");
         }
         MovementIntent intent = MovementIntent.transfer(request.fromAccountId(), request.toAccountId(),
                 request.amountCents());

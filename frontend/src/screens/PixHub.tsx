@@ -8,6 +8,7 @@ import { balanceHidden, savedContacts, type PixContact } from '../storage';
 export type PixShortcut = 'scan' | 'paste' | 'keys' | 'receive';
 
 interface Props {
+  accountId: string;
   balanceCents?: number;
   onBack: () => void;
   onOpen: (target: PixShortcut) => void;
@@ -26,9 +27,9 @@ const shortcuts: { target: PixShortcut; lines: [string, string]; icon: IconName 
 const SUGGESTIONS = 4;
 
 /** Área Pix: atalhos, destinatários de exemplo e o início de uma nova transferência. */
-export function PixHub({ balanceCents, onBack, onOpen, onPickContact, onNewTransfer }: Props) {
-  // Os mais recentes primeiro; a lista vem dos destinatários fictícios já criados.
-  const contacts = savedContacts().slice(-SUGGESTIONS).reverse();
+export function PixHub({ accountId, balanceCents, onBack, onOpen, onPickContact, onNewTransfer }: Props) {
+  // Os mais recentes primeiro; a lista vem dos destinatários fictícios já criados por esta conta.
+  const contacts = savedContacts(accountId).slice(-SUGGESTIONS).reverse();
 
   return (
     <main className="screen pix-hub">

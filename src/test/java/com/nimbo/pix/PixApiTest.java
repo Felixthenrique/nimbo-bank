@@ -11,28 +11,37 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.web.context.WebApplicationContext;
 
 import com.jayway.jsonpath.JsonPath;
+import com.nimbo.auth.TestUsers;
 import com.nimbo.security.TestAuth;
 
 // Testa o Pix simulado pela API: chaves, consulta do destinatário, transferência e extrato.
 // Cada teste usa valores próprios porque o contexto Spring (e o cadastro em memória) é compartilhado.
+// Cada requisição vai logada como dona da conta do caminho (TestUsers.routedMvc, login real).
 @SpringBootTest
-@AutoConfigureMockMvc
 class PixApiTest {
 
     @Autowired
+    WebApplicationContext context;
+
     MockMvc mvc;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        mvc = TestUsers.routedMvc(context);
+    }
 
     // Chaves de cadastro
 
@@ -145,10 +154,11 @@ class PixApiTest {
 
     @Test
     void keyEndpointsRequireExistingAccount() throws Exception {
+        // Conta inexistente: mesma recusa (403) de uma conta de outra pessoa.
         UUID ghost = UUID.randomUUID();
-        mvc.perform(get("/accounts/{id}/pix-keys", ghost)).andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
-        registerKey(ghost, "{\"key\": \"x" + tag() + "@nimbo.test\"}").andExpect(status().isNotFound());
-        mvc.perform(post("/accounts/{id}/pix-keys/random", ghost)).andExpect(status().isNotFound());
+        mvc.perform(get("/accounts/{id}/pix-keys", ghost)).andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+        registerKey(ghost, "{\"key\": \"x" + tag() + "@nimbo.test\"}").andExpect(status().isForbidden());
+        mvc.perform(post("/accounts/{id}/pix-keys/random", ghost)).andExpect(status().isForbidden());
     }
 
     // Consulta do destinatário
@@ -194,7 +204,8 @@ class PixApiTest {
         mvc.perform(get("/accounts/{id}/pix/recipient", payer).param("key", "???"))
                 .andExpect(jsonPath("$.code").value("INVALID_PIX_KEY"));
         mvc.perform(get("/accounts/{id}/pix/recipient", UUID.randomUUID()).param("key", own))
-                .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }
 
     @Test
@@ -310,7 +321,8 @@ class PixApiTest {
         pix(pair.payer, pair.email, null, 100, "linha\\nquebrada")
                 .andExpect(jsonPath("$.code").value("INVALID_DESCRIPTION"));
         pixWithKeyId(UUID.randomUUID(), pair.email, lookupKeyId(pair.payer, pair.email), 100)
-                .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
         assertBalances(pair, 1_000, 0);
 
         // Descrição no limite exato é aceita.
@@ -411,11 +423,13 @@ class PixApiTest {
 
     @Test
     void createdAccountsGetFictitiousNameAndLegacyResponseStays() throws Exception {
-        String body = mvc.perform(post("/accounts"))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        UUID id = UUID.fromString(body.replace("\"", ""));
+        // O nome fictício agora vem do cadastro; a rota antiga responde 410 e não cria conta.
+        mvc.perform(post("/accounts"))
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_CREATION_MOVED"));
+        UUID id = TestUsers.register(mvc, TestUsers.freshEmail("nome"), "Íris Neblina").accountId();
         mvc.perform(get("/accounts/{id}/statement", id))
+                .andExpect(jsonPath("$.holderName").value("Íris Neblina"))
                 .andExpect(jsonPath("$.holderName", matchesPattern("\\p{L}+ \\p{L}+")));
     }
 
@@ -491,8 +505,7 @@ class PixApiTest {
     }
 
     private UUID createAccount() throws Exception {
-        String body = mvc.perform(post("/accounts")).andReturn().getResponse().getContentAsString();
-        return UUID.fromString(body.replace("\"", ""));
+        return TestUsers.register(mvc).accountId();
     }
 
     private UUID createAccountWith(int cents) throws Exception {

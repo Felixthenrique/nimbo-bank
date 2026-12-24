@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Security } from './Security';
+import { withCsrf } from '../testing/csrf';
 
 const ME = '11111111-1111-4111-8111-111111111111';
 const PIN = '246810';
@@ -57,7 +58,7 @@ beforeEach(() => {
     }
     return json(404, { code: 'X' });
   });
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', withCsrf(fetchMock));
   vi.stubGlobal('PublicKeyCredential', { isUserVerifyingPlatformAuthenticatorAvailable: async () => true });
   Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
   create = vi.fn();

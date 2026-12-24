@@ -5,13 +5,14 @@ Um roteiro curto para entender o código e explicá-lo numa entrevista. Leia os 
 ## 1. Caminho de uma requisição
 
 ```
-HTTP ──► AccountController (valida, confere se as contas existem, gasta o token)
+HTTP ──► Spring Security (sessão, CSRF e dono da conta)
+                └──► AccountController (valida, confere as contas, gasta o token)
                 │
                 └──► AccountService (@Transactional)
                         ├──► AccountRepository.findForUpdate  (SELECT … FOR UPDATE, em ordem de id)
                         ├──► Account (regras) ──► lançamentos Transaction
                         └──► LedgerEntryRepository (grava os lançamentos na mesma transação)
-erros ──► ApiExceptionHandler ──► 400 / 404 / 422 em problem+json
+erros ──► Spring Security / ApiExceptionHandler ──► 400 / 401 / 403 / 404 / 422 em problem+json
 ```
 
 Com o PostgreSQL, a camada de serviço passou a ter um papel claro: abrir a transação, travar as linhas na ordem certa e gravar saldo e lançamentos juntos. As regras continuam todas em `Account`, que segue testável sem Spring nem banco (`AccountTest`).
@@ -60,7 +61,7 @@ Uma transferência grava `TRANSFER_OUT` na origem e `TRANSFER_IN` no destino com
 - **400**: o pedido em si está errado (formato, tipo, valor não positivo).
 - **404**: uma conta citada não existe. Na transferência, as duas contas são buscadas *antes* de qualquer alteração, então um destino inexistente nunca debita a origem.
 - **422**: pedido bem formado, mas recusado pela regra de negócio (saldo, mesma conta, limite). O campo `code` deixa o frontend decidir sem ler o texto.
-- `POST /accounts` e `GET /accounts/{id}` mantêm o contrato original (UUID como string; inteiro puro; 404 vazio) para não quebrar clientes.
+- **401 / 403**: sem sessão, outra conta ou mutação sem CSRF. `GET /accounts/{id}` devolve o saldo em centavos somente para o dono. `POST /accounts` foi substituído por `POST /auth/register` (410 para clientes antigos).
 
 ## 5. Testes e o que cada um prova
 
@@ -76,6 +77,6 @@ Os testes de concorrência foram conferidos contra uma versão quebrada de prop�
 ## 6. Limitações (esteja pronto para discutir)
 
 - **Persistência**: saldo, extrato, chaves Pix, PIN e aparelhos ficam no PostgreSQL. Os tokens de autorização e os desafios WebAuthn continuam só em memória, de propósito: duram minutos e um reinício os invalida. Com duas instâncias, saldo e bloqueio de PIN ficam consistentes, mas um token emitido numa instância não vale na outra.
-- **Autenticação**: não há. Quem tem o id movimenta a conta. Próximo passo: Spring Security, usuário dono das contas e checagem de dono antes de debitar.
+- **Autenticação**: o cadastro cria usuário e conta na mesma transação. O Spring Security verifica a sessão e o dono da conta; senha de acesso com BCrypt, confirmação de Pix com PIN (PBKDF2) ou WebAuthn. O UUID não é uma credencial. Para estudo, leia `auth/AuthController`, `auth/WebSecurityConfig`, `auth/AccountOwnerAuthorization` e [revisão de segurança](SECURITY.md). Sessões não sobrevivem a reinícios, e o simulador não tem recuperação por e-mail real nem autenticação multifator de login.
 - **Idempotência**: um retry repete a operação. Próximo passo: cabeçalho `Idempotency-Key` guardado com o resultado.
 - **Limites**: centavos em `int` limitam o saldo a cerca de R$ 21 milhões, e o extrato cresce sem limite e sem paginação.

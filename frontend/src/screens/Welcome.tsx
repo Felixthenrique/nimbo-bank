@@ -1,73 +1,92 @@
 import { useState, type FormEvent } from 'react';
-import { ApiError, createAccount, getStatement, isUuid } from '../api';
+import { login, register, type SessionUser } from '../api';
 import { Logo, Mascot } from '../components/Cloud';
-import { savedAccount } from '../storage';
+import { Icon } from '../components/Icon';
+import { emailFromName, emailProblem, nameProblem, normalizeEmail, normalizeName, passwordProblem } from '../credentials';
 import { asApiError } from '../useStatement';
-import { shortId } from '../format';
 
 interface Props {
   notice: string | null;
-  onEnter: (accountId: string, notice?: string) => void;
+  onSignedIn: (user: SessionUser) => void;
 }
 
-const GONE =
-  'A conta salva neste navegador não existe mais no servidor. A API guarda os dados em memória ' +
-  'e os perde ao reiniciar, então abrimos uma nova conta de teste.';
+type Mode = 'login' | 'register';
+type Field = 'name' | 'email' | 'password' | 'confirmation';
 
-export function Welcome({ notice, onEnter }: Props) {
-  const saved = savedAccount();
+/** Entrada do app: login com e-mail fictício e senha, ou criação de uma conta de teste. */
+export function Welcome({ notice, onSignedIn }: Props) {
+  const [mode, setMode] = useState<Mode>('login');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [emailEdited, setEmailEdited] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmation, setShowConfirmation] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [restoring, setRestoring] = useState(false);
-  const [restoreId, setRestoreId] = useState('');
+  const [problems, setProblems] = useState<Partial<Record<Field, string>>>({});
 
-  // Envolve cada ação para bloquear cliques repetidos e mostrar o erro.
-  async function run(action: () => Promise<void>) {
+  function switchTo(next: Mode) {
+    if (busy) return;
+    setMode(next);
+    setShowPassword(false);
+    setShowConfirmation(false);
+    if (next === 'register' && mode !== 'register') {
+      setEmailEdited(false);
+      setEmail(emailFromName(name));
+    }
+    setError(null);
+    setProblems({});
+    // A senha nunca passa de um formulário para o outro.
+    setPassword('');
+    setConfirmation('');
+  }
+
+  // Bloqueia envios repetidos e mostra o erro da API sem dizer se o e-mail tem cadastro.
+  async function run(action: () => Promise<SessionUser>) {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      await action();
+      const user = await action();
+      setPassword('');
+      setConfirmation('');
+      onSignedIn(user);
     } catch (e) {
       setError(asApiError(e).message);
       setBusy(false);
     }
   }
 
-  const openNew = (message?: string) => run(async () => onEnter(await createAccount(), message));
-
-  // Reaproveita a conta salva; se o servidor não a conhece mais, abre outra.
-  const useTestAccount = () =>
-    run(async () => {
-      if (!saved) return onEnter(await createAccount());
-      try {
-        await getStatement(saved);
-        onEnter(saved);
-      } catch (e) {
-        if (asApiError(e).kind !== 'not_found') throw e;
-        onEnter(await createAccount(), GONE);
-      }
-    });
-
-  const restore = (event: FormEvent) => {
+  function submitLogin(event: FormEvent) {
     event.preventDefault();
-    const id = restoreId.trim().toLowerCase();
-    if (!isUuid(id)) {
-      setError('O ID precisa estar no formato UUID, como 3f2a9c1d-0b6e-4c2f-9a51-8d7e6f5a4b3c.');
-      return;
-    }
-    void run(async () => {
-      try {
-        await getStatement(id);
-      } catch (e) {
-        const err = asApiError(e);
-        throw err.kind === 'not_found'
-          ? new ApiError('not_found', 'Nenhuma conta com esse ID foi encontrada no servidor.')
-          : err;
-      }
-      onEnter(id);
-    });
-  };
+    const found: Partial<Record<Field, string>> = {};
+    if (!email.trim()) found.email = 'Informe o e-mail da conta de teste.';
+    if (!password) found.password = 'Informe a senha.';
+    setProblems(found);
+    if (Object.keys(found).length) return;
+    void run(() => login(normalizeEmail(email), password));
+  }
+
+  function submitRegister(event: FormEvent) {
+    event.preventDefault();
+    const found: Partial<Record<Field, string>> = {};
+    const nameIssue = nameProblem(name);
+    const emailIssue = emailProblem(email);
+    const passwordIssue = passwordProblem(password, email);
+    if (nameIssue) found.name = nameIssue;
+    if (emailIssue) found.email = emailIssue;
+    if (passwordIssue) found.password = passwordIssue;
+    if (!passwordIssue && password !== confirmation) found.confirmation = 'As duas senhas não são iguais.';
+    setProblems(found);
+    if (Object.keys(found).length) return;
+    void run(() =>
+      register({ email: normalizeEmail(email), holderName: normalizeName(name), password, passwordConfirmation: confirmation }),
+    );
+  }
+
+  const registering = mode === 'register';
 
   return (
     <main className="screen welcome">
@@ -77,7 +96,7 @@ export function Welcome({ notice, onEnter }: Props) {
       </header>
 
       <section className="welcome__hero">
-        <Mascot mood={busy ? 'busy' : 'calm'} size={112} />
+        <Mascot mood={busy ? 'busy' : 'calm'} size={96} />
         <h1>Seu banco leve, para testar sem medo.</h1>
         <p className="muted">
           Um simulador de conta digital. Experimente créditos de teste, Pix simulado e extrato com valores e dados fictícios.
@@ -89,55 +108,131 @@ export function Welcome({ notice, onEnter }: Props) {
           {notice}
         </p>
       )}
-      {error && (
-        <p className="alert alert--error" role="alert">
-          {error}
-        </p>
-      )}
 
-      <div className="stack">
-        <button className="btn btn--primary" onClick={useTestAccount} disabled={busy}>
-          {busy ? 'Conectando…' : 'Usar conta de teste'}
+      <div className="auth-switch" role="group" aria-label="Escolha como continuar">
+        <button type="button" className={`chip chip--light${registering ? '' : ' is-selected'}`} aria-pressed={!registering} onClick={() => switchTo('login')}>
+          Entrar
         </button>
-        {saved && (
-          <p className="hint center">
-            Continuará a conta {shortId(saved)}, salva neste navegador.
-          </p>
-        )}
-        {saved && (
-          <button className="btn btn--secondary" onClick={() => openNew()} disabled={busy}>
-            Abrir uma nova conta de teste
-          </button>
-        )}
-
-        {restoring ? (
-          <form className="card stack" onSubmit={restore}>
-            <label className="field">
-              <span className="field__label">ID da conta</span>
-              <input
-                className="input input--mono"
-                value={restoreId}
-                onChange={(e) => setRestoreId(e.target.value)}
-                placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                autoComplete="off"
-                spellCheck={false}
-                autoFocus
-              />
-            </label>
-            <button className="btn btn--secondary" type="submit" disabled={busy}>
-              Restaurar conta
-            </button>
-          </form>
-        ) : (
-          <button className="btn btn--ghost" onClick={() => setRestoring(true)} disabled={busy}>
-            Restaurar pelo ID
-          </button>
-        )}
+        <button type="button" className={`chip chip--light${registering ? ' is-selected' : ''}`} aria-pressed={registering} onClick={() => switchTo('register')}>
+          Criar conta de teste
+        </button>
       </div>
 
+      <form className="card stack auth-form" onSubmit={registering ? submitRegister : submitLogin} noValidate>
+        {registering && (
+          <>
+            <p className="alert alert--info small">
+              Seu endereço <strong>@nimbo.com</strong> é interno ao Nimbo, gerado pelo primeiro nome. Nenhuma mensagem é enviada.
+            </p>
+            <label className="field">
+              <span className="field__label">Nome</span>
+              <input
+                className={`input${problems.name ? ' is-invalid' : ''}`}
+                value={name}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setName(next);
+                  if (!emailEdited) setEmail(emailFromName(next));
+                }}
+                maxLength={80}
+                autoComplete="off"
+                placeholder="Lia Cirro"
+                aria-invalid={Boolean(problems.name)}
+              />
+              {problems.name && <span className="field__error">{problems.name}</span>}
+            </label>
+          </>
+        )}
+        <label className="field">
+          <span className="field__label">E-mail</span>
+          <input
+            className={`input${problems.email ? ' is-invalid' : ''}`}
+            type="email"
+            inputMode="email"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (registering) setEmailEdited(Boolean(e.target.value.trim()));
+            }}
+            maxLength={80}
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="nome@nimbo.com"
+            aria-invalid={Boolean(problems.email)}
+          />
+          {registering && <span className="hint">Pode ajustar o endereço caso já esteja em uso.</span>}
+          {problems.email && <span className="field__error">{problems.email}</span>}
+        </label>
+        <label className="field">
+          <span className="field__label">Senha de acesso</span>
+          <span className="password-field">
+            <input
+              className={`input${problems.password ? ' is-invalid' : ''}`}
+              type={showPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              maxLength={128}
+              autoComplete={registering ? 'new-password' : 'current-password'}
+              aria-invalid={Boolean(problems.password)}
+              aria-label="Senha de acesso"
+            />
+            <button type="button" className="password-field__toggle"
+              aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+              aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>
+              <Icon name={showPassword ? 'hide' : 'show'} size={21} />
+            </button>
+          </span>
+          {problems.password && <span className="field__error">{problems.password}</span>}
+        </label>
+        {registering && (
+          <>
+            <label className="field">
+              <span className="field__label">Repita a senha</span>
+              <span className="password-field">
+                <input
+                  className={`input${problems.confirmation ? ' is-invalid' : ''}`}
+                  type={showConfirmation ? 'text' : 'password'}
+                  value={confirmation}
+                  onChange={(e) => setConfirmation(e.target.value)}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  aria-invalid={Boolean(problems.confirmation)}
+                  aria-label="Repita a senha"
+                />
+                <button type="button" className="password-field__toggle"
+                  aria-label={showConfirmation ? 'Ocultar confirmação' : 'Mostrar confirmação'}
+                  aria-pressed={showConfirmation} onClick={() => setShowConfirmation((visible) => !visible)}>
+                  <Icon name={showConfirmation ? 'hide' : 'show'} size={21} />
+                </button>
+              </span>
+              {problems.confirmation && <span className="field__error">{problems.confirmation}</span>}
+            </label>
+            <p className="hint">
+              De 8 a 16 caracteres. A senha de acesso é diferente do PIN de 6 dígitos que confirma Pix e saques.
+            </p>
+          </>
+        )}
+
+        {error && (
+          <p className="alert alert--error" role="alert">
+            {error}
+          </p>
+        )}
+
+        <button className="btn btn--primary" type="submit" disabled={busy}>
+          {busy ? 'Conectando…' : registering ? 'Criar conta e entrar' : 'Entrar'}
+        </button>
+        {!registering && (
+          <p className="hint center">
+            Esqueceu a senha? Sem e-mail real não há recuperação segura: crie outra conta de teste.
+          </p>
+        )}
+      </form>
+
       <footer className="disclaimer">
-        Ambiente de demonstração: sem dinheiro real, sem senha e sem dados pessoais. A conta de teste é identificada
-        apenas por um ID guardado neste navegador; não existe login.
+        Ambiente de demonstração: sem dinheiro real e sem dados pessoais. A senha fica só como hash no servidor e a
+        sessão termina ao sair ou após 30 minutos sem uso.
       </footer>
     </main>
   );

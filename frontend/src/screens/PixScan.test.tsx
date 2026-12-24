@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PixScan } from './PixScan';
 import { decodeQrFrom, readQrFromFile } from '../qrImage';
+import { withCsrf } from '../testing/csrf';
 
 // O jsdom não desenha vídeo; a leitura de cada quadro é simulada.
 vi.mock('../qrImage', async (original) => ({
@@ -30,7 +31,7 @@ function setup(readFile?: (file: File) => Promise<string | null>) {
 beforeEach(() => {
   vi.useFakeTimers();
   getUserMedia = vi.fn();
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', withCsrf(fetchMock));
   Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true });
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockReturnValue(4);

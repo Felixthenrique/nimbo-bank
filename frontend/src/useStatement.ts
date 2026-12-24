@@ -32,6 +32,8 @@ export function useStatement(accountId: string | null) {
   }, [accountId]);
 
   useEffect(() => {
+    // Conta trocada ou sessão encerrada: descarta qualquer resposta ainda a caminho da conta anterior.
+    latest.current++;
     setStatement(null);
     setError(null);
     void refresh();

@@ -3,6 +3,7 @@ package com.nimbo.account;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -11,53 +12,67 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.web.context.WebApplicationContext;
 
 import com.jayway.jsonpath.JsonPath;
+import com.nimbo.auth.TestUsers;
 import com.nimbo.security.TestAuth;
 
 // Testa as rotas, a leitura do JSON e as respostas de erro da API.
+// Cada requisição vai logada como dona da conta envolvida (TestUsers.routedMvc, login real).
+// Conta inexistente agora recebe 403, igual à conta de outra pessoa: a API não revela quais contas existem.
 @SpringBootTest
-@AutoConfigureMockMvc
 class AccountApiTest {
 
     @Autowired
+    WebApplicationContext context;
+
     MockMvc mvc;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        mvc = TestUsers.routedMvc(context);
+    }
 
     // Confere o formato de resposta dos endpoints originais.
 
     @Test
     void createsAccount() throws Exception {
-        String body = mvc.perform(post("/accounts"))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
+        // A conta nasce no cadastro, já com login; a rota antiga sem login não cria nada.
+        TestUsers.Owner owner = TestUsers.register(mvc);
+        assertThat(owner.accountId().toString()).matches("[0-9a-f-]{36}");
+        mvc.perform(post("/accounts"))
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_CREATION_MOVED"));
 
-        assertThat(body).matches("\"[0-9a-f-]{36}\"");
-        UUID id = UUID.fromString(body.replace("\"", ""));
-
-        mvc.perform(get("/accounts/{id}", id))
+        mvc.perform(get("/accounts/{id}", owner.accountId()))
                 .andExpect(status().isOk())
                 .andExpect(content().string("0"));
     }
 
     @Test
     void getBalanceUnknownAccount() throws Exception {
-        mvc.perform(get("/accounts/{id}", UUID.randomUUID()))
-                .andExpect(status().isNotFound())
-                .andExpect(content().string(""));
+        UUID unknown = UUID.randomUUID();
+        mvc.perform(get("/accounts/{id}", unknown))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
+                .andExpect(content().string(not(containsString(unknown.toString()))));
     }
 
     @Test
     void getBalanceInvalidId() throws Exception {
-        mvc.perform(get("/accounts/not-a-uuid")).andExpect(status().isBadRequest());
+        mvc.perform(get("/accounts/not-a-uuid"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }
 
     // Depósitos e saques
@@ -100,16 +115,16 @@ class AccountApiTest {
     void depositUnknownAccount() throws Exception {
         UUID unknown = UUID.randomUUID();
         postJson("/accounts/" + unknown + "/deposits", "{\"amountCents\": 100}")
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"))
-                .andExpect(jsonPath("$.detail", containsString(unknown.toString())));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
+                .andExpect(content().string(not(containsString(unknown.toString()))));
     }
 
     @Test
     void withdrawUnknownAccount() throws Exception {
         postJson("/accounts/" + UUID.randomUUID() + "/withdrawals", "{\"amountCents\": 100}")
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }
 
     @ParameterizedTest
@@ -225,7 +240,8 @@ class AccountApiTest {
     void transferUnknownSource() throws Exception {
         UUID bob = createAccount();
         postJson("/transfers", transfer(UUID.randomUUID(), bob, "100"))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
         assertBalance(bob, 0);
     }
 
@@ -309,13 +325,13 @@ class AccountApiTest {
     @Test
     void statementUnknownAccount() throws Exception {
         mvc.perform(get("/accounts/{id}/statement", UUID.randomUUID()))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }
 
+    // Cadastro real (e-mail fictício + senha de teste); a sessão fica com TestUsers.
     private UUID createAccount() throws Exception {
-        String body = mvc.perform(post("/accounts")).andReturn().getResponse().getContentAsString();
-        return UUID.fromString(body.replace("\"", ""));
+        return TestUsers.register(mvc).accountId();
     }
 
     // Abre a conta e deposita pela própria API.

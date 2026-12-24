@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.nimbo.security.AuthException.Code;
@@ -43,9 +44,18 @@ public class MovementAuthorizations {
     private final Clock clock;
     private final Duration ttl;
 
+    private final SessionScope sessionScope;
+
+    // Testes de unidade (fora de requisição): escopo fixo de SessionScope.
     public MovementAuthorizations(Clock clock, SecurityProperties properties) {
+        this(clock, properties, new SessionScope());
+    }
+
+    @Autowired
+    public MovementAuthorizations(Clock clock, SecurityProperties properties, SessionScope sessionScope) {
         this.clock = clock;
         this.ttl = properties.authorizationTtl();
+        this.sessionScope = sessionScope;
     }
 
     public record Issued(String token, Instant expiresAt) {
@@ -56,7 +66,8 @@ public class MovementAuthorizations {
         }
     }
 
-    private record Grant(MovementIntent intent, Instant expiresAt, AtomicBoolean used) {
+    // scope: sessão de login que confirmou; o token só é aceito na mesma sessão.
+    private record Grant(MovementIntent intent, Instant expiresAt, AtomicBoolean used, String scope) {
     }
 
     Issued issue(MovementIntent intent) {
@@ -65,7 +76,7 @@ public class MovementAuthorizations {
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         Instant expiresAt = clock.instant().plus(ttl);
-        grants.put(digest(token), new Grant(intent, expiresAt, new AtomicBoolean()));
+        grants.put(digest(token), new Grant(intent, expiresAt, new AtomicBoolean(), sessionScope.current()));
         return new Issued(token, expiresAt);
     }
 
@@ -95,6 +106,11 @@ public class MovementAuthorizations {
             throw new AuthException(Code.AUTHORIZATION_MISMATCH,
                     "The confirmation was issued for a different operation (account, recipient, amount or "
                             + "description). Nothing was sent. Confirm the operation again.");
+        }
+        // Por último (as recusas acima mantêm os códigos de antes): token de outra sessão, ou de antes
+        // de um logout/novo login, já foi queimado e é recusado como desconhecido.
+        if (!grant.scope().equals(sessionScope.current())) {
+            throw new AuthException(Code.AUTHORIZATION_INVALID, "The confirmation token is not valid.");
         }
     }
 

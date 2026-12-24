@@ -1,0 +1,88 @@
+package com.nimbo.auth;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+import com.nimbo.auth.LoginException.Code;
+
+/**
+ * Regras de e-mail, nome e senha do cadastro. O frontend repete as mesmas regras para avisar
+ * antes de enviar, mas quem decide é o servidor.
+ */
+public final class Credentials {
+
+    public static final String EMAIL_DOMAIN = "@nimbo.com";
+    public static final int MIN_PASSWORD_LENGTH = 8;
+    public static final int MAX_PASSWORD_LENGTH = 16;
+    // O BCrypt só usa os primeiros 72 bytes; acima disso recusamos em vez de cortar calado.
+    public static final int MAX_PASSWORD_BYTES = 72;
+    public static final int MIN_NAME_LENGTH = 2;
+    public static final int MAX_NAME_LENGTH = 60;
+    // Parte local: letras minúsculas, números, ponto, hífen e sublinhado; começa e termina com letra ou número.
+    static final int MAX_LOCAL_PART = 40;
+    private static final Pattern EMAIL = Pattern.compile(
+            "^[a-z0-9](?:[a-z0-9._-]{0," + (MAX_LOCAL_PART - 2) + "}[a-z0-9])?@nimbo\\.(?:com|test)$");
+    // Letras de qualquer idioma (com acentos), espaço, apóstrofo, hífen e ponto.
+    private static final Pattern NAME = Pattern.compile("^[\\p{L}\\p{M}][\\p{L}\\p{M} '.-]*$");
+
+    private Credentials() {
+    }
+
+    /** Sem espaços nas pontas e em minúsculas. Também usado no login, para achar o mesmo cadastro. */
+    public static String normalizeEmail(String raw) {
+        return raw == null ? "" : raw.strip().toLowerCase(Locale.ROOT);
+    }
+
+    public static String requireValidEmail(String raw) {
+        String email = normalizeEmail(raw);
+        if (!EMAIL.matcher(email).matches() || email.contains("..")) {
+            throw new LoginException(Code.INVALID_EMAIL, "Use an internal e-mail ending in " + EMAIL_DOMAIN
+                    + " (letters, digits, dot, hyphen or underscore; at most " + MAX_LOCAL_PART
+                    + " characters before the @).");
+        }
+        return email;
+    }
+
+    /** Nome fictício do titular, com espaços internos colapsados. */
+    public static String requireValidName(String raw) {
+        String name = raw == null ? "" : raw.strip().replaceAll("\\s+", " ");
+        int length = name.codePointCount(0, name.length());
+        if (length < MIN_NAME_LENGTH || length > MAX_NAME_LENGTH || !NAME.matcher(name).matches()) {
+            throw new LoginException(Code.INVALID_NAME, "Name must have " + MIN_NAME_LENGTH + " to " + MAX_NAME_LENGTH
+                    + " characters: letters, spaces, apostrophe, hyphen or dot.");
+        }
+        return name;
+    }
+
+    /** Senha de acesso (diferente do PIN de 6 dígitos de movimentação). */
+    public static void requireValidPassword(String password, String confirmation, String email) {
+        if (password == null || !fitsBounds(password)) {
+            throw new LoginException(Code.INVALID_PASSWORD, "Password must have " + MIN_PASSWORD_LENGTH + " to "
+                    + MAX_PASSWORD_LENGTH + " characters (at most " + MAX_PASSWORD_BYTES + " bytes), without line breaks.");
+        }
+        if (password.isBlank() || password.chars().allMatch(Character::isDigit)) {
+            throw new LoginException(Code.INVALID_PASSWORD,
+                    "Password cannot be only digits or spaces; it is not the 6-digit movement PIN.");
+        }
+        if (password.strip().equalsIgnoreCase(email)) {
+            throw new LoginException(Code.INVALID_PASSWORD, "Password cannot be the e-mail.");
+        }
+        if (!password.equals(confirmation)) {
+            throw new LoginException(Code.PASSWORD_CONFIRMATION_MISMATCH, "Password confirmation does not match.");
+        }
+    }
+
+    /** Novas senhas têm 8 a 16 caracteres; a senha antiga pode ser maior. */
+    static boolean fitsBounds(String password) {
+        return fitsLoginBounds(password) && password.codePointCount(0, password.length()) <= MAX_PASSWORD_LENGTH;
+    }
+
+    /** Mantém o acesso das contas criadas sob a regra antiga de até 64 caracteres. */
+    static boolean fitsLoginBounds(String password) {
+        int length = password.codePointCount(0, password.length());
+        return length >= MIN_PASSWORD_LENGTH && length <= 64
+                && password.getBytes(StandardCharsets.UTF_8).length <= MAX_PASSWORD_BYTES
+                && password.codePoints().noneMatch(Character::isISOControl);
+    }
+}

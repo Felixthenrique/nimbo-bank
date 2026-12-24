@@ -24,12 +24,16 @@ import com.nimbo.account.OperationRejectedException;
 import com.nimbo.account.OperationRejectedException.Reason;
 import com.nimbo.account.Transaction;
 import com.nimbo.account.TransferNote;
+import com.nimbo.auth.CurrentUser;
 import com.nimbo.pix.PixException.Code;
 import com.nimbo.security.MovementAuthorizations;
 import com.nimbo.security.MovementIntent;
 
 /**
  * Pix simulado: cadastro de chaves por conta, consulta do destinatário e transferência por chave.
+ *
+ * <p>As rotas {@code /accounts/{accountId}/...} só atendem a sessão dona da conta (regra do Spring
+ * Security em {@code WebSecurityConfig}): consultar, cadastrar, remover chave e enviar Pix.
  *
  * <p>Nada aqui fala com o Banco Central ou com bancos reais. O ID da conta continua interno:
  * a consulta devolve só o nome fictício do titular, a chave informada e o keyId do registro.
@@ -125,11 +129,15 @@ public class PixController {
     /**
      * Cria um destinatário de exemplo com nome fictício, e-mail @nimbo.test e chave aleatória.
      * Conta e chaves são gravadas na mesma transação: ou o destinatário sai completo, ou nada fica.
+     *
+     * <p>Exige login, mas a conta criada é só de destino: não ganha login, então ninguém entra nela,
+     * lê o extrato ou movimenta por ela. A resposta não traz o ID da conta.
      */
     @PostMapping("/pix/demo-recipients")
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional
     public DemoRecipient createDemoRecipient() {
+        CurrentUser.require();
         Account account = accountService.open(FictitiousNames.next());
         UUID id = account.getAccountId();
         PixKey email = null;

@@ -7,6 +7,7 @@ import { savedProfile, saveProfile, type LocalProfile } from '../storage';
 
 interface Props {
   accountId: string;
+  email?: string;
   holderName?: string;
   onBack: () => void;
   onSwitch: () => void;
@@ -14,7 +15,7 @@ interface Props {
   onSecurity?: () => void;
 }
 
-export function Profile({ accountId, holderName, onBack, onSwitch, onLogout, onSecurity }: Props) {
+export function Profile({ accountId, email, holderName, onBack, onSwitch, onLogout, onSecurity }: Props) {
   const [profile, setProfile] = useState(() => savedProfile(accountId));
   const [nickname, setNickname] = useState(profile.nickname);
   const [editing, setEditing] = useState(false);
@@ -71,6 +72,7 @@ export function Profile({ accountId, holderName, onBack, onSwitch, onLogout, onS
         <h2 className="profile-name">{profile.nickname || holderName || 'Conta de teste'}</h2>
         {profile.nickname && <p className="small muted">{holderName}</p>}
         <p className="hint">Conta de teste · Nimbo</p>
+        {email && <p className="small muted mono">{email}</p>}
         {profile.avatar && <button className="btn btn--text" onClick={() => update({ ...profile, avatar: null }, 'Foto removida.')} disabled={busy}>Remover foto</button>}
         <p className="hint center">A foto fica apenas neste navegador.</p>
       </section>
@@ -85,15 +87,15 @@ export function Profile({ accountId, holderName, onBack, onSwitch, onLogout, onS
           <button className="btn btn--primary" type="submit">Salvar dados</button>
         </form>}
         {row('shield', 'Segurança', 'Senha de movimentação e biometria.', onSecurity)}
-        <div className="profile-id"><span className="small muted">ID da conta</span><span className="mono">{accountId}</span><button className="btn btn--text" onClick={copyId}><Icon name="copy" size={15}/>Copiar ID</button></div>
+        <div className="profile-id"><span className="small muted">ID da conta (referência)</span><span className="mono">{accountId}</span><button className="btn btn--text" onClick={copyId}><Icon name="copy" size={15}/>Copiar ID</button></div>
       </section>
       <section className="card menu-options" aria-label="Gerenciar conta">
         <h2>Gerenciar conta</h2>
-        {row('transfer', 'Trocar conta', 'Escolha ou restaure outra conta de teste.', onSwitch)}
-        {row('logout', 'Sair', 'Remove a conta lembrada neste navegador.', onLogout)}
+        {row('transfer', 'Trocar conta', 'Encerra esta sessão e volta para o login.', onSwitch)}
+        {row('logout', 'Sair', 'Encerra a sessão neste navegador.', onLogout)}
         {row('closeAccount', 'Fechar conta', 'Encerramento da conta de teste.')}
       </section>
-      <p className="hint center">Guarde o ID antes de sair se quiser restaurar esta conta.</p>
+      <p className="hint center">O ID é só uma referência: para entrar, use o e-mail fictício e a senha.</p>
     </main>
   );
 }

@@ -11,9 +11,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -22,16 +22,17 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.web.context.WebApplicationContext;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.nimbo.auth.TestUsers;
 
 // WebAuthn de ponta a ponta pela API, com um autenticador de software que assina de verdade.
 // Prova a verificação do servidor (Yubico): desafio, origem, RP ID, UV, assinatura, contador,
 // dono da credencial e vínculo com a movimentação. Não prova biometria física.
 @SpringBootTest
-@AutoConfigureMockMvc
 @Import(WebAuthnApiTest.ClockConfig.class)
 class WebAuthnApiTest {
 
@@ -48,10 +49,18 @@ class WebAuthnApiTest {
     }
 
     @Autowired
+    WebApplicationContext context;
+
+    // Cada requisição vai logada como dona da conta do caminho (TestUsers.routedMvc, login real).
     MockMvc mvc;
 
     @Autowired
     MutableClock clock;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        mvc = TestUsers.routedMvc(context);
+    }
 
     // Cadastro do aparelho
 
@@ -348,8 +357,7 @@ class WebAuthnApiTest {
     }
 
     private UUID createAccount() throws Exception {
-        String body = mvc.perform(post("/accounts")).andReturn().getResponse().getContentAsString();
-        return UUID.fromString(body.replace("\"", ""));
+        return TestUsers.register(mvc).accountId();
     }
 
     private UUID createAccountWith(int cents) throws Exception {

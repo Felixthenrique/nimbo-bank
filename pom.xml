@@ -19,6 +19,14 @@
 
     <properties>
         <java.version>21</java.version>
+        <!-- Correções de segurança dentro das mesmas linhas que o Spring Boot 3.5 gerencia (sem trocar
+             de versão maior). Revisar ao atualizar o Spring Boot; os testes rodam com estas versões. -->
+        <jackson-bom.version>2.21.7</jackson-bom.version>
+        <tomcat.version>10.1.62</tomcat.version>
+        <postgresql.version>42.7.12</postgresql.version>
+        <httpclient5.version>5.6.4</httpclient5.version>
+        <httpcore5.version>5.4.3</httpcore5.version>
+        <log4j2.version>2.25.5</log4j2.version>
     </properties>
 
     <dependencies>
@@ -50,9 +58,19 @@
             <artifactId>webauthn-server-core</artifactId>
             <version>2.10.1</version>
         </dependency>
+        <!-- Login por sessão, CSRF e autorização por dono da conta (Spring Security 6.5 via Boot). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

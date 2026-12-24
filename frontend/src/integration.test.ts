@@ -1,8 +1,11 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
-  createAccount,
   createDemoRecipient,
+  currentUser,
+  forgetCsrf,
+  logout,
+  register,
   createRandomPixKey,
   deposit,
   getBalance,
@@ -64,15 +67,97 @@ function qrPixels(text: string, scale = 4, margin = 4) {
   return { data, side };
 }
 
-// Roda só com `npm run test:integration`, com a API (8080) e o Vite (5173) no ar.
+// Roda só com `npm run test:integration`, com a API e o Vite no ar (NIMBO_WEB aponta o Vite).
 // Usa o cliente real do app e passa pelo proxy /api, como o navegador.
 const enabled = process.env.npm_lifecycle_event === 'test:integration';
 const origin = process.env.NIMBO_WEB ?? 'http://127.0.0.1:5173';
 
+// Senha fictícia só para estas contas de teste.
+const TEST_PASSWORD = 'NuvemTeste42!';
+const NAMES = ['Lia Cirro', 'Tom Garoa', 'Nina Brisa', 'Caio Neblina', 'Iara Orvalho'];
+
+// No Node não há navegador guardando cookies. Cada usuário fictício ganha um "navegador" (Jar) com o
+// próprio cookie de sessão e o próprio token CSRF. A chamada vai no navegador do dono da conta que
+// aparece no caminho (ou do fromAccountId em /transfers); o resto usa o navegador ativo.
+interface Jar {
+  cookie: string | null;
+  csrf: string | null;
+}
+const browsers = new Map<string, Jar>();
+let active: Jar = { cookie: null, csrf: null };
+// Tokens CSRF que o app recebeu; só esses são trocados pelo token do navegador certo.
+const issued = new Set<string>();
+let realFetch: typeof fetch;
+
+async function viaBrowser(jar: Jar, path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (jar.cookie) headers.set('Cookie', jar.cookie);
+  const res = await realFetch(origin + path, { ...init, headers });
+  for (const line of res.headers.getSetCookie()) {
+    const pair = line.split(';')[0];
+    const [name, value] = pair.split('=');
+    // Cookie apagado no logout chega vazio (Max-Age=0).
+    if (name === 'NIMBO_SESSION') jar.cookie = value ? pair : null;
+  }
+  return res;
+}
+
+async function csrfOf(jar: Jar): Promise<string> {
+  if (!jar.csrf) {
+    const body = await (await viaBrowser(jar, '/api/auth/csrf')).json();
+    jar.csrf = String(body.token);
+    issued.add(jar.csrf);
+  }
+  return jar.csrf;
+}
+
+function browserFor(path: string, init?: RequestInit): Jar {
+  let id = /^\/api\/accounts\/([0-9a-f-]{36})/i.exec(path)?.[1];
+  if (path === '/api/transfers' && typeof init?.body === 'string') id = JSON.parse(init.body).fromAccountId;
+  return (id && browsers.get(id.toLowerCase())) || active;
+}
+
+async function browserFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  if (path === '/api/auth/csrf') {
+    active.csrf = null;
+    return new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: await csrfOf(active) }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+  const jar = browserFor(path, init);
+  const headers = { ...(init.headers as Record<string, string> | undefined) };
+  // O app mandou o token que tinha em memória; aqui vale o token da sessão desse navegador.
+  // Sem cabeçalho, nada é acrescentado e o servidor recusa como faria com o navegador.
+  if (headers['X-CSRF-TOKEN'] && issued.has(headers['X-CSRF-TOKEN'])) headers['X-CSRF-TOKEN'] = await csrfOf(jar);
+  const res = await viaBrowser(jar, path, { ...init, headers });
+  if ((path === '/api/auth/register' || path === '/api/auth/login') && res.ok) {
+    // O login troca a sessão e o token CSRF.
+    jar.csrf = null;
+    const user = await res.clone().json();
+    browsers.set(String(user.accountId).toLowerCase(), jar);
+  }
+  return res;
+}
+
+/** Cria um usuário fictício novo, num navegador novo, pelo cadastro real; devolve o ID da conta. */
+async function createAccount(): Promise<string> {
+  active = { cookie: null, csrf: null };
+  forgetCsrf();
+  const tag = crypto.randomUUID().slice(0, 8);
+  const user = await register({
+    email: `int.${tag}@nimbo.test`,
+    holderName: NAMES[Number.parseInt(tag, 16) % NAMES.length],
+    password: TEST_PASSWORD,
+    passwordConfirmation: TEST_PASSWORD,
+  });
+  return user.accountId;
+}
+
 describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
   beforeAll(() => {
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => realFetch(origin + input, init));
+    realFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => browserFetch(input, init));
   });
 
   async function rejected(promise: Promise<unknown>): Promise<ApiError> {
@@ -113,8 +198,11 @@ describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
     expect((await rejected(transfer(me, other, 1))).kind).toBe('insufficient_funds');
     expect((await rejected(transfer(me, me, 1))).kind).toBe('self_transfer');
     expect((await rejected(transfer(me, ghost, 1))).kind).toBe('recipient_not_found');
-    expect((await rejected(getStatement(ghost))).kind).toBe('not_found');
-    expect((await rejected(getBalance(ghost))).kind).toBe('not_found');
+    // Conta que não é da sessão (exista ou não) dá 403 igual, sem revelar se o ID existe.
+    const notMine = await rejected(getStatement(ghost));
+    expect(notMine.kind).toBe('forbidden');
+    expect(notMine.detail).not.toContain(ghost);
+    expect((await rejected(getBalance(ghost))).kind).toBe('forbidden');
     expect((await rejected(deposit(me, 0))).kind).toBe('invalid');
 
     await deposit(me, 2_147_483_647);
@@ -316,6 +404,56 @@ describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
     expect(await getBalance(me)).toBe(900);
     expect((await getStatement(me)).transactions).toHaveLength(2);
     expect((await getSecurity(me)).pinConfigured).toBe(true);
+  });
+
+  it('sessão real: cookie HttpOnly, CSRF obrigatório, dono da conta e logout que invalida', async () => {
+    const me = await createAccount();
+    const mine = browsers.get(me)!;
+    const friend = await createAccount();
+    expect(mine.cookie).toMatch(/^NIMBO_SESSION=/);
+
+    // O cookie vem HttpOnly e SameSite=Strict; nada de token na URL ou no corpo do login.
+    const anon: Jar = { cookie: null, csrf: null };
+    const token = await csrfOf(anon);
+    const email = `int.login.${crypto.randomUUID().slice(0, 8)}@nimbo.test`;
+    const created = await viaBrowser(anon, '/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
+      body: JSON.stringify({ email, holderName: 'Lia Cirro', password: TEST_PASSWORD, passwordConfirmation: TEST_PASSWORD }),
+    });
+    expect(created.status).toBe(201);
+    const cookieLine = created.headers.getSetCookie().find((c) => c.startsWith('NIMBO_SESSION='))!;
+    expect(cookieLine).toMatch(/HttpOnly/i);
+    expect(cookieLine).toMatch(/SameSite=Strict/i);
+    expect(await created.clone().text()).not.toContain(TEST_PASSWORD);
+    expect(created.headers.get('Cache-Control')).toMatch(/no-store/);
+
+    // Sem CSRF a mutação é recusada antes de executar.
+    const noCsrf = await viaBrowser(mine, `/api/accounts/${me}/deposits`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"amountCents":100}',
+    });
+    expect(noCsrf.status).toBe(403);
+    expect((await noCsrf.json()).code).toBe('CSRF_INVALID');
+
+    // Sem cookie: 401. Com a sessão de outra pessoa: 403, sem dados.
+    expect((await viaBrowser({ cookie: null, csrf: null }, `/api/accounts/${me}/statement`)).status).toBe(401);
+    const stolen = await viaBrowser(browsers.get(friend)!, `/api/accounts/${me}/statement`);
+    expect(stolen.status).toBe(403);
+    expect(await stolen.text()).not.toContain('balanceCents');
+    expect(await getBalance(me)).toBe(0);
+
+    // Logout pelo cliente do app: o cookie antigo deixa de valer no servidor.
+    active = mine;
+    forgetCsrf();
+    expect((await currentUser()).accountId).toBe(me);
+    const oldCookie = mine.cookie;
+    await logout();
+    expect(mine.cookie).toBeNull();
+    const replay = await viaBrowser({ cookie: oldCookie, csrf: null }, `/api/accounts/${me}/statement`);
+    expect(replay.status).toBe(401);
+    expect((await rejected(currentUser())).kind).toBe('unauthenticated');
   });
 
   it('Gerar QR Code: escolhe a chave sozinho e só cria uma aleatória quando não há nenhuma', async () => {

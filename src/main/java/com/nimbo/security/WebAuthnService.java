@@ -77,11 +77,13 @@ public class WebAuthnService {
     private final RelyingParty relyingParty;
     private final Map<String, PendingRegistration> registrations = new ConcurrentHashMap<>();
     private final Map<String, PendingAssertion> assertions = new ConcurrentHashMap<>();
+    private final SessionScope sessionScope;
 
     public WebAuthnService(SecurityProperties properties, PinService pins, MovementAuthorizations authorizations,
                            Clock clock, ObjectMapper json, WebAuthnUserHandleRepository handles,
                            WebAuthnCredentialRepository storedCredentials,
-                           PlatformTransactionManager transactionManager) {
+                           PlatformTransactionManager transactionManager, SessionScope sessionScope) {
+        this.sessionScope = sessionScope;
         this.config = properties.webauthn();
         this.pins = pins;
         this.authorizations = authorizations;
@@ -108,16 +110,23 @@ public class WebAuthnService {
     }
 
     public record Options(String requestId, JsonNode publicKey, Instant expiresAt) {
+        // O requestId identifica o desafio pendente; não vai para logs.
+        @Override
+        public String toString() {
+            return "Options[requestId=***, expiresAt=" + expiresAt + "]";
+        }
     }
 
     public record DeviceCredential(String credentialId, Instant createdAt) {
     }
 
-    private record PendingRegistration(UUID accountId, PublicKeyCredentialCreationOptions request, Instant expiresAt) {
+    // scope: sessão de login que pediu o desafio; a resposta só vale vinda da mesma sessão.
+    private record PendingRegistration(UUID accountId, PublicKeyCredentialCreationOptions request, Instant expiresAt,
+                                       String scope) {
     }
 
     private record PendingAssertion(UUID accountId, AssertionRequest request, MovementIntent intent,
-                                    Instant expiresAt) {
+                                    Instant expiresAt, String scope) {
     }
 
     public boolean enabled() {
@@ -155,7 +164,7 @@ public class WebAuthnService {
         String requestId = newRequestId();
         Instant expiresAt = clock.instant().plus(challengeTtl);
         purgeExpired();
-        registrations.put(requestId, new PendingRegistration(accountId, request, expiresAt));
+        registrations.put(requestId, new PendingRegistration(accountId, request, expiresAt, sessionScope.current()));
         try {
             return new Options(requestId, json.readTree(request.toCredentialsCreateJson()).get("publicKey"), expiresAt);
         } catch (JsonProcessingException e) {
@@ -166,7 +175,7 @@ public class WebAuthnService {
     public DeviceCredential finishRegistration(UUID accountId, String requestId, JsonNode credential) {
         requireEnabled();
         PendingRegistration pending = takePending(registrations, requestId, accountId,
-                PendingRegistration::accountId, PendingRegistration::expiresAt);
+                PendingRegistration::accountId, PendingRegistration::expiresAt, PendingRegistration::scope);
         try {
             PublicKeyCredential<com.yubico.webauthn.data.AuthenticatorAttestationResponse,
                     com.yubico.webauthn.data.ClientRegistrationExtensionOutputs> response =
@@ -200,7 +209,7 @@ public class WebAuthnService {
         String requestId = newRequestId();
         Instant expiresAt = clock.instant().plus(challengeTtl);
         purgeExpired();
-        assertions.put(requestId, new PendingAssertion(accountId, request, intent, expiresAt));
+        assertions.put(requestId, new PendingAssertion(accountId, request, intent, expiresAt, sessionScope.current()));
         try {
             return new Options(requestId, json.readTree(request.toCredentialsGetJson()).get("publicKey"), expiresAt);
         } catch (JsonProcessingException e) {
@@ -215,7 +224,7 @@ public class WebAuthnService {
     public MovementAuthorizations.Issued finishAssertion(UUID accountId, String requestId, JsonNode credential) {
         requireEnabled();
         PendingAssertion pending = takePending(assertions, requestId, accountId,
-                PendingAssertion::accountId, PendingAssertion::expiresAt);
+                PendingAssertion::accountId, PendingAssertion::expiresAt, PendingAssertion::scope);
         // Uma verificação por conta de cada vez, numa transação com a linha do user handle travada:
         // o contador lido pela biblioteca e o gravado aqui não se cruzam, nem entre instâncias.
         // Qualquer falha lança dentro da transação, que é desfeita sem gravar nada.
@@ -267,11 +276,14 @@ public class WebAuthnService {
 
     private <T> T takePending(Map<String, T> pendings, String requestId, UUID accountId,
                               java.util.function.Function<T, UUID> owner,
-                              java.util.function.Function<T, Instant> expiry) {
+                              java.util.function.Function<T, Instant> expiry,
+                              java.util.function.Function<T, String> scope) {
         // remove() garante o uso único mesmo com duas respostas simultâneas para o mesmo desafio.
+        // Resposta vinda de outra sessão (ou depois de logout/novo login) também queima o desafio.
         T pending = requestId == null ? null : pendings.remove(requestId);
         if (pending == null || !owner.apply(pending).equals(accountId)
-                || !clock.instant().isBefore(expiry.apply(pending))) {
+                || !clock.instant().isBefore(expiry.apply(pending))
+                || !scope.apply(pending).equals(sessionScope.current())) {
             throw new AuthException(Code.WEBAUTHN_CHALLENGE_INVALID,
                     "The device challenge is unknown, expired or already used. Start again.");
         }

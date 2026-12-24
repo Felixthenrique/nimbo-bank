@@ -3,13 +3,15 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PixHub } from './PixHub';
 import { PixPaste } from './PixPaste';
+import { withCsrf } from '../testing/csrf';
 
 const KEY_ID = '44444444-4444-4444-8444-444444444444';
+const ME = '11111111-1111-4111-8111-111111111111';
 const fetchMock = vi.fn();
 
 beforeEach(() => {
   localStorage.clear();
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', withCsrf(fetchMock));
 });
 
 afterEach(() => {
@@ -19,7 +21,7 @@ afterEach(() => {
 });
 
 function setupHub() {
-  const props = { onBack: vi.fn(), onOpen: vi.fn(), onPickContact: vi.fn(), onNewTransfer: vi.fn() };
+  const props = { accountId: ME, onBack: vi.fn(), onOpen: vi.fn(), onPickContact: vi.fn(), onNewTransfer: vi.fn() };
   render(<PixHub {...props} />);
   return props;
 }
@@ -53,7 +55,9 @@ describe('Área Pix', () => {
       keyType: 'EMAIL',
       key: `p${i}@nimbo.test`,
     }));
-    localStorage.setItem('nimbo.pixContacts', JSON.stringify(contacts));
+    localStorage.setItem(`nimbo.pixContacts.${ME}`, JSON.stringify(contacts));
+    // Contatos de outra conta neste navegador não aparecem.
+    localStorage.setItem('nimbo.pixContacts.22222222-2222-4222-8222-222222222222', JSON.stringify([{ name: 'Outra Pessoa', keyType: 'EMAIL', key: 'x@nimbo.test' }]));
     const { onPickContact } = setupHub();
 
     const list = screen.getByRole('list');
@@ -61,17 +65,18 @@ describe('Área Pix', () => {
       .getAllByRole('button')
       .map((b) => b.querySelector('.recipient__main > span')?.textContent);
     expect(names).toEqual(['Íris Orvalho', 'Davi Nimbo', 'Caio Brisa', 'Bia Garoa']);
+    expect(screen.queryByText('Outra Pessoa')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Davi Nimbo/ }));
     expect(onPickContact).toHaveBeenCalledWith(contacts[3]);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('mostra o saldo respeitando a preferência de ocultar', () => {
-    render(<PixHub balanceCents={5000} onBack={vi.fn()} onOpen={vi.fn()} onPickContact={vi.fn()} onNewTransfer={vi.fn()} />);
+    render(<PixHub accountId={ME} balanceCents={5000} onBack={vi.fn()} onOpen={vi.fn()} onPickContact={vi.fn()} onNewTransfer={vi.fn()} />);
     expect(screen.getByText('R$ 50,00')).toBeTruthy();
     cleanup();
     localStorage.setItem('nimbo.hideBalance', '1');
-    render(<PixHub balanceCents={5000} onBack={vi.fn()} onOpen={vi.fn()} onPickContact={vi.fn()} onNewTransfer={vi.fn()} />);
+    render(<PixHub accountId={ME} balanceCents={5000} onBack={vi.fn()} onOpen={vi.fn()} onPickContact={vi.fn()} onNewTransfer={vi.fn()} />);
     expect(screen.queryByText('R$ 50,00')).toBeNull();
     expect(screen.getByLabelText('Saldo oculto')).toBeTruthy();
   });

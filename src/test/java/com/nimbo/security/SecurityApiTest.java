@@ -15,12 +15,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Duration;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -31,13 +31,14 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.web.context.WebApplicationContext;
 
 import com.jayway.jsonpath.JsonPath;
+import com.nimbo.auth.TestUsers;
 
 // Confirmação de movimentações pela API: PIN, bloqueio, tokens e as rotas de saída protegidas.
 // O relógio é controlado pelo teste para conferir expiração e fim do bloqueio sem esperar.
 @SpringBootTest
-@AutoConfigureMockMvc
 @Import(SecurityApiTest.ClockConfig.class)
 @ExtendWith(OutputCaptureExtension.class)
 class SecurityApiTest {
@@ -55,10 +56,18 @@ class SecurityApiTest {
     }
 
     @Autowired
+    WebApplicationContext context;
+
+    // Cada requisição vai logada como dona da conta do caminho (TestUsers.routedMvc, login real).
     MockMvc mvc;
 
     @Autowired
     MutableClock clock;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        mvc = TestUsers.routedMvc(context);
+    }
 
     // Situação e cadastro do PIN
 
@@ -78,9 +87,10 @@ class SecurityApiTest {
                 .andExpect(jsonPath("$.pinConfigured").value(true))
                 .andExpect(content().string(not(containsString(PIN))));
 
+        // Conta inexistente: mesma recusa (403) de uma conta de outra pessoa.
         mvc.perform(get("/accounts/{id}/security", UUID.randomUUID()))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }
 
     @Test
@@ -446,8 +456,7 @@ class SecurityApiTest {
     }
 
     private UUID createAccount() throws Exception {
-        String body = mvc.perform(post("/accounts")).andReturn().getResponse().getContentAsString();
-        return UUID.fromString(body.replace("\"", ""));
+        return TestUsers.register(mvc).accountId();
     }
 
     private UUID createAccountWith(int cents) throws Exception {

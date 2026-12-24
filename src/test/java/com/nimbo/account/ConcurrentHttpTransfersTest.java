@@ -2,7 +2,6 @@ package com.nimbo.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -16,22 +15,30 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
 import com.jayway.jsonpath.JsonPath;
+import com.nimbo.LiveApi;
 import com.nimbo.security.MovementAuthorizations;
 import com.nimbo.security.TestAuth;
 
 // Testa transferências simultâneas usando requisições HTTP a um servidor real.
+// Cada conta é cadastrada pela API e cada requisição leva o cookie de sessão do dono e o token CSRF.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ConcurrentHttpTransfersTest {
 
     @LocalServerPort
     int port;
 
-    final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    LiveApi api;
+
+    @BeforeEach
+    void setUp() {
+        api = new LiveApi(port);
+    }
 
     @Test
     void concurrentTransfers() throws Exception {
@@ -139,10 +146,8 @@ class ConcurrentHttpTransfersTest {
 
     private HttpRequest transferRequest(UUID from, UUID to, int cents, String token) {
         String json = "{\"fromAccountId\":\"" + from + "\",\"toAccountId\":\"" + to + "\",\"amountCents\":" + cents + "}";
-        return HttpRequest.newBuilder(uri("/transfers"))
-                .header("Content-Type", "application/json")
-                .header(MovementAuthorizations.HEADER, token)
-                .POST(HttpRequest.BodyPublishers.ofString(json)).build();
+        return api.sessionOf(from).apply(api.jsonPost("/transfers", json)
+                .header(MovementAuthorizations.HEADER, token)).build();
     }
 
     // Pede a autorização pela API com o PIN de teste, uma por transferência.
@@ -167,9 +172,9 @@ class ConcurrentHttpTransfersTest {
         }
     }
 
+    // Cadastro real pela API; o cliente guarda a sessão do dono.
     private UUID createAccount() {
-        UUID id = UUID.fromString(post("/accounts", "").body().replace("\"", ""));
-        return id;
+        return api.register();
     }
 
     private int balance(UUID id) {
@@ -177,26 +182,22 @@ class ConcurrentHttpTransfersTest {
     }
 
     private HttpResponse<String> post(String path, String json) {
-        return send(HttpRequest.newBuilder(uri(path))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(json)).build());
+        return api.post(path, json);
     }
 
     private HttpResponse<String> get(String path) {
-        return send(HttpRequest.newBuilder(uri(path)).GET().build());
+        return api.get(path);
     }
 
     private HttpResponse<String> send(HttpRequest request) {
         try {
-            return client.send(request, HttpResponse.BodyHandlers.ofString());
+            return CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
     }
 
-    private URI uri(String path) {
-        return URI.create("http://localhost:" + port + path);
-    }
+    private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
     private static long countOccurrences(String text, String term) {
         return (text.length() - text.replace(term, "").length()) / term.length();

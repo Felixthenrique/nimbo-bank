@@ -2,11 +2,8 @@ package com.nimbo;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -17,7 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.nimbo.security.MovementAuthorizations;
+import com.nimbo.auth.TestUsers;
 import com.nimbo.security.SoftwareAuthenticator;
 import com.nimbo.security.TestAuth;
 
@@ -27,8 +24,9 @@ import com.nimbo.security.TestAuth;
  *
  * <p>Precisa sobreviver: saldos, extrato (mesmos transactionId, horários e cópias de Pix), chaves Pix
  * com o mesmo keyId, hash do PIN, contador de tentativas, bloqueio e aparelhos WebAuthn com o
- * contador de assinaturas. Não pode sobreviver (de propósito): tokens de autorização e desafios
- * WebAuthn pendentes, que ficam só em memória.
+ * contador de assinaturas, e o login (e-mail + hash da senha). Não pode sobreviver (de propósito):
+ * tokens de autorização, desafios WebAuthn pendentes e sessões de login, que ficam só em memória;
+ * depois do reinício o cookie antigo dá 401 e é preciso entrar de novo com a senha.
  */
 class RestartPersistenceTest {
 
@@ -49,10 +47,15 @@ class RestartPersistenceTest {
         JsonNode pendingChallenge;
         SoftwareAuthenticator device = new SoftwareAuthenticator();
 
+        String aliceEmail = TestUsers.freshEmail("alice.reinicio");
+        String bobEmail = TestUsers.freshEmail("bob.reinicio");
+        String oldAliceCookie;
+
         // Primeira execução do servidor.
         try (App app = App.start()) {
-            alice = app.createAccount();
-            bob = app.createAccount();
+            alice = app.createAccount(aliceEmail);
+            bob = app.createAccount(bobEmail);
+            oldAliceCookie = app.api.sessionOf(alice).cookie();
             app.ok(app.post("/accounts/" + alice + "/deposits", "{\"amountCents\": 10000}"));
             app.createPin(alice);
             app.createPin(bob);
@@ -92,6 +95,17 @@ class RestartPersistenceTest {
 
         // Segunda execução: mesmo banco, memória nova.
         try (App app = App.start()) {
+            // A sessão do navegador ficou na memória do servidor antigo: o cookie velho não vale mais.
+            HttpResponse<String> stale = app.api.send(HttpRequest.newBuilder(app.api.uri("/accounts/" + alice)).GET(),
+                    new LiveApi.Session(alice, aliceEmail, oldAliceCookie, null, null));
+            assertThat(stale.statusCode()).isEqualTo(401);
+            assertThat(stale.body()).contains("AUTHENTICATION_REQUIRED").doesNotContain("10000");
+            // E-mail e hash da senha ficaram no banco: senha errada recusa, a certa entra de novo.
+            assertThat(app.api.send(app.api.jsonPost("/auth/login", "{\"email\": \"" + aliceEmail
+                    + "\", \"password\": \"senha-errada-123\"}"), app.api.anonymous()).statusCode()).isEqualTo(401);
+            app.login(aliceEmail);
+            app.login(bobEmail);
+
             assertThat(app.get("/accounts/" + alice + "/statement").body()).isEqualTo(aliceStatement);
             assertThat(app.get("/accounts/" + bob + "/statement").body()).isEqualTo(bobStatement);
             assertThat(app.get("/accounts/" + alice).body()).isEqualTo("7900");
@@ -152,6 +166,7 @@ class RestartPersistenceTest {
 
         // Terceira execução: o bloqueio também sobrevive ao reinício.
         try (App app = App.start()) {
+            app.login(aliceEmail);
             HttpResponse<String> locked = app.verifyPin(alice, PIN);
             assertThat(locked.statusCode()).isEqualTo(429);
             assertThat(locked.body()).contains("PIN_LOCKED");
@@ -166,15 +181,14 @@ class RestartPersistenceTest {
         return body.toString();
     }
 
-    /** Uma execução completa do servidor, falando com ele só por HTTP. */
+    /** Uma execução completa do servidor, falando com ele só por HTTP (com sessão e CSRF de verdade). */
     private static final class App implements AutoCloseable {
         final ConfigurableApplicationContext context;
-        final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-        final int port;
+        final LiveApi api;
 
         private App(ConfigurableApplicationContext context) {
             this.context = context;
-            this.port = context.getEnvironment().getRequiredProperty("local.server.port", Integer.class);
+            this.api = new LiveApi(context.getEnvironment().getRequiredProperty("local.server.port", Integer.class));
         }
 
         static App start() {
@@ -188,8 +202,12 @@ class RestartPersistenceTest {
             context.close();
         }
 
-        UUID createAccount() {
-            return UUID.fromString(post("/accounts", "").body().replace("\"", ""));
+        UUID createAccount(String email) {
+            return api.register(email, TestUsers.PASSWORD).accountId();
+        }
+
+        void login(String email) {
+            api.login(email, TestUsers.PASSWORD);
         }
 
         void createPin(UUID id) {
@@ -225,37 +243,19 @@ class RestartPersistenceTest {
         }
 
         HttpResponse<String> get(String path) {
-            return send(HttpRequest.newBuilder(uri(path)).GET());
+            return api.get(path);
         }
 
         HttpResponse<String> delete(String path) {
-            return send(HttpRequest.newBuilder(uri(path)).DELETE());
+            return api.delete(path);
         }
 
         HttpResponse<String> post(String path, String json) {
-            return post(path, json, null);
+            return api.post(path, json);
         }
 
         HttpResponse<String> post(String path, String json, String token) {
-            HttpRequest.Builder request = HttpRequest.newBuilder(uri(path))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(json));
-            if (token != null) {
-                request.header(MovementAuthorizations.HEADER, token);
-            }
-            return send(request);
-        }
-
-        private HttpResponse<String> send(HttpRequest.Builder request) {
-            try {
-                return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-        }
-
-        private URI uri(String path) {
-            return URI.create("http://localhost:" + port + path);
+            return api.post(path, json, token);
         }
     }
 }

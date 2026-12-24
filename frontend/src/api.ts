@@ -47,7 +47,27 @@ export interface DemoRecipient {
   keys: PixKey[];
 }
 
+/** Usuário da sessão atual. O ID da conta é só referência para o dono; não serve para entrar. */
+export interface SessionUser {
+  accountId: string;
+  email: string;
+  holderName: string;
+}
+
+export interface Registration {
+  email: string;
+  holderName: string;
+  password: string;
+  passwordConfirmation: string;
+}
+
 export type ErrorKind =
+  // Login e sessão.
+  | 'unauthenticated'
+  | 'forbidden'
+  | 'credentials'
+  | 'throttled'
+  | 'email_taken'
   | 'network'
   | 'not_found'
   | 'recipient_not_found'
@@ -72,6 +92,9 @@ export type ErrorKind =
   | 'server';
 
 export class ApiError extends Error {
+  // Código estável da API (por exemplo CSRF_INVALID), quando a resposta traz um.
+  code = '';
+
   constructor(
     readonly kind: ErrorKind,
     message: string,
@@ -131,17 +154,75 @@ export function isUuid(value: string): boolean {
   return UUID_RE.test(value.trim());
 }
 
-async function request<T>(path: string, init: RequestInit = {}, token?: string): Promise<T> {
+// Sessão: o login vive num cookie HttpOnly que o JavaScript nem enxerga. O token CSRF fica só
+// nesta variável (memória da aba), nunca no localStorage nem na URL, e é trocado a cada login/logout.
+interface CsrfToken {
+  headerName: string;
+  token: string;
+}
+
+let csrf: CsrfToken | null = null;
+let csrfLoading: Promise<CsrfToken> | null = null;
+const sessionEndListeners = new Set<() => void>();
+
+/** Avisa quando a API responde que não há sessão (expirou, logout em outra aba, servidor reiniciado). */
+export function onSessionEnd(listener: () => void): () => void {
+  sessionEndListeners.add(listener);
+  return () => sessionEndListeners.delete(listener);
+}
+
+/** Esquece o token CSRF; o próximo envio busca outro em GET /auth/csrf. */
+export function forgetCsrf() {
+  csrf = null;
+}
+
+async function csrfToken(): Promise<CsrfToken> {
+  if (csrf) return csrf;
+  // Várias mutações ao mesmo tempo compartilham uma única busca.
+  csrfLoading ??= fetchCsrf().finally(() => {
+    csrfLoading = null;
+  });
+  return csrfLoading;
+}
+
+async function fetchCsrf(): Promise<CsrfToken> {
+  let res: Response;
+  try {
+    res = await fetch(BASE + '/auth/csrf', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch {
+    // Nada foi enviado ainda: a operação em si não chegou a sair.
+    throw new ApiError('network', 'Sem resposta do servidor. Verifique sua conexão e se a API está rodando.');
+  }
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw toApiError(res.status, body, false);
+  const data = body as Partial<CsrfToken> | null;
+  if (typeof data?.headerName !== 'string' || typeof data.token !== 'string') {
+    throw new ApiError('server', 'O servidor não conseguiu responder. Verifique se a API está rodando e tente de novo.');
+  }
+  csrf = { headerName: data.headerName, token: data.token };
+  return csrf;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, token?: string, retried = false): Promise<T> {
   const mutation = (init.method ?? 'GET') !== 'GET';
   const headers: Record<string, string> = {};
   if (init.body) headers['Content-Type'] = 'application/json';
   // O token vai só no header, nunca na URL, e não é guardado em lugar nenhum.
   if (token) headers[AUTH_HEADER] = token;
+  // Toda mutação (inclusive login, cadastro e logout) leva o token CSRF da sessão.
+  if (mutation) {
+    // Com o token já em memória o envio sai na hora, sem esperar outra volta do event loop.
+    const current = csrf ?? (await csrfToken());
+    headers[current.headerName] = current.token;
+  }
   let res: Response;
   try {
     res = await fetch(BASE + path, {
       ...init,
       headers: Object.keys(headers).length ? headers : undefined,
+      // Cookie de sessão só para a mesma origem (o proxy do Vite); respostas privadas sem cache.
+      credentials: 'same-origin',
+      cache: 'no-store',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch {
@@ -158,14 +239,58 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string):
   if (res.ok) return (await res.json()) as T;
 
   const body = await res.json().catch(() => null);
-  throw toApiError(res.status, body, mutation);
+  const error = toApiError(res.status, body, mutation);
+  // Token CSRF velho (sessão trocada ou expirada): o servidor recusou antes de executar,
+  // então dá para buscar outro token e tentar uma única vez de novo.
+  if (error.code === 'CSRF_INVALID' && mutation && !retried) {
+    forgetCsrf();
+    return request<T>(path, init, token, true);
+  }
+  if (error.kind === 'unauthenticated') {
+    forgetCsrf();
+    sessionEndListeners.forEach((listener) => listener());
+  }
+  throw error;
 }
 
 function toApiError(status: number, body: unknown, mutation: boolean): ApiError {
   const code = typeof body === 'object' && body && 'code' in body ? String(body.code) : '';
+  const error = describeError(status, code, body, mutation);
+  error.code = code;
+  return error;
+}
+
+function describeError(status: number, code: string, body: unknown, mutation: boolean): ApiError {
   const detail = typeof body === 'object' && body && 'detail' in body ? String(body.detail) : '';
 
   switch (code) {
+    // Login e sessão. As mensagens não dizem se o e-mail tem cadastro.
+    case 'AUTHENTICATION_REQUIRED':
+      return new ApiError('unauthenticated', 'Sua sessão terminou. Entre de novo para continuar.', false, detail);
+    case 'ACCESS_DENIED':
+      return new ApiError('forbidden', 'Esta conta não pertence à sessão atual.', false, detail);
+    case 'CSRF_INVALID':
+      return new ApiError('forbidden', 'A proteção da sessão expirou. Recarregue a página e tente de novo.', false, detail);
+    case 'INVALID_CREDENTIALS':
+      return new ApiError('credentials', 'E-mail ou senha incorretos.', false, detail);
+    case 'LOGIN_THROTTLED': {
+      const seconds = numberProp(body, 'retryAfterSeconds');
+      return new ApiError('throttled', `Muitas tentativas de entrar. Aguarde${waitText(seconds) || ' um pouco'} e tente de novo.`, false, detail, { retryAfterSeconds: seconds });
+    }
+    case 'REGISTRATION_THROTTLED': {
+      const seconds = numberProp(body, 'retryAfterSeconds');
+      return new ApiError('throttled', `Muitas contas de teste criadas a partir deste computador. Aguarde${waitText(seconds) || ' um pouco'}.`, false, detail, { retryAfterSeconds: seconds });
+    }
+    case 'REGISTRATION_REJECTED':
+      return new ApiError('email_taken', 'Não foi possível criar a conta com esse e-mail. Escolha outro endereço interno @nimbo.com.', false, detail);
+    case 'INVALID_EMAIL':
+      return new ApiError('invalid', 'Use um endereço interno @nimbo.com.', false, detail);
+    case 'INVALID_NAME':
+      return new ApiError('invalid', 'O nome precisa ter de 2 a 60 letras (espaço, apóstrofo, hífen e ponto são aceitos).', false, detail);
+    case 'INVALID_PASSWORD':
+      return new ApiError('invalid', 'A senha precisa ter de 8 a 16 caracteres, sem ser só números nem igual ao e-mail.', false, detail);
+    case 'PASSWORD_CONFIRMATION_MISMATCH':
+      return new ApiError('invalid', 'As duas senhas digitadas não são iguais.', false, detail);
     case 'INSUFFICIENT_FUNDS':
       return new ApiError('insufficient_funds', 'Saldo insuficiente para esta operação.', false, detail);
     case 'SELF_TRANSFER':
@@ -370,8 +495,35 @@ function post<T>(path: string, body?: unknown, token?: string): Promise<T> {
   return request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }, token);
 }
 
-export function createAccount(): Promise<string> {
-  return post<string>('/accounts');
+// Login por sessão. Nenhuma senha ou token de sessão é guardado no navegador pelo app: o cookie é
+// HttpOnly e a senha só vai no corpo do POST.
+
+/** Sessão atual, para restaurar o app ao recarregar. Sem sessão, rejeita com 'unauthenticated'. */
+export function currentUser(): Promise<SessionUser> {
+  return request<SessionUser>('/auth/me');
+}
+
+export async function login(email: string, password: string): Promise<SessionUser> {
+  const user = await post<SessionUser>('/auth/login', { email, password });
+  // O servidor troca o ID da sessão e o token CSRF no login.
+  forgetCsrf();
+  return user;
+}
+
+/** Cria a conta de teste e o login juntos; a sessão já começa aberta. */
+export async function register(data: Registration): Promise<SessionUser> {
+  const user = await post<SessionUser>('/auth/register', data);
+  forgetCsrf();
+  return user;
+}
+
+/** Encerra a sessão no servidor (invalida e apaga o cookie). */
+export async function logout(): Promise<void> {
+  try {
+    await post<void>('/auth/logout');
+  } finally {
+    forgetCsrf();
+  }
 }
 
 export function getBalance(accountId: string): Promise<number> {

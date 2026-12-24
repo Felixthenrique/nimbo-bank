@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Statement } from '../api';
 import { Home } from './Home';
+import { withCsrf } from '../testing/csrf';
 
 const ID = '11111111-1111-4111-8111-111111111111';
 const fetchMock = vi.fn();
@@ -34,7 +35,7 @@ function setup(overrides: Partial<Pick<Parameters<typeof Home>[0], 'statement'>>
 
 beforeEach(() => {
   localStorage.clear();
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', withCsrf(fetchMock));
 });
 
 afterEach(() => {

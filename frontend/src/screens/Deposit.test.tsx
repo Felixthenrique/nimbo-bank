@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Deposit } from './Deposit';
+import { withCsrf } from '../testing/csrf';
 
 const ME = '11111111-1111-4111-8111-111111111111';
 
@@ -34,7 +35,7 @@ const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === '
 
 beforeEach(() => {
   fetchMock = vi.fn();
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', withCsrf(fetchMock));
 });
 
 afterEach(() => {
@@ -65,6 +66,8 @@ describe('Crédito de teste', () => {
     fireEvent.click(confirm);
     fireEvent.click(confirm);
 
+    // O envio espera o token CSRF (GET /auth/csrf) antes do POST; os cliques extras não geram outro.
+    await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()).toHaveLength(1);
     expect(posts()[0][0]).toBe(`/api/accounts/${ME}/deposits`);
     expect(posts()[0][1].body).toBe('{"amountCents":1050}');

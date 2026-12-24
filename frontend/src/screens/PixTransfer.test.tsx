@@ -2,6 +2,7 @@
 import { act, configure, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PixTransfer } from './PixTransfer';
+import { withCsrf } from '../testing/csrf';
 
 // A tela de processamento dura pelo menos 3 segundos, mesmo com a API rápida.
 configure({ asyncUtilTimeout: 4_500 });
@@ -104,7 +105,7 @@ beforeEach(() => {
   };
   authorizations = [];
   issued = 0;
-  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => securityRoute(url, init) ?? fetchMock(url, init));
+  vi.stubGlobal('fetch', withCsrf(async (url: string, init?: RequestInit) => securityRoute(url, init) ?? fetchMock(url, init)));
   localStorage.clear();
 });
 
@@ -355,21 +356,21 @@ describe('Pix', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Criar destinatário de exemplo/ }));
     expect(await screen.findByText('Trocar')).toBeTruthy();
-    expect(JSON.parse(localStorage.getItem('nimbo.pixContacts')!)).toEqual([
+    expect(JSON.parse(localStorage.getItem(`nimbo.pixContacts.${ME}`)!)).toEqual([
       { name: RECIPIENT.holderName, keyType: 'EMAIL', key: RECIPIENT.key },
     ]);
     expect(calls('/pix/recipient')).toHaveLength(1);
   });
 
   it('remove da lista o exemplo que o servidor não conhece mais', async () => {
-    localStorage.setItem('nimbo.pixContacts', JSON.stringify([{ name: 'Nina Brisa', keyType: 'EMAIL', key: 'nina@nimbo.test' }]));
+    localStorage.setItem(`nimbo.pixContacts.${ME}`, JSON.stringify([{ name: 'Nina Brisa', keyType: 'EMAIL', key: 'nina@nimbo.test' }]));
     fetchMock.mockResolvedValue(problem(404, 'PIX_KEY_NOT_FOUND'));
     setup();
 
     fireEvent.click(screen.getByRole('button', { name: /Nina Brisa/ }));
     expect(await screen.findByText(/não existe mais no servidor/)).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('button', { name: /Nina Brisa/ })).toBeNull());
-    expect(JSON.parse(localStorage.getItem('nimbo.pixContacts')!)).toEqual([]);
+    expect(JSON.parse(localStorage.getItem(`nimbo.pixContacts.${ME}`)!)).toEqual([]);
   });
 
   it('começa por um destinatário de exemplo vindo da área Pix', async () => {
@@ -565,12 +566,12 @@ describe('Confirmação do Pix', () => {
 
   it('voltar enquanto o PIN é validado descarta o token que chegar depois', async () => {
     let finish!: (response: Response) => void;
-    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    vi.stubGlobal('fetch', withCsrf(async (url: string, init?: RequestInit) => {
       if (url.endsWith('/security/authorizations')) {
         return new Promise<Response>((resolve) => { finish = resolve; });
       }
       return securityRoute(url, init) ?? fetchMock(url, init);
-    });
+    }));
     await toConfirm();
     await screen.findByLabelText('PIN de movimentação');
     typePin(PIN);
@@ -609,7 +610,7 @@ describe('Confirmação do Pix', () => {
       get = vi.fn();
       Object.defineProperty(navigator, 'credentials', { value: { get, create: vi.fn() }, configurable: true });
       const route = securityRoute;
-      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      vi.stubGlobal('fetch', withCsrf(async (url: string, init?: RequestInit) => {
         if (url.endsWith('/webauthn/authentication-options')) {
           authorizations.push(JSON.parse(String(init!.body)));
           return json(200, {
@@ -625,7 +626,7 @@ describe('Confirmação do Pix', () => {
           return json(201, { token: 'dev-1', expiresAt: '', method: 'WEBAUTHN' });
         }
         return route(url, init) ?? fetchMock(url, init);
-      });
+      }));
     });
 
     it('cancelar a biometria volta ao PIN sem enviar', async () => {

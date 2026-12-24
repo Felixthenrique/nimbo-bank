@@ -1,10 +1,12 @@
 import type { PixKeyType } from './pix';
 
-// Guardamos só o ID da conta de teste, os destinatários de exemplo (nomes e chaves fictícios)
-// a preferência de ocultar o saldo e a personalização local do perfil.
-// A foto e o apelido ficam neste navegador; nenhuma senha é armazenada aqui.
-const ACCOUNT_KEY = 'nimbo.account';
-const CONTACTS_KEY = 'nimbo.pixContacts';
+// Guardamos só preferências e dados fictícios de exibição: destinatários de exemplo, ocultar o
+// saldo e a personalização local do perfil (foto e apelido), separados por conta.
+// Nada daqui dá acesso: senha, cookie de sessão e token CSRF nunca vão para o localStorage.
+// Chaves antigas (antes do login): o ID da conta lembrado e a lista de contatos compartilhada.
+const LEGACY_ACCOUNT_KEY = 'nimbo.account';
+const LEGACY_CONTACTS_KEY = 'nimbo.pixContacts';
+const contactsKey = (accountId: string) => `nimbo.pixContacts.${accountId}`;
 
 // O localStorage pode estar bloqueado (modo privado, políticas do navegador);
 // nesse caso o app continua funcionando, só não lembra a conta.
@@ -27,10 +29,19 @@ function write(key: string, value: string | null) {
 
 const HIDE_BALANCE_KEY = 'nimbo.hideBalance';
 
-export const savedAccount = () => read(ACCOUNT_KEY);
 export const balanceHidden = () => read(HIDE_BALANCE_KEY) === '1';
 export const saveBalanceHidden = (hidden: boolean) => write(HIDE_BALANCE_KEY, hidden ? '1' : null);
-export const saveAccount = (id: string | null) => write(ACCOUNT_KEY, id);
+
+/**
+ * Apaga o que a versão sem login guardava. O ID salvo nunca dá acesso (a API exige a sessão),
+ * mas não deve ficar parecendo uma credencial. Devolve true se havia uma conta antiga lembrada.
+ */
+export function clearLegacyAccess(): boolean {
+  const hadAccount = read(LEGACY_ACCOUNT_KEY) !== null;
+  write(LEGACY_ACCOUNT_KEY, null);
+  write(LEGACY_CONTACTS_KEY, null);
+  return hadAccount;
+}
 
 /** Destinatário de exemplo lembrado neste navegador para agilizar a demonstração. */
 export interface PixContact {
@@ -45,17 +56,18 @@ function isContact(value: unknown): value is PixContact {
   return typeof c.name === 'string' && typeof c.key === 'string' && typeof c.keyType === 'string';
 }
 
-export function savedContacts(): PixContact[] {
+// Cada conta tem a sua lista: quem entra com outra conta neste navegador não vê os contatos da anterior.
+export function savedContacts(accountId: string): PixContact[] {
   try {
-    const list: unknown = JSON.parse(read(CONTACTS_KEY) ?? '[]');
+    const list: unknown = JSON.parse(read(contactsKey(accountId)) ?? '[]');
     return Array.isArray(list) ? list.filter(isContact) : [];
   } catch {
     return [];
   }
 }
 
-export function saveContacts(contacts: PixContact[]) {
-  write(CONTACTS_KEY, JSON.stringify(contacts));
+export function saveContacts(accountId: string, contacts: PixContact[]) {
+  write(contactsKey(accountId), JSON.stringify(contacts));
 }
 
 export interface LocalProfile {

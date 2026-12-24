@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import com.nimbo.auth.LoginException;
 import com.nimbo.pix.PixException;
 import com.nimbo.security.AuthException;
 
@@ -54,6 +55,18 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         ResponseEntity.BodyBuilder response = ResponseEntity.status(e.getCode().status());
         if (e.getProperties().get("retryAfterSeconds") instanceof Long seconds) {
             response.header(HttpHeaders.RETRY_AFTER, Long.toString(seconds));
+        }
+        return response.contentType(MediaType.APPLICATION_PROBLEM_JSON).body(body);
+    }
+
+    // Cadastro e login: 400 dados inválidos, 401 credenciais, 409 e-mail indisponível, 429 limite.
+    @ExceptionHandler(LoginException.class)
+    ResponseEntity<ProblemDetail> login(LoginException e) {
+        ProblemDetail body = problem(e.getCode().status(), e.getCode().name(), e.getMessage());
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(e.getCode().status());
+        if (e.getRetryAfterSeconds() != null) {
+            body.setProperty("retryAfterSeconds", e.getRetryAfterSeconds());
+            response.header(HttpHeaders.RETRY_AFTER, Long.toString(e.getRetryAfterSeconds()));
         }
         return response.contentType(MediaType.APPLICATION_PROBLEM_JSON).body(body);
     }

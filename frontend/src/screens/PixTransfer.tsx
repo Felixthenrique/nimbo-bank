@@ -54,12 +54,12 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const inFlight = useRef(false);
-  const [contacts, setContacts] = useState(savedContacts);
+  const [contacts, setContacts] = useState(() => savedContacts(accountId));
   const [codeError, setCodeError] = useState<string | null>(null);
   const started = useRef(false);
 
   function updateContacts(next: PixContact[]) {
-    saveContacts(next);
+    saveContacts(accountId, next);
     setContacts(next);
   }
 
