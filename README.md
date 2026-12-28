@@ -1,5 +1,7 @@
 # Nimbo
 
+[![CI](https://github.com/Felixthenrique/nimbo-bank/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Felixthenrique/nimbo-bank/actions/workflows/ci.yml)
+
 Nimbo is a digital banking simulator built with Java 21 and Spring Boot. It reproduces the core of a bank account: opening accounts, depositing, withdrawing and transferring money between accounts, and showing a statement. Every operation is checked by the backend before any balance changes.
 
 The backend MVP is runnable: the REST API below is implemented and covered by tests. A local web interface in React and TypeScript ([`frontend/`](#web-interface)) consumes this API. It is a simulator: no real money and no real credentials are involved.
@@ -324,6 +326,8 @@ curl -s -b bob.jar -X POST localhost:8080/accounts/$BOB/withdrawals -H "Idempote
 A refused request never changes any balance or statement.
 
 ## Tests
+
+GitHub Actions runs the backend suite against an isolated PostgreSQL 16 service, the frontend tests and production build, and full-stack tests through the Vite proxy on every branch push and pull request targeting main.
 
 `mvn test` runs 291 tests against a **real PostgreSQL test database**, with no mocks and no in-memory substitute. Point the same three variables at a database whose name ends in `_test`:
 

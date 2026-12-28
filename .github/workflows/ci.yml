@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Java, PostgreSQL and React
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    # Credenciais descartáveis do container de testes deste runner; não são dados do app.
+    env:
+      NIMBO_DB_USER: nimbo_ci
+      NIMBO_DB_PASSWORD: ci-only-password
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nimbo_ci
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: nimbo_ci_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U nimbo_ci -d nimbo_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+
+    steps:
+      # Actions oficiais fixadas por SHA para manter a execução reproduzível.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Configure isolated test database
+        env:
+          DB_PORT: ${{ job.services.postgres.ports[5432] }}
+        shell: bash
+        run: |
+          # O TestDatabaseGuard também valida host local e sufixo _test.
+          printf 'NIMBO_DB_URL=jdbc:postgresql://127.0.0.1:%s/nimbo_ci_test\n' "$DB_PORT" >> "$GITHUB_ENV"
+
+      - name: Backend tests and package
+        run: mvn --batch-mode --no-transfer-progress verify
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Frontend tests
+        working-directory: frontend
+        run: npm test -- --exclude src/integration.test.ts
+
+      - name: TypeScript and production build
+        working-directory: frontend
+        run: npm run build
+
+      - name: Full-stack integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          jars=(target/nimbo-bank-*.jar)
+          [[ ${#jars[@]} -eq 1 && -f "${jars[0]}" ]]
+          # A mesma API e o mesmo proxy usados pelo app, com dados fictícios no banco do runner.
+          # Menor custo de hash só no ambiente de integração, como nos testes Java.
+          java -jar "${jars[0]}" \
+            --server.port=8080 \
+            --nimbo.auth.bcrypt-strength=4 \
+            --nimbo.auth.max-registrations-per-client=100000 \
+            --nimbo.auth.max-failed-logins-per-client=100000 \
+            --nimbo.security.pin-iterations=1000 > "$RUNNER_TEMP/nimbo-api.log" 2>&1 &
+          api_pid=$!
+          (
+            cd frontend
+            NIMBO_API=http://127.0.0.1:8080 NIMBO_WEB_PORT=5173 \
+              exec node node_modules/vite/bin/vite.js
+          ) > "$RUNNER_TEMP/nimbo-web.log" 2>&1 &
+          web_pid=$!
+
+          cleanup() {
+            result=$?
+            kill "$api_pid" "$web_pid" 2>/dev/null || true
+            wait "$api_pid" "$web_pid" 2>/dev/null || true
+            if [[ "$result" -ne 0 ]]; then
+              echo '--- API logs ---'
+              tail -80 "$RUNNER_TEMP/nimbo-api.log"
+              echo '--- Vite logs ---'
+              tail -80 "$RUNNER_TEMP/nimbo-web.log"
+            fi
+          }
+          trap cleanup EXIT
+
+          ready=0
+          for attempt in {1..60}; do
+            if curl --fail --silent --max-time 2 \
+                http://127.0.0.1:5173/api/auth/csrf > /dev/null; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$api_pid" "$web_pid" 2>/dev/null; then
+              echo 'API or frontend stopped before readiness.'
+              exit 1
+            fi
+            sleep 1
+          done
+          [[ "$ready" -eq 1 ]]
+
+          cd frontend
+          NIMBO_WEB=http://127.0.0.1:5173 npm run test:integration
+
+      - name: Record validation summary
+        if: success()
+        run: |
+          echo '## Nimbo CI passed' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Java 21 + PostgreSQL 16 backend tests' >> "$GITHUB_STEP_SUMMARY"
+          echo '- React / TypeScript tests and production build' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Full-stack integration over the Vite proxy' >> "$GITHUB_STEP_SUMMARY"
