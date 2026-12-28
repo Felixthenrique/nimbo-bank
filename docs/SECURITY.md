@@ -40,4 +40,6 @@ As correções públicas desses alertas exigem versões mais novas da família S
 - HTTPS obrigatório; o cookie Secure está desligado para o HTTP local. Não expor o simulador fora de loopback.
 - Autenticação multifator real no login, recuperação e troca segura de senha, verificação de identidade e e-mail. PIN e WebAuthn confirmam movimentações, não substituem esses fluxos.
 - Limites de requisições distribuídos e persistidos; o contador de login atual é por endereço/e-mail e reinicia com o servidor.
-- Idempotência explícita, auditoria, monitoramento, gestão de segredos e backups. Revisão externa antes de qualquer dado ou dinheiro real.
+- Auditoria, monitoramento, gestão de segredos e backups. Revisão externa antes de qualquer dado ou dinheiro real.
+
+Atualização de 28/12/2026: a idempotência de movimentações foi implementada e validada com testes de repetição, concorrência, recuperação após perda de resposta e reinício. A revisão de dependências acima corresponde à data original do documento.
