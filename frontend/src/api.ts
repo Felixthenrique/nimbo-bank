@@ -1,5 +1,6 @@
 import { MAX_CENTS, formatBRL } from './money';
 import type { PixKeyType } from './pix';
+import { rememberPendingPix, forgetPendingPix, pendingPixRecord } from './pendingPix';
 
 export type TransactionType = 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER_OUT' | 'TRANSFER_IN';
 
@@ -92,6 +93,7 @@ export type ErrorKind =
   | 'server';
 
 export class ApiError extends Error {
+  pendingPixId?: string;
   // Código estável da API (por exemplo CSRF_INVALID), quando a resposta traz um.
   code = '';
 
@@ -494,7 +496,7 @@ export function sendPix(
   pix: { key: string; keyType?: PixKeyType; keyId: string; amountCents: number; description?: string },
   token: string,
 ): Promise<Transaction> {
-  return movementPost(`/accounts/${accountId}/pix/transfers`, pix, token);
+  return movementPost(`/accounts/${accountId}/pix/transfers`, pix, token, accountId);
 }
 
 export function createDemoRecipient(): Promise<DemoRecipient> {
@@ -510,7 +512,7 @@ function post<T>(path: string, body?: unknown, token?: string): Promise<T> {
 // dados e o UUID ficam no navegador (nenhum PIN, token, destinatário ou valor em texto).
 const pendingMovements = new Map<string, string>();
 
-async function movementPost(path: string, body: unknown, token?: string): Promise<Transaction> {
+async function movementPost(path: string, body: unknown, token?: string, pixAccountId?: string): Promise<Transaction> {
   const serialized = JSON.stringify(body);
   let storageKey: string;
   let key: string;
@@ -521,15 +523,14 @@ async function movementPost(path: string, body: unknown, token?: string): Promis
       ?? pendingMovements.get(storageKey) ?? crypto.randomUUID();
     if (typeof window !== 'undefined') localStorage.setItem(storageKey, key);
     pendingMovements.set(storageKey, key);
+    if (pixAccountId) rememberPendingPix(pixAccountId, key, storageKey);
   } catch {
     // Sem persistência, não arriscamos perder a identificação ao recarregar a página.
     throw new ApiError('server', 'Não foi possível guardar a identificação da operação. Nada foi enviado.');
   }
   function settle() {
-    if (pendingMovements.get(storageKey) === key) pendingMovements.delete(storageKey);
-    if (typeof window !== 'undefined' && localStorage.getItem(storageKey) === key) {
-      localStorage.removeItem(storageKey);
-    }
+    clearMovement(storageKey, key);
+    if (pixAccountId) forgetPendingPix(pixAccountId, key);
   }
 
   try {
@@ -544,8 +545,34 @@ async function movementPost(path: string, body: unknown, token?: string): Promis
         && !['unauthenticated', 'forbidden', 'network'].includes(error.kind)) {
       try { settle(); } catch { /* não substitui o erro original */ }
     }
+    if (pixAccountId && error instanceof ApiError && error.uncertain) error.pendingPixId = key;
     throw error;
   }
+}
+
+function clearMovement(storageKey: string, key: string) {
+  if (pendingMovements.get(storageKey) === key) pendingMovements.delete(storageKey);
+  if (typeof window !== 'undefined' && localStorage.getItem(storageKey) === key) {
+    localStorage.removeItem(storageKey);
+  }
+}
+
+/** Consulta o comprovante usando só o identificador; não solicita PIN nem movimenta saldo. */
+export async function checkPendingPix(accountId: string, id: string): Promise<Transaction | null> {
+  const result = await request<{ status: 'COMPLETED' | 'UNCONFIRMED'; receipt: Transaction | null }>(
+    `/accounts/${accountId}/movements/${id}`,
+  );
+  if (result.status === 'UNCONFIRMED') return null;
+  if (result.status !== 'COMPLETED' || result.receipt?.type !== 'TRANSFER_OUT' || !result.receipt.pixKey) {
+    throw new ApiError('server', 'Não foi possível identificar o comprovante deste Pix.');
+  }
+  // Só removemos a pendência após o servidor devolver o comprovante confirmado.
+  try {
+    const saved = pendingPixRecord(accountId, id);
+    if (saved) clearMovement(saved.fingerprintKey, id);
+    forgetPendingPix(accountId, id);
+  } catch { /* o comprovante continua válido mesmo se não for possível atualizar o navegador */ }
+  return result.receipt;
 }
 
 // Login por sessão. Nenhuma senha ou token de sessão é guardado no navegador pelo app: o cookie é

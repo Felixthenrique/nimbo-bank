@@ -189,6 +189,7 @@ export function App() {
           onOpen={open}
           onPickContact={(contact) => startTransfer({ contact })}
           onNewTransfer={() => startTransfer()}
+          onSettled={refresh}
         />, 'pix'
       );
     case 'menu':

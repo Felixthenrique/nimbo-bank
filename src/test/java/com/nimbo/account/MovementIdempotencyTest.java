@@ -171,4 +171,31 @@ class MovementIdempotencyTest {
         balance(payer, 800, 2);
         balance(receiver, 200, 1);
     }
+    @Test
+    void statusIsReadOnlyAccountScopedAndReturnsOriginalReceipt() throws Exception {
+        UUID owner = TestUsers.register(mvc).accountId();
+        UUID other = TestUsers.register(mvc).accountId();
+        String key = UUID.randomUUID().toString();
+        String statusPath = "/accounts/" + owner + "/movements/" + key;
+        mvc.perform(get(statusPath)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNCONFIRMED"))
+                .andExpect(jsonPath("$.receipt").isEmpty());
+        String original = credit(owner, 400, key);
+        String txId = com.jayway.jsonpath.JsonPath.read(original, "$.transactionId");
+        for (int i = 0; i < 3; i++) {
+            mvc.perform(get(statusPath)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("COMPLETED"))
+                    .andExpect(jsonPath("$.receipt.transactionId").value(txId))
+                    .andExpect(jsonPath("$.receipt.amountCents").value(400));
+        }
+        mvc.perform(get("/accounts/" + other + "/movements/" + key)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNCONFIRMED"));
+        MockMvc explicit = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        explicit.perform(get(statusPath).with(TestUsers.ownerOf(other).auth()))
+                .andExpect(status().isForbidden());
+        explicit.perform(get(statusPath)).andExpect(status().isUnauthorized());
+        balance(owner, 400, 1);
+        balance(other, 0, 0);
+    }
+
 }

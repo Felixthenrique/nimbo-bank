@@ -111,6 +111,9 @@ class RestartPersistenceTest {
             app.login(bobEmail);
 
             // O comprovante idempotente também sobrevive ao reinício e ao novo login.
+            JsonNode recovered = app.json(app.get("/accounts/" + alice + "/movements/" + depositKey));
+            assertThat(recovered.get("status").asText()).isEqualTo("COMPLETED");
+            assertThat(recovered.get("receipt")).isEqualTo(JSON.readTree(depositReceipt));
             assertThat(app.expect(200, app.api.send(
                     app.api.jsonPost("/accounts/" + alice + "/deposits", "{\"amountCents\": 10000}")
                             .setHeader("Idempotency-Key", depositKey), app.api.sessionOf(alice))).body())

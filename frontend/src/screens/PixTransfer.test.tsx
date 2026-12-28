@@ -583,6 +583,35 @@ describe('Confirmação do Pix', () => {
     expect(calls('/pix/transfers')).toHaveLength(0);
   });
 
+  it('consulta o Pix após perder a resposta e exibe o comprovante sem reenviar', async () => {
+    let requestId: string | undefined;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/pix/recipient')) return json(200, RECIPIENT);
+      if (url.includes('/pix/transfers')) {
+        requestId = (init?.headers as Record<string, string>)['Idempotency-Key'];
+        throw new TypeError('Resposta perdida');
+      }
+      if (url.endsWith('/movements/' + requestId)) {
+        return json(200, { status: 'COMPLETED', receipt: sent(2000, 3000) });
+      }
+      throw new Error('Unexpected URL ' + url);
+    });
+    setup();
+    typeKey(RECIPIENT.key);
+    search();
+    await screen.findByText('Tomás Cúmulo');
+    fill('20');
+    next();
+    await confirmPix();
+    expect(await screen.findByText('Não sabemos se a operação foi concluída')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar situação' }));
+    expect(await screen.findByText('Pix enviado')).toBeTruthy();
+    expect(calls('/pix/transfers')).toHaveLength(1);
+    expect(calls('/movements/')).toHaveLength(1);
+    expect(authorizations).toHaveLength(1);
+    expect(localStorage.getItem(`nimbo.pendingPix.${ME}.${requestId}`)).toBeNull();
+  });
+
   it('autorização recusada no envio mostra falha sem repetir o Pix', async () => {
     fetchMock.mockImplementation(async (url: string) =>
       url.includes('/pix/recipient') ? json(200, RECIPIENT) : problem(403, 'AUTHORIZATION_EXPIRED'),

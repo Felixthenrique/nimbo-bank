@@ -10,6 +10,7 @@ import {
   deposit,
   getBalance,
   getStatement,
+  checkPendingPix,
   listPixKeys,
   lookupPixRecipient,
   registerPixKey,
@@ -215,6 +216,46 @@ describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
       expect(await getBalance(receiver)).toBe(400);
       expect((await getStatement(payer)).transactions).toHaveLength(2);
       expect((await getStatement(receiver)).transactions).toHaveLength(1);
+    } finally {
+      vi.stubGlobal('fetch', (path: string, init?: RequestInit) => browserFetch(path, init));
+    }
+  });
+
+  it('consulta o Pix perdido sem enviar outro POST e depois permite um novo pagamento igual', async () => {
+    const payer = await createAccount();
+    const receiver = await createAccount();
+    await deposit(payer, 1000);
+    const key = await registerPixKey(receiver, `status.${crypto.randomUUID().slice(0, 8)}@nimbo.test`);
+    const recipient = await lookupPixRecipient(payer, key.value);
+    const pix = { key: recipient.key, keyType: recipient.keyType, keyId: recipient.keyId, amountCents: 200 };
+    let originalId: string | undefined;
+    let posts = 0;
+    try {
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        const response = await browserFetch(path, init);
+        if (path === `/api/accounts/${payer}/pix/transfers` && response.ok) {
+          posts++;
+          if (posts === 1) {
+            originalId = (await response.clone().json()).transactionId;
+            throw new TypeError('Resposta perdida após efetivar o Pix');
+          }
+        }
+        return response;
+      });
+      const error = await rejected(sendPix(payer, pix));
+      expect(error.uncertain).toBe(true);
+      expect(error.pendingPixId).toBeTruthy();
+      const recovered = await checkPendingPix(payer, error.pendingPixId!);
+      expect(recovered?.transactionId).toBe(originalId);
+      expect(posts).toBe(1);
+      expect(await getBalance(payer)).toBe(800);
+      expect(await getBalance(receiver)).toBe(200);
+      const next = await sendPix(payer, pix);
+      expect(next.transactionId).not.toBe(originalId);
+      expect(posts).toBe(2);
+      expect(await getBalance(payer)).toBe(600);
+      expect(await getBalance(receiver)).toBe(400);
+      expect(await checkPendingPix(payer, crypto.randomUUID())).toBeNull();
     } finally {
       vi.stubGlobal('fetch', (path: string, init?: RequestInit) => browserFetch(path, init));
     }

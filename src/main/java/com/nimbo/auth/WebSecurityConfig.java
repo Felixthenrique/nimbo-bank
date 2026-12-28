@@ -79,7 +79,7 @@ class WebSecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/accounts", "/transfers", "/pix/demo-recipients")
                         .authenticated()
                         // Rotas da conta, uma a uma: só o dono da conta do caminho.
-                        .requestMatchers(HttpMethod.GET, account, account + "/statement", account + "/pix-keys",
+                        .requestMatchers(HttpMethod.GET, account, account + "/statement", account + "/movements/{requestId}", account + "/pix-keys",
                                 account + "/pix/recipient", account + "/security").access(owner)
                         .requestMatchers(HttpMethod.POST, account + "/deposits", account + "/withdrawals",
                                 account + "/pix-keys", account + "/pix-keys/random", account + "/pix/transfers",

@@ -1,3 +1,9 @@
+import { useEffect, useState } from 'react';
+import { checkPendingPix, type Transaction } from '../api';
+import { listPendingPix } from '../pendingPix';
+import { asApiError } from '../useStatement';
+import { formatDateTime } from '../format';
+import { TransactionReceipt } from '../components/TransactionReceipt';
 import { HiddenBalance } from '../components/Cloud';
 import { Icon, type IconName } from '../components/Icon';
 import { TopBar } from '../components/TopBar';
@@ -14,6 +20,7 @@ interface Props {
   onOpen: (target: PixShortcut) => void;
   onPickContact: (contact: PixContact) => void;
   onNewTransfer: () => void;
+  onSettled?: () => void;
 }
 
 // Cada rótulo quebra em duas linhas fixas; o nome acessível continua sendo a frase inteira.
@@ -27,9 +34,41 @@ const shortcuts: { target: PixShortcut; lines: [string, string]; icon: IconName 
 const SUGGESTIONS = 4;
 
 /** Área Pix: atalhos, destinatários de exemplo e o início de uma nova transferência. */
-export function PixHub({ accountId, balanceCents, onBack, onOpen, onPickContact, onNewTransfer }: Props) {
+export function PixHub({ accountId, balanceCents, onBack, onOpen, onPickContact, onNewTransfer, onSettled }: Props) {
   // Os mais recentes primeiro; a lista vem dos destinatários fictícios já criados por esta conta.
   const contacts = savedContacts(accountId).slice(-SUGGESTIONS).reverse();
+  const [pending, setPending] = useState(() => listPendingPix(accountId));
+  const [checking, setChecking] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState('');
+  const [receipt, setReceipt] = useState<Transaction | null>(null);
+
+  useEffect(() => {
+    const reload = () => setPending(listPendingPix(accountId));
+    reload();
+    window.addEventListener('storage', reload);
+    return () => window.removeEventListener('storage', reload);
+  }, [accountId]);
+
+  async function consult(id: string) {
+    if (checking) return;
+    setChecking(id);
+    setFeedback('');
+    try {
+      const result = await checkPendingPix(accountId, id);
+      if (result) {
+        setReceipt(result);
+        setPending(listPendingPix(accountId));
+        onSettled?.();
+      } else {
+        setFeedback('O servidor ainda não confirmou este Pix. Isso não significa que ele falhou. Confira novamente antes de iniciar outro pagamento igual.');
+      }
+    } catch (e) {
+      setFeedback(asApiError(e).message);
+    } finally {
+      setChecking(null);
+    }
+  }
+  if (receipt) return <TransactionReceipt transaction={receipt} onBack={() => setReceipt(null)} />;
 
   return (
     <main className="screen pix-hub">
@@ -50,6 +89,22 @@ export function PixHub({ accountId, balanceCents, onBack, onOpen, onPickContact,
           </button>
         ))}
       </nav>
+
+      {pending.length > 0 && (
+        <section className="card stack" aria-labelledby="pending-pix-title">
+          <h2 id="pending-pix-title">Pix pendentes de confirmação</h2>
+          <p className="hint">Consulte o resultado de uma tentativa anterior sem movimentar seu saldo.</p>
+          {pending.map((p) => (
+            <div key={p.id} className="pending-pix-row">
+              <span className="small muted">{formatDateTime(p.createdAt)}</span>
+              <button className="btn btn--secondary" disabled={checking !== null} onClick={() => void consult(p.id)}>
+                {checking === p.id ? 'Consultando…' : 'Consultar situação'}
+              </button>
+            </div>
+          ))}
+          {feedback && <p className="alert alert--info" role="status">{feedback}</p>}
+        </section>
+      )}
 
       <section className="card" aria-labelledby="suggestions-title">
         <div className="section-head">

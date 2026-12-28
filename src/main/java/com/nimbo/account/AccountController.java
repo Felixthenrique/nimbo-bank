@@ -118,6 +118,21 @@ public class AccountController {
         });
     }
 
+    /**
+     * Consulta segura do resultado de uma movimentação pelo identificador original.
+     * Não solicita outra confirmação e nunca movimenta saldo.
+     */
+    @GetMapping("/accounts/{accountId}/movements/{requestId}")
+    public MovementStatus movementStatus(@PathVariable("accountId") UUID accountId,
+                                         @PathVariable("requestId") UUID requestId) {
+        return idempotency.confirmedResult(accountId, requestId)
+                .map(receipt -> new MovementStatus("COMPLETED", receipt))
+                .orElseGet(() -> new MovementStatus("UNCONFIRMED", null));
+    }
+
+    public record MovementStatus(String status, Transaction receipt) {
+    }
+
     @GetMapping("/accounts/{accountId}/statement")
     public Statement statement(@PathVariable("accountId") UUID accountId) {
         return accountService.statement(accountId);

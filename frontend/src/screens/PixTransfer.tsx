@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   createDemoRecipient,
+  checkPendingPix,
   lookupPixRecipient,
   sendPix,
   type ApiError,
@@ -53,6 +54,8 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
   const [showErrors, setShowErrors] = useState(false);
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkMessage, setCheckMessage] = useState('');
   const inFlight = useRef(false);
   const [contacts, setContacts] = useState(() => savedContacts(accountId));
   const [codeError, setCodeError] = useState<string | null>(null);
@@ -160,6 +163,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
     if (inFlight.current || !pixData) return;
     inFlight.current = true;
     setSending(true);
+    setCheckMessage('');
     const startedAt = performance.now();
     try {
       // O keyId amarra o envio ao registro consultado; se a chave mudou, o servidor recusa.
@@ -175,8 +179,28 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
     }
   }
 
+  async function consult(id: string) {
+    if (checking) return;
+    setChecking(true);
+    setCheckMessage('');
+    try {
+      const tx = await checkPendingPix(accountId, id);
+      if (tx) {
+        setResult({ tx });
+        onSettled();
+      } else {
+        setCheckMessage('O servidor ainda não confirmou esse Pix. Se tentar novamente, a mesma identificação continuará protegendo contra duplicidade.');
+      }
+    } catch (e) {
+      setCheckMessage(asApiError(e).message);
+    } finally {
+      setChecking(false);
+    }
+  }
+
   function retry() {
     inFlight.current = false;
+    setCheckMessage('');
     const uncertain = result && 'error' in result && result.error.uncertain;
     const kind = result && 'error' in result ? result.error.kind : null;
     const lostKey = kind === 'pix_key_not_found' || kind === 'pix_key_changed';
@@ -196,7 +220,10 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
         result.error.kind === 'pix_key_not_found'
           ? 'A chave deixou de existir antes da confirmação. Nada foi enviado. Busque o destinatário de novo.'
           : undefined;
-      return <FailureScreen error={result.error} message={message} onRetry={retry} onExit={onExit} />;
+      const id = result.error.pendingPixId;
+      return <FailureScreen error={result.error} message={message}
+        onCheck={id ? () => void consult(id) : undefined}
+        checking={checking} checkMessage={checkMessage} onRetry={retry} onExit={onExit} />;
     }
     const tx = result.tx;
     return (

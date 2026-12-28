@@ -110,6 +110,28 @@ describe('Extrato com filtros', () => {
     expect((screen.getByLabelText('Buscar no extrato') as HTMLInputElement).value).toBe('');
   });
 
+  it('abre o comprovante do Pix enviado e preserva os filtros ao voltar', () => {
+    setup();
+    searchFor('tomas');
+    fireEvent.click(screen.getByRole('button', { name: /Abrir comprovante: Pix enviado/ }));
+    expect(screen.getByRole('heading', { name: 'Comprovante' })).toBeTruthy();
+    expect(screen.getByText('Tomás Cúmulo')).toBeTruthy();
+    expect(screen.getByText('tomas@nimbo.test')).toBeTruthy();
+    expect(screen.getByText('Almoço de sexta')).toBeTruthy();
+    expect(screen.getByText('b')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    expect((screen.getByLabelText('Buscar no extrato') as HTMLInputElement).value).toBe('tomas');
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('abre Pix recebido mostrando quem enviou', () => {
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: /Abrir comprovante: Pix recebido/ }));
+    expect(screen.getByText('De')).toBeTruthy();
+    expect(screen.getByText('Íris Garoa')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Copiar comprovante' })).toBeTruthy();
+  });
+
   it('extrato vazio não mostra filtros', () => {
     setup({ ...statement, transactions: [] });
     expect(screen.getByText(/Seu extrato está vazio/)).toBeTruthy();

@@ -70,11 +70,17 @@ export function SuccessScreen({
 export function FailureScreen({
   error,
   message,
+  onCheck,
+  checking = false,
+  checkMessage,
   onRetry,
   onExit,
 }: {
   error: ApiError;
   message?: string;
+  onCheck?: () => void;
+  checking?: boolean;
+  checkMessage?: string;
   onRetry: () => void;
   onExit: (to: ExitTo) => void;
 }) {
@@ -97,14 +103,20 @@ export function FailureScreen({
           A resposta não chegou. Você pode consultar o extrato ou tentar novamente com a mesma identificação, sem duplicar a operação.
         </p>
       )}
+      {checkMessage && <p className="alert alert--info" role="status">{checkMessage}</p>}
       <div className="stack result__actions">
         {error.uncertain ? (
           <>
-            <button className="btn btn--primary" onClick={() => onExit('statement')} autoFocus>
+            {onCheck && (
+              <button className="btn btn--primary" onClick={onCheck} disabled={checking} autoFocus>
+                {checking ? 'Consultando…' : 'Consultar situação'}
+              </button>
+            )}
+            <button className={onCheck ? 'btn btn--secondary' : 'btn btn--primary'} onClick={() => onExit('statement')} disabled={checking} autoFocus={!onCheck}>
               Conferir extrato
             </button>
             {error.code !== 'IDEMPOTENCY_CONFLICT' && (
-              <button className="btn btn--secondary" onClick={onRetry}>Tentar novamente com segurança</button>
+              <button className="btn btn--secondary" onClick={onRetry} disabled={checking}>Tentar novamente com segurança</button>
             )}
           </>
         ) : (
@@ -114,7 +126,7 @@ export function FailureScreen({
             </button>
           )
         )}
-        <button className="btn btn--secondary" onClick={() => onExit('home')}>
+        <button className="btn btn--secondary" onClick={() => onExit('home')} disabled={checking}>
           Voltar ao início
         </button>
       </div>

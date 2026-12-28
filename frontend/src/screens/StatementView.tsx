@@ -3,6 +3,7 @@ import type { ApiError, Statement } from '../api';
 import { Mascot } from '../components/Cloud';
 import { Icon } from '../components/Icon';
 import { TransactionList } from '../components/TransactionList';
+import { TransactionReceipt } from '../components/TransactionReceipt';
 import { filterTransactions, periodError, presetLabel, presetRange, type Preset } from '../history';
 import { formatBRL } from '../money';
 
@@ -21,6 +22,7 @@ export function StatementView({ statement, error, loading, onRefresh, onBack }: 
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
   const [query, setQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const all = statement?.transactions ?? [];
   const rangeError = periodError({ start, end });
@@ -41,6 +43,9 @@ export function StatementView({ statement, error, loading, onRefresh, onBack }: 
     choosePreset('all');
     setQuery('');
   }
+
+  const selected = all.find((t) => t.transactionId === selectedId);
+  if (selected) return <TransactionReceipt transaction={selected} onBack={() => setSelectedId(null)} />;
 
   return (
     <main className="screen">
@@ -145,7 +150,7 @@ export function StatementView({ statement, error, loading, onRefresh, onBack }: 
 
           {filtered.length > 0 ? (
             <section className="card">
-              <TransactionList items={filtered} />
+              <TransactionList items={filtered} onSelect={(t) => setSelectedId(t.transactionId)} />
             </section>
           ) : (
             !rangeError && (

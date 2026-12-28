@@ -560,6 +560,7 @@ class AuthApiTest {
         return List.of(
                 new Route(HttpMethod.GET, base, null),
                 new Route(HttpMethod.GET, base + "/statement", null),
+                new Route(HttpMethod.GET, base + "/movements/" + UUID.randomUUID(), null),
                 new Route(HttpMethod.POST, base + "/deposits", "{\"amountCents\": 100}"),
                 new Route(HttpMethod.POST, base + "/withdrawals", "{\"amountCents\": 100}"),
                 new Route(HttpMethod.GET, base + "/pix-keys", null),

@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -61,11 +62,7 @@ public class MovementIdempotency {
                 throw new Failure(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT",
                         "This idempotency key belongs to a different movement.");
             }
-            try {
-                return json.readValue(saved.response(), Transaction.class);
-            } catch (JsonProcessingException e) {
-                throw new IllegalStateException("Stored movement response is invalid", e);
-            }
+            return decode(saved.response());
         }
 
         // A autorização é consumida só para uma movimentação nova. O resultado e o extrato
@@ -77,6 +74,27 @@ public class MovementIdempotency {
                 values (?, ?, ?, ?, ?)
                 """, accountId, key, hash, encode(result), result.transactionId());
         return result;
+    }
+
+    /**
+     * Consulta apenas o resultado confirmado da própria conta. Ausência de registro não
+     * significa falha definitiva: a requisição original pode estar em andamento.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Transaction> confirmedResult(UUID accountId, UUID key) {
+        List<String> rows = jdbc.query("""
+                select response_json from movement_idempotency
+                where account_id = ? and idempotency_key = ?
+                """, (rs, n) -> rs.getString(1), accountId, key);
+        return rows.stream().findFirst().map(this::decode);
+    }
+
+    private Transaction decode(String response) {
+        try {
+            return json.readValue(response, Transaction.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Stored movement response is invalid", e);
+        }
     }
 
     private UUID parseKey(String rawKey) {

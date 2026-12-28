@@ -112,9 +112,9 @@ npm run dev
 Open http://127.0.0.1:5173 and choose **Criar conta de teste** (name, suggested internal address based on the first name ending in `@nimbo.com` and a test password), or **Entrar** with an existing test account. Create a recipient account in the transfer flow to try transfers. All balances and transaction histories are kept by the backend in PostgreSQL and survive restarts; the login session does not survive an API restart (sign in again).
 
 ```bash
-npm test                 # frontend unit and component tests (the 9 integration tests are skipped here)
+npm test                 # frontend unit and component tests (the 10 integration tests are skipped here)
 npm run build            # TypeScript check and production build
-npm run test:integration # 9 real API tests through the Vite proxy; start both local servers first
+npm run test:integration # 10 real API tests through the Vite proxy; start both local servers first
 ```
 
 **Isolated instance for experiments** (does not touch the default 8080/5173 or `nimbo_demo`): point the API at a separate database and ports. The integration test registers many accounts from one address, so raise the registration limit for that instance only.
@@ -210,6 +210,13 @@ curl -s -b alice.jar -X POST localhost:8080/accounts/$ALICE/withdrawals -H "Idem
 Pix shows a neutral animated cloud for at least three seconds and until the API responds. Test credit stays on the review screen while the request is pending, with no artificial delay. A blue wave and a smiling cloud appear only after a successful API response, and a red wave with the sad cloud appears for failure or uncertainty. Reduced-motion preferences are respected.
 
 ## API
+
+### Recovering a Pix after a lost response
+
+`GET /accounts/{id}/movements/{requestId}` queries the original `Idempotency-Key` for the signed-in account without confirming or sending another transfer. It returns `{"status":"COMPLETED","receipt":{…}}` for a committed operation or `{"status":"UNCONFIRMED","receipt":null}` if no committed result is visible. Unconfirmed is not proof of failure; an original request can still be in progress.
+
+The web interface remembers pending Pix identifiers and attempt timestamps locally (not keys, amounts, descriptions, PINs or authorization tokens). The result screen and Pix hub can query the pending receipt, including after a page reload. A confirmed lookup clears the outstanding identifier, so a new intentional payment with the same details can get a new request key. The statement also opens read-only receipts from existing entries.
+
 
 All amounts are integer cents in JSON numbers (`"amountCents": 1050` means R$ 10,50). Every route needs a session, every mutation needs the CSRF header, every monetary movement requires an `Idempotency-Key` UUID, and `{id}` must be the signed-in user's account (see [Login, session and authorization](#login-session-and-authorization)).
 
@@ -333,7 +340,7 @@ A refused request never changes any balance or statement.
 
 GitHub Actions runs the backend suite against an isolated PostgreSQL 16 service, the frontend tests and production build, and full-stack tests through the Vite proxy on every branch push and pull request targeting main.
 
-`mvn test` runs 291 tests against a **real PostgreSQL test database**, with no mocks and no in-memory substitute. Point the same three variables at a database whose name ends in `_test`:
+`mvn test` runs 292 tests against a **real PostgreSQL test database**, with no mocks and no in-memory substitute. Point the same three variables at a database whose name ends in `_test`:
 
 ```bash
 export NIMBO_DB_URL=jdbc:postgresql://127.0.0.1:55432/nimbo_test

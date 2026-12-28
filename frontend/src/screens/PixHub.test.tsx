@@ -81,6 +81,38 @@ describe('Área Pix', () => {
     expect(screen.getByLabelText('Saldo oculto')).toBeTruthy();
   });
 
+  it('recupera o Pix pendente registrado neste navegador sem enviar outro Pix', async () => {
+    const id = '33333333-3333-4333-8333-333333333333';
+    const fingerprintKey = 'nimbo.pendingMovement.' + 'a'.repeat(64);
+    localStorage.setItem(fingerprintKey, id);
+    localStorage.setItem(`nimbo.pendingPix.${ME}.${id}`, JSON.stringify({
+      id, fingerprintKey, createdAt: '2026-12-28T00:00:00Z',
+    }));
+    localStorage.setItem(`nimbo.pendingPix.22222222-2222-4222-8222-222222222222.${id}`,
+      JSON.stringify({ id, fingerprintKey, createdAt: '2026-12-28T00:00:00Z' }));
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'UNCONFIRMED', receipt: null })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'COMPLETED', receipt: {
+        transactionId: '44444444-4444-4444-8444-444444444444', type: 'TRANSFER_OUT',
+        amountCents: 100, balanceAfterCents: 900, counterpartyAccountId: null,
+        counterpartyName: 'Lia Cirro', pixKey: 'lia@nimbo.test', pixKeyType: 'EMAIL',
+        timestamp: '2026-12-28T00:00:00Z',
+      } })));
+    setupHub();
+    expect(screen.getAllByRole('button', { name: 'Consultar situação' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar situação' }));
+    expect(await screen.findByText(/servidor ainda não confirmou/)).toBeTruthy();
+    expect(localStorage.getItem(fingerprintKey)).toBe(id);
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar situação' }));
+    expect(await screen.findByRole('heading', { name: 'Comprovante' })).toBeTruthy();
+    expect(screen.getByText('Lia Cirro')).toBeTruthy();
+    expect(fetchMock.mock.calls.every(([url, init]) =>
+      url === `/api/accounts/${ME}/movements/${id}` && (!init?.method || init.method === 'GET'))).toBe(true);
+    expect(localStorage.getItem(fingerprintKey)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));
+    expect(screen.queryByText('Pix pendentes de confirmação')).toBeNull();
+  });
+
   it('sem sugestões, explica como criar um destinatário; Nova transferência fica na base', () => {
     const { onNewTransfer, onBack } = setupHub();
     expect(screen.getByText(/Ainda não há destinatários de exemplo/)).toBeTruthy();
