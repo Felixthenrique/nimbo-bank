@@ -26,7 +26,7 @@ All accounts, balances and Pix payments are simulated. No real money or banking 
 
 | Backend | Frontend | Database & tooling |
 | --- | --- | --- |
-| Java 21, Spring Boot, Spring Security, Spring Data JPA | React, TypeScript, Vite, Lucide | PostgreSQL 16, Flyway, Maven, Docker Compose, GitHub Actions |
+| Java 21, Spring Boot, Spring Security, Spring Data JPA | React, TypeScript, Vite | PostgreSQL 16, Flyway, Maven, Docker Compose, GitHub Actions |
 
 ## Run locally
 
