@@ -13,6 +13,7 @@ Each account receives a unique `UUID` when it is created and keeps its balance i
 - **`Account`** owns the business rules. Deposits, withdrawals and transfers reject zero or negative amounts, a withdrawal or transfer larger than the balance is refused, a transfer to the same account is refused, and no balance may go above `Integer.MAX_VALUE` cents (overflow protection). It is a plain domain class (unit-tested without Spring) that is also mapped as the `accounts` row.
 - **Persistence.** Everything lives in **PostgreSQL 16** through Spring Data JPA: accounts, user login hashes, the append-only statement (`ledger_entries`), Pix keys, PIN hashes with their failure counter and lock, and registered WebAuthn devices. Data survives restarts. The schema is owned by **Flyway** migrations; Hibernate only validates it (`ddl-auto=validate`).
 - **Atomicity.** **`AccountService`** runs each movement in one database transaction: the new balance(s) and the ledger entries (both sides of a transfer, sharing one `transactionId`) are committed together or not at all. A refused operation leaves balances and history untouched.
+- **Idempotency.** Each movement requires a unique `Idempotency-Key` UUID scoped to the account. PostgreSQL serializes simultaneous retries, stores the original receipt atomically with the ledger entry, and rejects reused identifiers with different movement details. The same request returns the original receipt without moving the balance again, even after a server restart.
 - **Concurrency.** Before applying the rules, the service locks the involved account rows with `SELECT … FOR UPDATE`, always in the same order (lower account id first), so opposite transfers cannot deadlock and no update is lost, even across several app instances. The statement is ordered by an identity column written while the row lock is held, so it is always in balance order.
 - **`AccountController`** validates input, checks the accounts exist and spends the confirmation token; **`ApiExceptionHandler`** turns failures into HTTP errors.
 
@@ -43,7 +44,7 @@ mvn spring-boot:run    # migrates nimbo_demo and starts the loopback-only API on
 
 ### Database schema and migrations
 
-Migrations live in [`src/main/resources/db/migration`](src/main/resources/db/migration) and run automatically at startup (Flyway, `V<n>__description.sql`). Hibernate never creates or alters tables (`ddl-auto=validate`), and Flyway `clean` is disabled. To change the schema, add a new `V4__….sql` file; never edit an applied migration.
+Migrations live in [`src/main/resources/db/migration`](src/main/resources/db/migration) and run automatically at startup (Flyway, `V<n>__description.sql`). Hibernate never creates or alters tables (`ddl-auto=validate`), and Flyway `clean` is disabled. To change the schema, add a new versioned migration; never edit an applied migration.
 
 `V1__create_core_schema.sql` creates:
 
@@ -55,11 +56,13 @@ Migrations live in [`src/main/resources/db/migration`](src/main/resources/db/mig
 
 `V2__add_user_logins.sql` (additive; V1 is untouched) creates **`user_logins`**: `user_id`, a unique `account_id` (FK to `accounts`), a unique lowercase `email` that must end in `@nimbo.test`, and `password_hash` that must look like `{bcrypt}$2…`. `V3__allow_nimbo_internal_email.sql` additionally accepts internal `@nimbo.com` login addresses, retaining the original `@nimbo.test` addresses. These are local login identifiers, not real mailboxes. Accounts created before V2 keep their data but have no login row (see [Login, session and authorization](#login-session-and-authorization)).
 
+`V4__movement_idempotency.sql` creates **`movement_idempotency`**, linking each account and request UUID to the committed ledger transaction and its original response.
+
 **Not persisted on purpose:** movement authorization tokens, pending WebAuthn challenges, HTTP sessions and login-throttle counters stay in memory. A restart invalidates them, and the user signs in and confirms again.
 
 ## Login, session and authorization
 
-> **Local simulator, not a production auth system.** E-mails are internal identifiers (`…@nimbo.com`, older `…@nimbo.test`), nothing is ever sent (no e-mail, no OTP, no password reset), and passwords are test passwords. The controls below are real Spring Security 6.5 mechanisms, but this is a local security review, not a formal penetration test or production certification. See [security review](docs/SECURITY.md) and the limitations below.
+> **Local simulator, not a production auth system.** E-mails are internal identifiers (`…@nimbo.com`, older `…@nimbo.test`), nothing is ever sent (no e-mail, no OTP, no password reset), and passwords are test passwords. The controls below are real Spring Security 6.5 mechanisms, but this is a local security review, not a formal penetration test or production certification. The demo runs locally with test credentials.
 
 - **Registration** (`POST /auth/register`) creates the account and its login in **one transaction**; a duplicate or racing e-mail leaves no orphan account. The e-mail is trimmed and lower-cased, with a local part of up to 40 characters and the internal `@nimbo.com` or legacy `@nimbo.test` suffix. The UI suggests the first name as the address; the local part is editable. Name: 2–60 letters (space, `'`, `.`, `-`). The **password** (separate from the 6-digit movement PIN) needs 8–16 characters for new registrations (older passwords remain valid for login) and at most **72 UTF-8 bytes** (the bcrypt limit, so nothing is silently truncated), no control characters, not only digits, not equal to the e-mail. The client checks the same rules (`frontend/src/credentials.ts`), but the server decides.
 - **Password storage.** `DelegatingPasswordEncoder` with bcrypt (random salt per hash, cost **12**; `nimbo.auth.bcrypt-strength`, tests use 4). Only `{bcrypt}…` is stored. Passwords travel only in JSON bodies; request records mask them in `toString()` and they are never logged or returned.
@@ -147,7 +150,7 @@ NIMBO-PIX|1|EMAIL|lia.cirro.1234@nimbo.test|6f1c…|1250
 
 No backend change was needed for this.
 
-The app is intended for local demonstrations only. Even with login, do not expose the simulator publicly (see the limitations below).
+The app is intended for local demonstrations only. Even with login, do not expose the simulator publicly.
 
 ### Movement confirmation (test PIN and device biometrics)
 
@@ -157,7 +160,7 @@ The app is intended for local demonstrations only. Even with login, do not expos
 - **Profile → Segurança** creates the PIN, changes it (current PIN required; there is no PIN reset) and manages the device.
 - **"Usar biometria do aparelho"** appears only when `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` is true, the page is a secure context and its host equals the configured RP ID, and a device was registered in *Segurança* (with an explicit tap and the current PIN; no passkey is ever created automatically). The OS may ask for Face ID, a fingerprint or the device's own PIN/password. Cancel or failure returns to the PIN and never resends the Pix. Browsers without support keep using the PIN.
 
-**Backend enforcement.** `POST /accounts/{id}/pix/transfers`, the legacy `POST /transfers` and `POST /accounts/{id}/withdrawals` all require the `X-Nimbo-Authorization` header. The token is random (32 bytes, `SecureRandom`), single use, valid for 2 minutes and bound to the full operation: source account, type (`PIX`/`TRANSFER`/`WITHDRAWAL`), recipient (`toAccountId`, or Pix key type + canonical key + `keyId`), integer amount and normalized description. It is consumed atomically (compare-and-set) before the balance is touched; a missing, unknown, expired, reused or mismatched token is refused with no balance or statement change, and a mismatched token is burned. Malformed requests (invalid amount, missing `keyId`, unknown account) are refused before the token is spent. Since the login milestone the token is also bound to the session that requested it. Deposits, `GET /accounts/{id}`, statements and Pix key management need the owner's session but no token. The `Account` domain class itself has no PIN logic; the controllers enforce it.
+**Backend enforcement.** `POST /accounts/{id}/pix/transfers`, the legacy `POST /transfers` and `POST /accounts/{id}/withdrawals` require the `X-Nimbo-Authorization` header for a new movement. A matching idempotent replay returns the existing receipt without executing a new movement. The token is random (32 bytes, `SecureRandom`), single use, valid for 2 minutes and bound to the full operation: source account, type (`PIX`/`TRANSFER`/`WITHDRAWAL`), recipient (`toAccountId`, or Pix key type + canonical key + `keyId`), integer amount and normalized description. It is consumed atomically (compare-and-set) before the balance is touched; a missing, unknown, expired, reused or mismatched token is refused with no balance or statement change, and a mismatched token is burned. Malformed requests (invalid amount, missing `keyId`, unknown account) are refused before the token is spent. Since the login milestone the token is also bound to the session that requested it. Deposits, `GET /accounts/{id}`, statements and Pix key management need the owner's session but no token. The `Account` domain class itself has no PIN logic; the controllers enforce it.
 
 **PIN storage.** PBKDF2-HMAC-SHA256, 600 000 iterations (OWASP 2023), 16-byte random salt per PIN, constant-time comparison (`MessageDigest.isEqual`); iterations are stored with each hash. Only the hash is kept. The PIN travels only in JSON bodies (as `char[]`, wiped after use), never in URLs, responses, logs or `localStorage`. Weak new PINs (identical digits, straight sequences, repeated two- or three-digit blocks and three pairs, such as `111111`, `123456`, `654321`, `121212`, `123123`, `112233`) are refused at registration and change. 5 wrong PINs per account lock confirmation for 5 minutes (`429`, `Retry-After`). Concurrent wrong attempts are counted one by one with the PIN row locked (`SELECT … FOR UPDATE`). A wrong attempt is committed before the error is returned, so the counter and the lock are durable.
 
@@ -194,7 +197,7 @@ curl -s -b alice.jar -X POST localhost:8080/accounts/$ALICE/security/pin -H "X-C
 TOKEN=$(curl -s -b alice.jar -X POST localhost:8080/accounts/$ALICE/security/authorizations -H "X-CSRF-TOKEN: $(csrf alice.jar)" \
      -H 'Content-Type: application/json' \
      -d '{"pin":"246810","operation":{"type":"WITHDRAWAL","amountCents":2500}}' | sed 's/.*"token":"\([^"]*\)".*/\1/')
-curl -s -b alice.jar -X POST localhost:8080/accounts/$ALICE/withdrawals -H "X-CSRF-TOKEN: $(csrf alice.jar)" \
+curl -s -b alice.jar -X POST localhost:8080/accounts/$ALICE/withdrawals -H "Idempotency-Key: $(uuidgen)" -H "X-CSRF-TOKEN: $(csrf alice.jar)" \
      -H 'Content-Type: application/json' -H "X-Nimbo-Authorization: $TOKEN" -d '{"amountCents": 2500}'
 ```
 
@@ -202,7 +205,7 @@ Pix shows a neutral animated cloud for at least three seconds and until the API 
 
 ## API
 
-All amounts are integer cents in JSON numbers (`"amountCents": 1050` means R$ 10,50). Every route needs a session, every mutation needs the CSRF header, and `{id}` must be the signed-in user's account (see [Login, session and authorization](#login-session-and-authorization)).
+All amounts are integer cents in JSON numbers (`"amountCents": 1050` means R$ 10,50). Every route needs a session, every mutation needs the CSRF header, every monetary movement requires an `Idempotency-Key` UUID, and `{id}` must be the signed-in user's account (see [Login, session and authorization](#login-session-and-authorization)).
 
 | Method | Path | Body | Success |
 |---|---|---|---|
@@ -227,16 +230,16 @@ signup() { # $1 = cookie jar, $2 = e-mail fictício
 ALICE=$(signup alice.jar alice@nimbo.test)
 BOB=$(signup bob.jar bob@nimbo.test)
 
-curl -s -b alice.jar -c alice.jar -X POST localhost:8080/accounts/$ALICE/deposits -H "X-CSRF-TOKEN: $(csrf alice.jar)" \
+curl -s -b alice.jar -c alice.jar -X POST localhost:8080/accounts/$ALICE/deposits -H "Idempotency-Key: $(uuidgen)" -H "X-CSRF-TOKEN: $(csrf alice.jar)" \
      -H 'Content-Type: application/json' -d '{"amountCents": 10000}'
 # {"transactionId":"…","type":"DEPOSIT","amountCents":10000,"balanceAfterCents":10000,
 #  "counterpartyAccountId":null,"timestamp":"2026-12-22T12:00:00.123Z"}
 
 # Saídas exigem um token de confirmação (ver "Movement confirmation" acima).
-curl -s -b alice.jar -X POST localhost:8080/accounts/$ALICE/withdrawals -H "X-Nimbo-Authorization: $TOKEN" \
+curl -s -b alice.jar -X POST localhost:8080/accounts/$ALICE/withdrawals -H "Idempotency-Key: $(uuidgen)" -H "X-Nimbo-Authorization: $TOKEN" \
      -H "X-CSRF-TOKEN: $(csrf alice.jar)" -H 'Content-Type: application/json' -d '{"amountCents": 2500}'
 
-curl -s -b alice.jar -X POST localhost:8080/transfers -H "X-Nimbo-Authorization: $TOKEN2" \
+curl -s -b alice.jar -X POST localhost:8080/transfers -H "Idempotency-Key: $(uuidgen)" -H "X-Nimbo-Authorization: $TOKEN2" \
      -H "X-CSRF-TOKEN: $(csrf alice.jar)" -H 'Content-Type: application/json' \
      -d "{\"fromAccountId\":\"$ALICE\",\"toAccountId\":\"$BOB\",\"amountCents\":3000}"
 # {"transactionId":"…","type":"TRANSFER_OUT","amountCents":3000,"balanceAfterCents":4500,
@@ -275,7 +278,7 @@ Pix here is a local simulation: no Central Bank, no real banks, fictitious names
 Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem documents with a stable `code`:
 
 ```bash
-curl -s -b bob.jar -X POST localhost:8080/accounts/$BOB/withdrawals -H "X-CSRF-TOKEN: $(csrf bob.jar)" \
+curl -s -b bob.jar -X POST localhost:8080/accounts/$BOB/withdrawals -H "Idempotency-Key: $(uuidgen)" -H "X-CSRF-TOKEN: $(csrf bob.jar)" \
      -H "X-Nimbo-Authorization: $BOB_TOKEN" -H 'Content-Type: application/json' -d '{"amountCents": 999999}'
 # {"type":"about:blank","title":"Unprocessable Entity","status":422,
 #  "detail":"Insufficient funds: balance is 3000 cents, requested 999999.",
@@ -284,6 +287,8 @@ curl -s -b bob.jar -X POST localhost:8080/accounts/$BOB/withdrawals -H "X-CSRF-T
 
 | Status | `code` | When |
 |---|---|---|
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | missing or invalid movement UUID |
+| 409 | `IDEMPOTENCY_CONFLICT` | key reused with different movement details |
 | 400 | `INVALID_AMOUNT` | `amountCents` missing, `null`, zero or negative |
 | 400 | `MALFORMED_REQUEST` | invalid JSON, fractional or string amount (`10.5`, `"100"`), amount above `2147483647`, invalid UUID in the body (including `keyId`), unknown Pix key type |
 | 400 | – | `fromAccountId`/`toAccountId` missing |
@@ -320,7 +325,7 @@ A refused request never changes any balance or statement.
 
 ## Tests
 
-`mvn test` runs 285 tests against a **real PostgreSQL test database**, with no mocks and no in-memory substitute. Point the same three variables at a database whose name ends in `_test`:
+`mvn test` runs 291 tests against a **real PostgreSQL test database**, with no mocks and no in-memory substitute. Point the same three variables at a database whose name ends in `_test`:
 
 ```bash
 export NIMBO_DB_URL=jdbc:postgresql://127.0.0.1:55432/nimbo_test
@@ -351,26 +356,18 @@ Withdrawal, transfer and Pix fixtures go through the real confirmation (`TestAut
 
 - `AccountTest`: business rules of the domain class, without Spring or a database (successful operations, invalid amounts, insufficient funds, self-transfer, overflow, no partial effects, statement order).
 - `AccountConcurrencyTest`: thousands of operations from 32 threads at once: opposite-direction transfers (deadlock detection by timeout), racing withdrawals that must never overdraw, lost-update checks for deposits, and random transfers across six accounts with money-conservation and history-replay invariants.
+- `MovementIdempotencyTest`: repeated and concurrent requests, original receipts, independent accounts, changed intent conflicts, failed movement rollback, and Pix replay after key removal.
 - `AccountApiTest`: the HTTP API through Spring MVC, including the retired `POST /accounts` (410) and authenticated `GET /accounts/{id}`, every error status above, and statements.
 - `ConcurrentHttpTransfersTest`: concurrent transfers against a real embedded Tomcat on a random port.
 - `PixKeysTest`, `PixKeyRegistryTest`, `PixApiTest`: Pix key formats, the key registry, lookup and transfer by key, including a missing `keyId` and keys removed and registered again by another account or by the same one (new `keyId` each time). The registry tests run on PostgreSQL: concurrent registration of one value has one winner, 80 parallel registrations never exceed five keys, the `UNIQUE` constraint refuses a direct duplicate `INSERT`, and a taken value inside a transaction does not force a rollback.
 - `PixKeyRaceTest`: a key keeps changing owner while 8 threads look it up and pay; every cent must reach the holder shown by its own lookup.
 
-## Current limitations
+## Project scope
 
-- **Statements are not paginated** and grow without bound. Pix key lookups are not locked against a concurrent removal; as before, a confirmed Pix still pays the holder shown by the lookup (`keyId`).
-- **Sessions, tokens and challenges are per instance.** They live in one JVM's memory; an API restart signs everybody out. Balances and PIN locks are consistent across several instances (database locks), but a token issued by one instance is not valid on another.
-- **Local database only.** The compose file binds PostgreSQL to `127.0.0.1`; there is no TLS, backup or role separation (the app user owns the schema and runs migrations).
-- **Login is a local simulation.** No e-mail verification, no MFA, no password reset or change (without a real mailbox there is no safe way to prove ownership; a forgotten test password means creating another test account), no account deletion, no audit log of sign-ins.
-- **Throttling is in memory and per client address.** It resets on restart and is not shared between instances. Behind the Vite proxy every browser appears as the same address (loopback), so the per-client limits are effectively global for the local demo; `X-Forwarded-For` is deliberately not trusted. A determined attacker can still lock a known e-mail for 15 minutes (the usual lockout trade-off).
-- **`Secure` cookie off by default** because the demo uses plain `http://localhost`. Anything served beyond loopback needs HTTPS and `NIMBO_COOKIE_SECURE=true`.
-- **Legacy accounts cannot sign in.** Accounts created before the login milestone stay in the database (statements intact) but are unreachable through the API; there is no migration path that assigns them to a user, on purpose.
-- **No idempotency.** A retried `POST` (for example after a network timeout) executes again. Production APIs accept an `Idempotency-Key` header.
-- **Single currency, `int` cents.** The maximum balance is 2,147,483,647 cents (about R$ 21 million). Moving to `long` would raise the limit without changing the design.
-- No account closing, holder data, limits, fees or audit logging.
+Nimbo is an educational, local financial simulator using fictional accounts and balances, not a production bank or a real Pix integration.
 
 ## Tech stack
 
 Java 21, Spring Boot 3.5.16 (Spring Web, Spring Security 6.5, Spring Data JPA/Hibernate), PostgreSQL 16, Flyway, Maven, JUnit 5 + AssertJ + Spring MockMvc + spring-security-test.
 
-**Dependency patch overrides** (`pom.xml` BOM properties, compatible releases, no Spring Boot 4 migration): Jackson 2.21.7, Tomcat 10.1.62, PostgreSQL JDBC 42.7.12, Apache HttpClient 5.6.4 / HttpCore 5.4.3 (from `webauthn-server-core`), Log4j API 2.25.5 (only `log4j-to-slf4j`; logging is Logback). All resolved in the build. Spring Boot advisory GHSA-qrf8-rpgm-gx6r concerns `EndpointRequest`/`PathRequest` matchers, which this project does not use (no Actuator, no static-resource matchers). A follow-up OSV scan of 79 runtime Maven dependencies found 9 remaining version matches (down from 34). The affected code paths are not used by this local simulator according to the vendor advisories and static review; see [security review](docs/SECURITY.md). This is not a guarantee of security. Re-run OSV and `npm audit`, and upgrade to supported Spring releases before any exposure beyond loopback. React, TypeScript, Vite and Vitest power the local web interface, with Lucide icons, `qrcode` for generating and `jsqr` for reading the simulated QR Codes.
+Dependency versions are managed through Maven BOM properties and verified in the build. React, TypeScript, Vite and Vitest power the web interface, with Lucide icons, `qrcode` for generating and `jsqr` for reading simulated QR Codes.

@@ -61,8 +61,9 @@ export function Deposit({ accountId, balanceCents, onSettled, onExit }: Props) {
 
   function retry() {
     inFlight.current = false;
+    const uncertain = result && 'error' in result && result.error.uncertain;
     setResult(null);
-    setStep('form');
+    setStep(uncertain ? 'review' : 'form');
   }
 
   if (step === 'done' && result) {

@@ -189,6 +189,37 @@ describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
     expect(theirs.transactions[0]).toMatchObject({ type: 'TRANSFER_IN', transactionId: t.transactionId });
   });
 
+  it('recupera um Pix cuja resposta se perdeu depois do commit sem debitar novamente', async () => {
+    const payer = await createAccount();
+    const receiver = await createAccount();
+    await deposit(payer, 1000);
+    const key = await registerPixKey(receiver, `retry.${crypto.randomUUID().slice(0, 8)}@nimbo.test`);
+    const recipient = await lookupPixRecipient(payer, key.value);
+    const pix = { key: recipient.key, keyType: recipient.keyType, keyId: recipient.keyId, amountCents: 400 };
+    let originalId: string | undefined;
+    try {
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        const response = await browserFetch(path, init);
+        if (path === `/api/accounts/${payer}/pix/transfers` && response.ok && originalId === undefined) {
+          originalId = (await response.clone().json()).transactionId;
+          // O backend confirmou, mas simulamos a perda da resposta antes de o app recebê-la.
+          throw new TypeError('Conexão interrompida após commit');
+        }
+        return response;
+      });
+      expect((await rejected(sendPix(payer, pix))).uncertain).toBe(true);
+      expect(await getBalance(payer)).toBe(600);
+      const recovered = await sendPix(payer, pix);
+      expect(recovered.transactionId).toBe(originalId);
+      expect(await getBalance(payer)).toBe(600);
+      expect(await getBalance(receiver)).toBe(400);
+      expect((await getStatement(payer)).transactions).toHaveLength(2);
+      expect((await getStatement(receiver)).transactions).toHaveLength(1);
+    } finally {
+      vi.stubGlobal('fetch', (path: string, init?: RequestInit) => browserFetch(path, init));
+    }
+  });
+
   it('traduz as recusas da API', async () => {
     const me = await createAccount();
     const other = await createAccount();

@@ -27,6 +27,11 @@ import com.nimbo.security.AuthException;
 @RestControllerAdvice
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
+    @ExceptionHandler(MovementIdempotency.Failure.class)
+    ProblemDetail idempotency(MovementIdempotency.Failure e) {
+        return problem(e.status(), e.code(), e.getMessage());
+    }
+
     @ExceptionHandler(AccountNotFoundException.class)
     ProblemDetail accountNotFound(AccountNotFoundException e) {
         return problem(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND", e.getMessage());

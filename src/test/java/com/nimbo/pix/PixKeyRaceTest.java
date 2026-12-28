@@ -100,7 +100,7 @@ class PixKeyRaceTest {
                         String token = security.authorizeWithPin(payer.getAccountId(), new PinAuthorizationRequest(
                                 TestAuth.PIN.toCharArray(), new Operation(Kind.PIX, 1, null, email, null,
                                         recipient.keyId(), null))).token();
-                        Transaction tx = pix.transfer(payer.getAccountId(), token, new PixTransferRequest(
+                        Transaction tx = pix.transfer(payer.getAccountId(), token, UUID.randomUUID().toString(), new PixTransferRequest(
                                 email, null, recipient.keyId(), 1, null));
                         assertThat(tx.counterpartyName()).isEqualTo(recipient.holderName());
                         confirmedCents.computeIfAbsent(recipient.holderName(), name -> new AtomicInteger())

@@ -52,6 +52,12 @@ public final class TestUsers {
             return request -> {
                 request.setSession(session);
                 request.addHeader(csrfHeader, csrfToken);
+                String path = request.getRequestURI();
+                if ("POST".equals(request.getMethod()) && (path.equals("/transfers")
+                        || path.endsWith("/deposits") || path.endsWith("/withdrawals") || path.endsWith("/pix/transfers"))
+                        && request.getHeader("Idempotency-Key") == null) {
+                    request.addHeader("Idempotency-Key", UUID.randomUUID().toString());
+                }
                 return request;
             };
         }

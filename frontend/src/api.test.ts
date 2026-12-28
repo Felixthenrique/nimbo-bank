@@ -89,14 +89,62 @@ describe('requisições', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/accounts/${A}/deposits`);
     expect(fetchMock.mock.calls[0][1].body).toBe('{"amountCents":1050}');
     // Crédito de teste não leva token de autorização (só o CSRF da sessão).
-    expect(fetchMock.mock.calls[0][1].headers).toEqual({ 'Content-Type': 'application/json', ...CSRF });
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({ 'Content-Type': 'application/json', 'Idempotency-Key': expect.any(String), ...CSRF });
     expect(fetchMock.mock.calls[1][0]).toBe(`/api/accounts/${A}/withdrawals`);
     expect(fetchMock.mock.calls[1][1].body).toBe('{"amountCents":25}');
     expect(fetchMock.mock.calls[1][1].headers).toEqual({
       'Content-Type': 'application/json',
       'X-Nimbo-Authorization': 'tok-saque',
+      'Idempotency-Key': expect.any(String),
       ...CSRF,
     });
+  });
+
+  it('mantém a chave após perder a resposta e gera outra só depois de concluir', async () => {
+    const fetchMock = stub(vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockImplementation(async () => respond(200, { transactionId: A })));
+    const amount = 98765;
+    expect((await failure(deposit(A, amount))).uncertain).toBe(true);
+    await deposit(A, amount);
+    await deposit(A, amount);
+    const ids = fetchMock.mock.calls.map(([, init]) => init.headers['Idempotency-Key']);
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it('mantém a identificação do Pix mesmo com nova confirmação', async () => {
+    const fetchMock = stub(vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockImplementation(async () => respond(200, { transactionId: B })));
+    const pix = { key: 'retry@nimbo.test', keyId: B, amountCents: 1234 };
+    expect((await failure(sendPix(A, pix, 'primeiro-token'))).uncertain).toBe(true);
+    await sendPix(A, pix, 'segundo-token');
+    const calls = fetchMock.mock.calls;
+    expect(calls[0][1].headers['Idempotency-Key']).toBe(calls[1][1].headers['Idempotency-Key']);
+    expect(calls[1][1].headers['X-Nimbo-Authorization']).toBe('segundo-token');
+  });
+
+  it('recupera a chave salva depois de recarregar a página', async () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    });
+    const fetchMock = stub(vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockImplementation(async () => respond(200, { transactionId: A })));
+    expect((await failure(deposit(A, 45678))).uncertain).toBe(true);
+    expect(storage.size).toBe(1);
+    expect([...storage.keys()][0]).not.toContain('45678');
+    vi.resetModules();
+    const fresh = await import('./api');
+    await fresh.deposit(A, 45678);
+    expect(fetchMock.mock.calls[0][1].headers['Idempotency-Key']).toBe(fetchMock.mock.calls[1][1].headers['Idempotency-Key']);
+    expect(storage.size).toBe(0);
   });
 
   it('envia transferência com origem, destino e valor', async () => {
@@ -400,6 +448,7 @@ describe('sessão', () => {
     expect(posts).toHaveLength(2);
     expect(posts[0][1].headers['X-CSRF-TOKEN']).toBe('t1');
     expect(posts[1][1].headers['X-CSRF-TOKEN']).toBe('t2');
+    expect(posts[0][1].headers['Idempotency-Key']).toBe(posts[1][1].headers['Idempotency-Key']);
   });
 
   it('401 avisa que a sessão terminou e descarta o CSRF', async () => {

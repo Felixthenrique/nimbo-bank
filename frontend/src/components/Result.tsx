@@ -80,7 +80,7 @@ export function FailureScreen({
 }) {
   const ownMissing = error.kind === 'not_found';
   const text = ownMissing
-    ? 'Sua conta de teste não foi encontrada no servidor. Ele guarda os dados em memória e pode ter sido reiniciado.'
+    ? 'Sua conta de teste não foi encontrada no servidor.'
     : (message ?? error.message);
 
   return (
@@ -94,15 +94,19 @@ export function FailureScreen({
       </p>
       {error.uncertain && (
         <p className="hint center">
-          A resposta não chegou, então o servidor pode ter processado o pedido. Confira o extrato antes de tentar de
-          novo para não repetir a operação.
+          A resposta não chegou. Você pode consultar o extrato ou tentar novamente com a mesma identificação, sem duplicar a operação.
         </p>
       )}
       <div className="stack result__actions">
         {error.uncertain ? (
-          <button className="btn btn--primary" onClick={() => onExit('statement')} autoFocus>
-            Conferir extrato
-          </button>
+          <>
+            <button className="btn btn--primary" onClick={() => onExit('statement')} autoFocus>
+              Conferir extrato
+            </button>
+            {error.code !== 'IDEMPOTENCY_CONFLICT' && (
+              <button className="btn btn--secondary" onClick={onRetry}>Tentar novamente com segurança</button>
+            )}
+          </>
         ) : (
           !ownMissing && (
             <button className="btn btn--primary" onClick={onRetry} autoFocus>

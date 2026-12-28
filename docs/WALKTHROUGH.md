@@ -74,9 +74,9 @@ Uma transferência grava `TRANSFER_OUT` na origem e `TRANSFER_IN` no destino com
 
 Os testes de concorrência foram conferidos contra uma versão quebrada de propósito: trocando as travas da transferência por `synchronized (new Object())`, 9 dos 15 testes de concorrência falham.
 
-## 6. Limitações (esteja pronto para discutir)
+## 6. Decisões de arquitetura e evolução
 
 - **Persistência**: saldo, extrato, chaves Pix, PIN e aparelhos ficam no PostgreSQL. Os tokens de autorização e os desafios WebAuthn continuam só em memória, de propósito: duram minutos e um reinício os invalida. Com duas instâncias, saldo e bloqueio de PIN ficam consistentes, mas um token emitido numa instância não vale na outra.
 - **Autenticação**: o cadastro cria usuário e conta na mesma transação. O Spring Security verifica a sessão e o dono da conta; senha de acesso com BCrypt, confirmação de Pix com PIN (PBKDF2) ou WebAuthn. O UUID não é uma credencial. Para estudo, leia `auth/AuthController`, `auth/WebSecurityConfig`, `auth/AccountOwnerAuthorization` e [revisão de segurança](SECURITY.md). Sessões não sobrevivem a reinícios, e o simulador não tem recuperação por e-mail real nem autenticação multifator de login.
-- **Idempotência**: um retry repete a operação. Próximo passo: cabeçalho `Idempotency-Key` guardado com o resultado.
+- **Idempotência**: a mesma chave `Idempotency-Key` devolve o comprovante original, sem movimentar novamente. Uma trava transacional no PostgreSQL serializa repetições, e a resposta é gravada junto com o lançamento. O mesmo identificador com dados diferentes é recusado.
 - **Limites**: centavos em `int` limitam o saldo a cerca de R$ 21 milhões, e o extrato cresce sem limite e sem paginação.

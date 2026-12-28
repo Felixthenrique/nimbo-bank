@@ -197,6 +197,7 @@ class AuthHardeningTest {
         TestUsers.Csrf fresh = TestUsers.csrf(mvc, third.session());
         mvc.perform(post("/accounts/{id}/withdrawals", first.accountId()).session(third.session())
                         .header(fresh.header(), fresh.token()).header(MovementAuthorizations.HEADER, beforeRelogin)
+                        .header("Idempotency-Key", java.util.UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"amountCents\": 100}"))
                 .andExpect(jsonPath("$.code").value("AUTHORIZATION_INVALID"));
 

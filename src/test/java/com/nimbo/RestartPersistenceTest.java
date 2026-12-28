@@ -44,6 +44,8 @@ class RestartPersistenceTest {
         String bobStatement;
         String bobKeys;
         String unusedToken;
+        String depositKey = UUID.randomUUID().toString();
+        String depositReceipt;
         JsonNode pendingChallenge;
         SoftwareAuthenticator device = new SoftwareAuthenticator();
 
@@ -56,7 +58,9 @@ class RestartPersistenceTest {
             alice = app.createAccount(aliceEmail);
             bob = app.createAccount(bobEmail);
             oldAliceCookie = app.api.sessionOf(alice).cookie();
-            app.ok(app.post("/accounts/" + alice + "/deposits", "{\"amountCents\": 10000}"));
+            depositReceipt = app.expect(200, app.api.send(
+                    app.api.jsonPost("/accounts/" + alice + "/deposits", "{\"amountCents\": 10000}")
+                            .setHeader("Idempotency-Key", depositKey), app.api.sessionOf(alice))).body();
             app.createPin(alice);
             app.createPin(bob);
 
@@ -105,6 +109,12 @@ class RestartPersistenceTest {
                     + "\", \"password\": \"senha-errada-123\"}"), app.api.anonymous()).statusCode()).isEqualTo(401);
             app.login(aliceEmail);
             app.login(bobEmail);
+
+            // O comprovante idempotente também sobrevive ao reinício e ao novo login.
+            assertThat(app.expect(200, app.api.send(
+                    app.api.jsonPost("/accounts/" + alice + "/deposits", "{\"amountCents\": 10000}")
+                            .setHeader("Idempotency-Key", depositKey), app.api.sessionOf(alice))).body())
+                    .isEqualTo(depositReceipt);
 
             assertThat(app.get("/accounts/" + alice + "/statement").body()).isEqualTo(aliceStatement);
             assertThat(app.get("/accounts/" + bob + "/statement").body()).isEqualTo(bobStatement);

@@ -302,6 +302,7 @@ class AuthApiTest {
                 .andExpect(jsonPath("$.code").value("CSRF_INVALID"));
         TestUsers.Csrf after = TestUsers.csrf(mvc, session);
         mvc.perform(post("/accounts/{id}/deposits", accountId).session(session).header(after.header(), after.token())
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"amountCents\": 100}"))
                 .andExpect(status().isOk());
     }

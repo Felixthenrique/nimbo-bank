@@ -23,6 +23,7 @@ import com.nimbo.account.FictitiousNames;
 import com.nimbo.account.OperationRejectedException;
 import com.nimbo.account.OperationRejectedException.Reason;
 import com.nimbo.account.Transaction;
+import com.nimbo.account.MovementIdempotency;
 import com.nimbo.account.TransferNote;
 import com.nimbo.auth.CurrentUser;
 import com.nimbo.pix.PixException.Code;
@@ -53,13 +54,15 @@ public class PixController {
     private final AccountService accountService;
     private final PixKeyRegistry registry;
     private final MovementAuthorizations authorizations;
+    private final MovementIdempotency idempotency;
 
     public PixController(AccountRepository accounts, AccountService accountService, PixKeyRegistry registry,
-                         MovementAuthorizations authorizations) {
+                         MovementAuthorizations authorizations, MovementIdempotency idempotency) {
         this.accounts = accounts;
         this.accountService = accountService;
         this.registry = registry;
         this.authorizations = authorizations;
+        this.idempotency = idempotency;
     }
 
     @GetMapping("/accounts/{accountId}/pix-keys")
@@ -111,19 +114,20 @@ public class PixController {
     @PostMapping("/accounts/{accountId}/pix/transfers")
     public Transaction transfer(@PathVariable("accountId") UUID accountId,
                                 @RequestHeader(value = MovementAuthorizations.HEADER, required = false) String token,
+                                @RequestHeader(value = MovementIdempotency.HEADER, required = false) String requestKey,
                                 @RequestBody PixTransferRequest request) {
         // Valida valor, keyId, descrição e formato da chave antes de gastar o token.
         MovementIntent intent = MovementIntent.pix(accountId, request.key(), request.keyType(), request.keyId(),
                 request.amountCents(), request.description());
         accounts.require(accountId);
         // Consome a autorização antes de executar: se ela não servir, nada muda.
-        authorizations.consume(token, intent);
-        PixKey key = resolveConfirmed(request.key(), request.keyType(), request.keyId());
-        // O destino vem do registro já conferido. Se a chave for removida e recadastrada por outra
-        // conta a partir daqui, o dinheiro ainda vai para o titular que foi confirmado.
-        // Saldo, limites e os dois lançamentos ficam numa única transação em AccountService.
-        return accountService.transfer(accountId, key.accountId(), intent.amountCents(),
-                new TransferNote(key.type(), key.value(), intent.description()));
+        return idempotency.execute(accountId, requestKey, intent, () -> {
+            authorizations.consume(token, intent);
+            PixKey key = resolveConfirmed(request.key(), request.keyType(), request.keyId());
+            // O destino vem do registro já conferido, mesmo se a chave mudar depois.
+            return accountService.transfer(accountId, key.accountId(), intent.amountCents(),
+                    new TransferNote(key.type(), key.value(), intent.description()));
+        });
     }
 
     /**

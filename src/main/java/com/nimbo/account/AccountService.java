@@ -42,7 +42,7 @@ public class AccountService {
     public Transaction deposit(UUID accountId, int amountCents) {
         Account account = accounts.requireForUpdate(accountId);
         Transaction entry = account.deposit(amountCents);
-        ledger.save(new LedgerEntry(accountId, null, entry));
+        ledger.saveAndFlush(new LedgerEntry(accountId, null, entry));
         return entry;
     }
 
@@ -50,7 +50,7 @@ public class AccountService {
     public Transaction withdraw(UUID accountId, int amountCents) {
         Account account = accounts.requireForUpdate(accountId);
         Transaction entry = account.withdraw(amountCents);
-        ledger.save(new LedgerEntry(accountId, null, entry));
+        ledger.saveAndFlush(new LedgerEntry(accountId, null, entry));
         return entry;
     }
 
@@ -68,7 +68,7 @@ public class AccountService {
         Account.Transfer transfer = from.transfer(to, amountCents, note);
         // Débito antes do crédito: os dois lançamentos saem nesta transação, com o mesmo transactionId.
         ledger.save(new LedgerEntry(fromAccountId, toAccountId, transfer.debit()));
-        ledger.save(new LedgerEntry(toAccountId, fromAccountId, transfer.credit()));
+        ledger.saveAndFlush(new LedgerEntry(toAccountId, fromAccountId, transfer.credit()));
         return transfer.debit();
     }
 

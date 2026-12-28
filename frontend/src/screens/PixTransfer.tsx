@@ -177,6 +177,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
 
   function retry() {
     inFlight.current = false;
+    const uncertain = result && 'error' in result && result.error.uncertain;
     const kind = result && 'error' in result ? result.error.kind : null;
     const lostKey = kind === 'pix_key_not_found' || kind === 'pix_key_changed';
     setResult(null);
@@ -184,7 +185,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
     // mantendo a chave digitada, o valor e a descrição. Com código, ele deixa de valer.
     if (lostKey) setRecipient(null);
     if (lostKey && code) setCodeError(STALE_CODE);
-    setStep(lostKey ? 'key' : 'amount');
+    setStep(uncertain ? 'confirm' : lostKey ? 'key' : 'amount');
   }
 
   if (sending) return <ProcessingScreen title="Enviando Pix" />;

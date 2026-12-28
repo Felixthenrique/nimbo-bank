@@ -203,12 +203,13 @@ async function fetchCsrf(): Promise<CsrfToken> {
   return csrf;
 }
 
-async function request<T>(path: string, init: RequestInit = {}, token?: string, retried = false): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, token?: string, retried = false, movementKey?: string): Promise<T> {
   const mutation = (init.method ?? 'GET') !== 'GET';
   const headers: Record<string, string> = {};
   if (init.body) headers['Content-Type'] = 'application/json';
   // O token vai só no header, nunca na URL, e não é guardado em lugar nenhum.
   if (token) headers[AUTH_HEADER] = token;
+  if (movementKey) headers['Idempotency-Key'] = movementKey;
   // Toda mutação (inclusive login, cadastro e logout) leva o token CSRF da sessão.
   if (mutation) {
     // Com o token já em memória o envio sai na hora, sem esperar outra volta do event loop.
@@ -226,8 +227,7 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch {
-    // A API não tem chave de idempotência: depois de uma falha de rede numa
-    // operação, o certo é conferir o extrato em vez de reenviar às cegas.
+    // A chave da movimentação fica guardada para consultar o mesmo resultado após falha.
     throw new ApiError(
       'network',
       'Sem resposta do servidor. Verifique sua conexão e se a API está rodando.',
@@ -236,7 +236,13 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
   }
 
   if (res.status === 204) return undefined as T;
-  if (res.ok) return (await res.json()) as T;
+  if (res.ok) {
+    try {
+      return (await res.json()) as T;
+    } catch {
+      throw new ApiError('server', 'A resposta chegou incompleta. Confira o resultado da operação.', mutation);
+    }
+  }
 
   const body = await res.json().catch(() => null);
   const error = toApiError(res.status, body, mutation);
@@ -244,7 +250,7 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
   // então dá para buscar outro token e tentar uma única vez de novo.
   if (error.code === 'CSRF_INVALID' && mutation && !retried) {
     forgetCsrf();
-    return request<T>(path, init, token, true);
+    return request<T>(path, init, token, true, movementKey);
   }
   if (error.kind === 'unauthenticated') {
     forgetCsrf();
@@ -291,6 +297,10 @@ function describeError(status: number, code: string, body: unknown, mutation: bo
       return new ApiError('invalid', 'A senha precisa ter de 8 a 16 caracteres, sem ser só números nem igual ao e-mail.', false, detail);
     case 'PASSWORD_CONFIRMATION_MISMATCH':
       return new ApiError('invalid', 'As duas senhas digitadas não são iguais.', false, detail);
+    case 'IDEMPOTENCY_KEY_REQUIRED':
+      return new ApiError('invalid', 'Não foi possível identificar a operação. Recarregue a página.', false, detail);
+    case 'IDEMPOTENCY_CONFLICT':
+      return new ApiError('invalid', 'O identificador já pertence a outra operação. Confira o extrato.', true, detail);
     case 'INSUFFICIENT_FUNDS':
       return new ApiError('insufficient_funds', 'Saldo insuficiente para esta operação.', false, detail);
     case 'SELF_TRANSFER':
@@ -484,7 +494,7 @@ export function sendPix(
   pix: { key: string; keyType?: PixKeyType; keyId: string; amountCents: number; description?: string },
   token: string,
 ): Promise<Transaction> {
-  return post<Transaction>(`/accounts/${accountId}/pix/transfers`, pix, token);
+  return movementPost(`/accounts/${accountId}/pix/transfers`, pix, token);
 }
 
 export function createDemoRecipient(): Promise<DemoRecipient> {
@@ -493,6 +503,49 @@ export function createDemoRecipient(): Promise<DemoRecipient> {
 
 function post<T>(path: string, body?: unknown, token?: string): Promise<T> {
   return request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }, token);
+}
+
+// A chave fica salva antes do POST. Se a resposta não chegar, uma nova confirmação dos
+// mesmos dados usa a chave original, inclusive após recarregar a página. Só o hash dos
+// dados e o UUID ficam no navegador (nenhum PIN, token, destinatário ou valor em texto).
+const pendingMovements = new Map<string, string>();
+
+async function movementPost(path: string, body: unknown, token?: string): Promise<Transaction> {
+  const serialized = JSON.stringify(body);
+  let storageKey: string;
+  let key: string;
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path + '\n' + serialized));
+    storageKey = 'nimbo.pendingMovement.' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    key = (typeof window !== 'undefined' ? localStorage.getItem(storageKey) : null)
+      ?? pendingMovements.get(storageKey) ?? crypto.randomUUID();
+    if (typeof window !== 'undefined') localStorage.setItem(storageKey, key);
+    pendingMovements.set(storageKey, key);
+  } catch {
+    // Sem persistência, não arriscamos perder a identificação ao recarregar a página.
+    throw new ApiError('server', 'Não foi possível guardar a identificação da operação. Nada foi enviado.');
+  }
+  function settle() {
+    if (pendingMovements.get(storageKey) === key) pendingMovements.delete(storageKey);
+    if (typeof window !== 'undefined' && localStorage.getItem(storageKey) === key) {
+      localStorage.removeItem(storageKey);
+    }
+  }
+
+  try {
+    const result = await request<Transaction>(path, { method: 'POST', body: serialized }, token, false, key);
+    // Se a limpeza falhar, o servidor ainda reconhecerá a chave antiga na próxima tentativa.
+    try { settle(); } catch { /* preserva o comprovante já recebido */ }
+    return result;
+  } catch (error) {
+    // Um erro de autenticação pode ocorrer antes de o servidor verificar a chave. Mantemos
+    // a identificação para que a conta possa recuperar o comprovante depois de entrar de novo.
+    if (error instanceof ApiError && !error.uncertain
+        && !['unauthenticated', 'forbidden', 'network'].includes(error.kind)) {
+      try { settle(); } catch { /* não substitui o erro original */ }
+    }
+    throw error;
+  }
 }
 
 // Login por sessão. Nenhuma senha ou token de sessão é guardado no navegador pelo app: o cookie é
@@ -535,12 +588,12 @@ export function getStatement(accountId: string): Promise<Statement> {
 }
 
 export function deposit(accountId: string, amountCents: number): Promise<Transaction> {
-  return post<Transaction>(`/accounts/${accountId}/deposits`, { amountCents });
+  return movementPost(`/accounts/${accountId}/deposits`, { amountCents });
 }
 
 // Saque e transferência por ID também exigem a autorização (rotas legadas, sem tela no app).
 export function withdraw(accountId: string, amountCents: number, token: string): Promise<Transaction> {
-  return post<Transaction>(`/accounts/${accountId}/withdrawals`, { amountCents }, token);
+  return movementPost(`/accounts/${accountId}/withdrawals`, { amountCents }, token);
 }
 
 export async function transfer(
@@ -550,7 +603,7 @@ export async function transfer(
   token: string,
 ): Promise<Transaction> {
   try {
-    return await post<Transaction>('/transfers', { fromAccountId, toAccountId, amountCents }, token);
+    return await movementPost('/transfers', { fromAccountId, toAccountId, amountCents }, token);
   } catch (e) {
     // O 404 vale para as duas contas; o detalhe traz o ID que faltou.
     if (e instanceof ApiError && e.kind === 'not_found' && e.detail.includes(toAccountId.toLowerCase())) {

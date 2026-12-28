@@ -131,6 +131,7 @@ public final class LiveApi {
 
     public HttpRequest.Builder jsonPost(String path, String json) {
         return HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json")
+                .header("Idempotency-Key", UUID.randomUUID().toString())
                 .POST(HttpRequest.BodyPublishers.ofString(json));
     }
 

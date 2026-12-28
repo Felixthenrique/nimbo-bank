@@ -37,12 +37,14 @@ public class AccountController {
     private final AccountRepository accountRepository;
     private final AccountService accountService;
     private final MovementAuthorizations authorizations;
+    private final MovementIdempotency idempotency;
 
     public AccountController(AccountRepository accountRepository, AccountService accountService,
-                             MovementAuthorizations authorizations) {
+                             MovementAuthorizations authorizations, MovementIdempotency idempotency) {
         this.accountRepository = accountRepository;
         this.accountService = accountService;
         this.authorizations = authorizations;
+        this.idempotency = idempotency;
     }
 
     /**
@@ -66,27 +68,34 @@ public class AccountController {
 
     @PostMapping("/accounts/{accountId}/deposits")
     public Transaction deposit(@PathVariable("accountId") UUID accountId,
+                               @RequestHeader(value = MovementIdempotency.HEADER, required = false) String key,
                                @RequestBody DepositRequest request) {
         if (request.amountCents() == null) {
             // Mantém a ordem antiga dos erros: conta inexistente (404) vem antes de valor ausente (400).
             requireExists(accountId);
         }
-        return accountService.deposit(accountId, requireAmount(request.amountCents()));
+        int amount = requireAmount(request.amountCents());
+        return idempotency.execute(accountId, key, new DepositRequest(amount),
+                () -> accountService.deposit(accountId, amount));
     }
 
     @PostMapping("/accounts/{accountId}/withdrawals")
     public Transaction withdraw(@PathVariable("accountId") UUID accountId,
                                 @RequestHeader(value = MovementAuthorizations.HEADER, required = false) String token,
+                                @RequestHeader(value = MovementIdempotency.HEADER, required = false) String key,
                                 @RequestBody WithdrawalRequest request) {
         // Dados inválidos são recusados antes; o token só é gasto numa operação bem formada.
         MovementIntent intent = MovementIntent.withdrawal(accountId, request.amountCents());
         requireExists(accountId);
-        authorizations.consume(token, intent);
-        return accountService.withdraw(accountId, intent.amountCents());
+        return idempotency.execute(accountId, key, intent, () -> {
+            authorizations.consume(token, intent);
+            return accountService.withdraw(accountId, intent.amountCents());
+        });
     }
 
     @PostMapping("/transfers")
     public Transaction transfer(@RequestHeader(value = MovementAuthorizations.HEADER, required = false) String token,
+                                @RequestHeader(value = MovementIdempotency.HEADER, required = false) String key,
                                 @RequestBody TransferRequest request) {
         if (request.fromAccountId() == null || request.toAccountId() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -102,9 +111,11 @@ public class AccountController {
         requireExists(request.fromAccountId());
         requireExists(request.toAccountId());
         // O token precisa ter sido emitido para esta conta de origem, este destino e este valor.
-        authorizations.consume(token, intent);
-        return accountService.transfer(request.fromAccountId(), request.toAccountId(), intent.amountCents(),
-                TransferNote.NONE);
+        return idempotency.execute(request.fromAccountId(), key, intent, () -> {
+            authorizations.consume(token, intent);
+            return accountService.transfer(request.fromAccountId(), request.toAccountId(), intent.amountCents(),
+                    TransferNote.NONE);
+        });
     }
 
     @GetMapping("/accounts/{accountId}/statement")
