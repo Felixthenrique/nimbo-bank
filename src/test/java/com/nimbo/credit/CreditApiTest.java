@@ -1,0 +1,279 @@
+package com.nimbo.credit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+
+import java.util.UUID;
+import java.util.concurrent.*;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.Duration;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbo.auth.TestUsers;
+import com.nimbo.auth.TestUsers.Owner;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+@SpringBootTest
+@Import(CreditApiTest.TestClockConfig.class)
+class CreditApiTest {
+    static final String PIN="135790";
+    static final String AUTH="X-Nimbo-Authorization";
+    static final String KEY="Idempotency-Key";
+    @Autowired WebApplicationContext context;
+    @Autowired ObjectMapper json;
+    @Autowired TestClock clock;
+    MockMvc mvc;
+    Owner owner;
+    String base;
+
+    @TestConfiguration
+    static class TestClockConfig {
+        @Bean @Primary TestClock creditClock() { return new TestClock(); }
+    }
+    static class TestClock extends Clock {
+        private Instant time=Instant.parse("2026-12-10T16:00:00Z");
+        @Override public ZoneId getZone() { return ZoneId.of("UTC"); }
+        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(time,zone); }
+        @Override public Instant instant() { return time; }
+        void advance(long days) { time=time.plus(Duration.ofDays(days)); }
+        void reset() { time=Instant.parse("2026-12-10T16:00:00Z"); }
+    }
+
+    @BeforeEach
+    void setup() throws Exception {
+        clock.reset();
+        mvc=MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        owner=TestUsers.register(mvc);
+        base="/accounts/"+owner.accountId()+"/credit";
+        mvc.perform(post("/accounts/"+owner.accountId()+"/security/pin").with(owner.auth())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload("pin",PIN,"pinConfirmation",PIN)))
+                .andExpect(status().isCreated());
+        fund(300_000);
+    }
+
+    @Test void profileIsStableEvenAfterManualTestDepositAndLoan() throws Exception {
+        JsonNode before=getJson(base);
+        assertThat(before.path("score").asInt()).isEqualTo(600);
+        assertThat(before.path("simulatedIncomeCents").asInt()).isEqualTo(150_000);
+        assertThat(before.path("starterLimitCents").asInt()).isEqualTo(20_000);
+        fund(100_000);
+        assertThat(getJson(base)).isEqualTo(before);
+        JsonNode quote=quote(50_000,12);
+        assertThat(quote.path("installmentCents").asInt()).isEqualTo(CreditPolicy.installment(50_000,12,300));
+        String id=quote.path("quoteId").asText();
+        String token=auth(payload("type","LOAN_CONTRACT","toAccountId",id,"amountCents",50000));
+        String key=UUID.randomUUID().toString();
+        String body=payload("quoteId",id,"principalCents",50000);
+        JsonNode loan=ok(base+"/loans",body,key,token);
+        assertThat(loan.path("installments").size()).isEqualTo(12);
+        assertThat(ok(base+"/loans",body,key,null)).isEqualTo(loan);
+        assertThat(getJson(base+"/loans").size()).isEqualTo(1);
+        JsonNode after=getJson(base);
+        assertThat(after.path("referenceBalanceCents")).isEqualTo(before.path("referenceBalanceCents"));
+        assertThat(after.path("simulatedIncomeCents")).isEqualTo(before.path("simulatedIncomeCents"));
+        assertThat(after.path("outstandingDebtCents").asLong()).isEqualTo(quote.path("totalCents").asLong());
+        assertThat(after.path("installmentBudgetCents").asInt()).isLessThan(before.path("installmentBudgetCents").asInt());
+        assertThat(getJson("/accounts/"+owner.accountId()+"/statement").path("transactions").toString())
+                .contains("LOAN_DISBURSEMENT");
+        int amount=loan.path("installmentCents").asInt();
+        String loanId=loan.path("loanId").asText();
+        String repay=auth(payload("type","LOAN_REPAYMENT","amountCents",amount,"toAccountId",loanId,"installments",1));
+        String uri=base+"/loans/"+loanId+"/installments/1/payments";
+        String payKey=UUID.randomUUID().toString();
+        String payBody=payload("amountCents",amount);
+        JsonNode payment=ok(uri,payBody,payKey,repay);
+        assertThat(ok(uri,payBody,payKey,null)).isEqualTo(payment);
+        assertThat(getJson(base+"/loans").get(0).path("installments").get(0).path("status").asText()).isEqualTo("PAID");
+        assertThat(getJson("/accounts/"+owner.accountId()+"/statement").path("transactions").toString()).contains("LOAN_REPAYMENT");
+    }
+
+    @Test void cardDetailsRequireBoundTokenAndPaymentsReleaseLimit() throws Exception {
+        issue();
+        String number=getJson(base+"/card").path("maskedNumber").asText();
+        assertThat(number).contains("NIMBO");
+        mvc.perform(post(base+"/card/details").with(owner.auth())).andExpect(status().isUnauthorized());
+        String details=auth(payload("type","CARD_DETAILS"));
+        JsonNode full=ok(base+"/card/details","{}",null,details);
+        assertThat(full.path("simulated").asBoolean()).isTrue();
+        assertThat(full.path("cardNumber").asText()).startsWith("NIMBO-DEMO-");
+        assertThat(full.path("cvv").asText()).isEqualTo("SIM");
+        mvc.perform(post(base+"/card/details").with(owner.auth()).header(AUTH,details)).andExpect(status().isForbidden());
+        String key=UUID.randomUUID().toString();
+        String buy=auth(payload("type","CARD_PURCHASE","amountCents",9999,"description","Loja","installments",3));
+        String body=payload("amountCents",9999,"merchant","Loja","installments",3);
+        JsonNode purchase=ok(base+"/card/purchases",body,key,buy);
+        assertThat(ok(base+"/card/purchases",body,key,null)).isEqualTo(purchase);
+        assertThat(getJson(base+"/card").path("availableLimitCents").asInt()).isEqualTo(10_001);
+        JsonNode invoices=getJson(base+"/card/invoices");
+        assertThat(invoices.size()).isEqualTo(3);
+        assertThat(invoices.get(0).path("month").asText()).isEqualTo("2027-01");
+        assertThat(invoices.get(0).path("totalCents").asInt()).isEqualTo(3333);
+        String pay=auth(payload("type","CARD_PAYMENT","amountCents",1000,"description","2027-01"));
+        JsonNode result=ok(base+"/card/invoices/2027-01/payments",payload("amountCents",1000),UUID.randomUUID().toString(),pay);
+        assertThat(result.path("transaction").path("type").asText()).isEqualTo("CARD_PAYMENT");
+        assertThat(getJson(base+"/card").path("availableLimitCents").asInt()).isEqualTo(11_001);
+        assertThat(getJson(base+"/card/invoices").get(0).path("remainingCents").asInt()).isEqualTo(2333);
+        clock.advance(30);
+        assertThat(getJson(base+"/card").path("blocked").asBoolean()).isTrue();
+        assertThat(getJson(base).path("installmentBudgetCents").asInt()).isZero();
+        assertThat(getJson(base).path("score").asInt()).isLessThan(600);
+    }
+
+    @Test void rejectsCrossAccountRequestsAndMismatchedAuthorization() throws Exception {
+        Owner other=TestUsers.register(mvc);
+        mvc.perform(get(base+"/card").with(other.auth())).andExpect(status().isForbidden());
+        mvc.perform(post(base+"/card").with(other.auth()).header(KEY,UUID.randomUUID()))
+                .andExpect(status().isForbidden());
+        issue();
+        String bad=auth(payload("type","CARD_PURCHASE","amountCents",1000,"description","A","installments",1));
+        mvc.perform(request(base+"/card/purchases",payload("amountCents",1001,"merchant","A","installments",1),UUID.randomUUID().toString(),bad))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AUTHORIZATION_MISMATCH"));
+        assertThat(getJson(base+"/card").path("usedLimitCents").asInt()).isZero();
+        mvc.perform(request(base+"/loans/quote",payload("principalCents",1000000,"months",3),UUID.randomUUID().toString(),null))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test void quoteExpiresAndCannotBeReusedForNewCredit() throws Exception {
+        JsonNode quote=quote(10_000,3);
+        String id=quote.path("quoteId").asText();
+        clock.advance(1);
+        String token=auth(payload("type","LOAN_CONTRACT","amountCents",10000,"toAccountId",id));
+        mvc.perform(request(base+"/loans",payload("quoteId",id,"principalCents",10000),
+                        UUID.randomUUID().toString(),token)).andExpect(status().isConflict());
+        assertThat(getJson(base+"/loans").size()).isZero();
+    }
+
+    @Test void concurrentCardPurchasesCannotOverspend() throws Exception {
+        issue();
+        String intent=payload("type","CARD_PURCHASE","amountCents",15000,"description","Loja","installments",1);
+        String a=auth(intent), b=auth(intent), body=payload("amountCents",15000,"merchant","Loja","installments",1);
+        try(ExecutorService threads=Executors.newFixedThreadPool(2)) {
+            CountDownLatch latch=new CountDownLatch(1);
+            Callable<Integer> first=()->{latch.await(); return mvc.perform(request(base+"/card/purchases",body,UUID.randomUUID().toString(),a)).andReturn().getResponse().getStatus();};
+            Callable<Integer> second=()->{latch.await(); return mvc.perform(request(base+"/card/purchases",body,UUID.randomUUID().toString(),b)).andReturn().getResponse().getStatus();};
+            Future<Integer> fa=threads.submit(first), fb=threads.submit(second); latch.countDown();
+            assertThat(java.util.List.of(fa.get(10,TimeUnit.SECONDS),fb.get(10,TimeUnit.SECONDS))).containsExactlyInAnyOrder(200,422);
+        }
+        assertThat(getJson(base+"/card").path("usedLimitCents").asInt()).isEqualTo(15000);
+    }
+
+    @Test void manualLockIsIdempotentAndOnlyUnlocksVoluntaryBlock() throws Exception {
+        issue();
+        String lock=auth(payload("type","CARD_LOCK"));
+        String key=UUID.randomUUID().toString();
+        String body=payload("locked",true);
+        JsonNode card=ok(base+"/card/lock",body,key,lock);
+        assertThat(card.path("locked").asBoolean()).isTrue();
+        assertThat(card.path("blocked").asBoolean()).isTrue();
+        assertThat(ok(base+"/card/lock",body,key,null)).isEqualTo(card);
+        String buy=auth(payload("type","CARD_PURCHASE","amountCents",10,"description","Teste","installments",1));
+        mvc.perform(request(base+"/card/purchases",payload("amountCents",10,"merchant","Teste","installments",1),
+                UUID.randomUUID().toString(),buy)).andExpect(status().isUnprocessableEntity());
+        String unlock=auth(payload("type","CARD_UNLOCK"));
+        assertThat(ok(base+"/card/lock",payload("locked",false),UUID.randomUUID().toString(),unlock)
+                .path("blocked").asBoolean()).isFalse();
+    }
+
+    @Test void twoQuotesCompetingForSameCreditCannotBothContract() throws Exception {
+        JsonNode first=quote(50_000,12), second=quote(50_000,12);
+        String firstId=first.path("quoteId").asText(), secondId=second.path("quoteId").asText();
+        String a=auth(payload("type","LOAN_CONTRACT","amountCents",50000,"toAccountId",firstId));
+        String b=auth(payload("type","LOAN_CONTRACT","amountCents",50000,"toAccountId",secondId));
+        try(ExecutorService threads=Executors.newFixedThreadPool(2)) {
+            CountDownLatch latch=new CountDownLatch(1);
+            Callable<Integer> firstRun=()->{latch.await(); return mvc.perform(request(base+"/loans",
+                    payload("quoteId",firstId,"principalCents",50000),UUID.randomUUID().toString(),a)).andReturn().getResponse().getStatus();};
+            Callable<Integer> secondRun=()->{latch.await(); return mvc.perform(request(base+"/loans",
+                    payload("quoteId",secondId,"principalCents",50000),UUID.randomUUID().toString(),b)).andReturn().getResponse().getStatus();};
+            Future<Integer> fa=threads.submit(firstRun), fb=threads.submit(secondRun); latch.countDown();
+            assertThat(java.util.List.of(fa.get(10,TimeUnit.SECONDS),fb.get(10,TimeUnit.SECONDS))).containsExactlyInAnyOrder(200,422);
+        }
+        assertThat(getJson(base+"/loans").size()).isEqualTo(1);
+        assertThat(getJson("/accounts/"+owner.accountId()).asInt()).isEqualTo(350_000);
+    }
+
+    @Test void foreignQuoteAndInvoiceOverpaymentAreRejectedWithoutMovement() throws Exception {
+        issue();
+        String buy=auth(payload("type","CARD_PURCHASE","amountCents",10000,"description","Loja","installments",3));
+        ok(base+"/card/purchases",payload("amountCents",10000,"merchant","Loja","installments",3),
+                UUID.randomUUID().toString(),buy);
+        JsonNode invoices=getJson(base+"/card/invoices");
+        assertThat(invoices.get(0).path("totalCents").asInt()).isEqualTo(3334);
+        assertThat(invoices.get(1).path("totalCents").asInt()).isEqualTo(3333);
+        assertThat(invoices.get(2).path("totalCents").asInt()).isEqualTo(3333);
+        String pay=auth(payload("type","CARD_PAYMENT","amountCents",3335,"description","2027-01"));
+        mvc.perform(request(base+"/card/invoices/2027-01/payments",payload("amountCents",3335),
+                UUID.randomUUID().toString(),pay)).andExpect(status().isUnprocessableEntity());
+        assertThat(getJson("/accounts/"+owner.accountId()).asInt()).isEqualTo(300_000);
+        JsonNode quote=quote(10000,3);
+        Owner other=TestUsers.register(mvc);
+        String quoteId=quote.path("quoteId").asText();
+        String otherPath="/accounts/"+other.accountId();
+        mvc.perform(post(otherPath+"/security/pin").with(other.auth()).contentType(MediaType.APPLICATION_JSON)
+                .content(payload("pin",PIN,"pinConfirmation",PIN))).andExpect(status().isCreated());
+        String authResponse=mvc.perform(post(otherPath+"/security/authorizations").with(other.auth())
+                .contentType(MediaType.APPLICATION_JSON).content(payload("pin",PIN,"operation",
+                    json.readTree(payload("type","LOAN_CONTRACT","amountCents",10000,"toAccountId",quoteId)))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String otherToken=json.readTree(authResponse).path("token").asText();
+        mvc.perform(post(otherPath+"/credit/loans").with(other.auth()).contentType(MediaType.APPLICATION_JSON)
+                .content(payload("quoteId",quoteId,"principalCents",10000)).header(KEY,UUID.randomUUID().toString())
+                .header(AUTH,otherToken)).andExpect(status().isNotFound());
+        assertThat(getJson(base+"/loans").size()).isZero();
+    }
+
+    void issue() throws Exception {
+        String token=auth(payload("type","CARD_ISSUE"));
+        ok(base+"/card","{}",UUID.randomUUID().toString(),token);
+    }
+    JsonNode quote(int amount,int months) throws Exception {
+        return ok(base+"/loans/quote",payload("principalCents",amount,"months",months),UUID.randomUUID().toString(),null);
+    }
+    String auth(String operation) throws Exception {
+        String result=mvc.perform(post("/accounts/"+owner.accountId()+"/security/authorizations").with(owner.auth())
+                .contentType(MediaType.APPLICATION_JSON).content(payload("pin",PIN,"operation",json.readTree(operation))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return json.readTree(result).path("token").asText();
+    }
+    void fund(int amount) throws Exception {
+        mvc.perform(post("/accounts/"+owner.accountId()+"/deposits").with(owner.auth())
+                .header(KEY,UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
+                .content(payload("amountCents",amount))).andExpect(status().isOk());
+    }
+    JsonNode getJson(String path) throws Exception {
+        return json.readTree(mvc.perform(get(path).with(owner.auth())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+    MockHttpServletRequestBuilder request(String path,String body,String key,String token) {
+        var req=post(path).with(owner.auth()).contentType(MediaType.APPLICATION_JSON).content(body);
+        if(key!=null)req.header(KEY,key); if(token!=null)req.header(AUTH,token);
+        return req;
+    }
+    String payload(Object... pairs) {
+        var node=json.createObjectNode();
+        for(int i=0;i<pairs.length;i+=2)node.set((String)pairs[i],json.valueToTree(pairs[i+1]));
+        return node.toString();
+    }
+    JsonNode ok(String path,String body,String key,String token) throws Exception {
+        MockHttpServletResponse response=mvc.perform(request(path,body,key,token)).andExpect(status().isOk()).andReturn().getResponse();
+        return json.readTree(response.getContentAsString());
+    }
+}

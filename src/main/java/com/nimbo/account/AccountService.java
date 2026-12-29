@@ -30,6 +30,22 @@ public class AccountService {
         this.funds = funds;
     }
 
+    /** Capital de abertura imutável, sem confundir transferências ou crédito contratado com renda. */
+    @Transactional(readOnly = true)
+    public int openingBalanceCents(UUID accountId) {
+        requireExisting(accountId);
+        return ledger.findInitialAmount(accountId).orElse(SimulationFunds.MIN_INITIAL_CENTS);
+    }
+
+    /** Lançamento do módulo de crédito na mesma transação que a dívida; não é uma rota pública. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Transaction creditMovement(UUID accountId, TransactionType type, int cents, String description) {
+        Account account = accounts.requireForUpdate(accountId);
+        Transaction movement = account.creditMovement(type, cents, description);
+        ledger.saveAndFlush(new LedgerEntry(accountId, null, movement));
+        return movement;
+    }
+
     /** Abre destinatários fictícios sem login, com saldo zero. */
     @Transactional
     public AccountReference open(String holderName) {

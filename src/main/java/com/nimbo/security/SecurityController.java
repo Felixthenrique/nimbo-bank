@@ -130,6 +130,9 @@ public class SecurityController {
                     operation.amountCents(), operation.description());
             case TRANSFER -> MovementIntent.transfer(accountId, operation.toAccountId(), operation.amountCents());
             case WITHDRAWAL -> MovementIntent.withdrawal(accountId, operation.amountCents());
+            case CARD_ISSUE, CARD_DETAILS, CARD_LOCK, CARD_UNLOCK, CARD_PURCHASE, CARD_PAYMENT, LOAN_CONTRACT, LOAN_REPAYMENT ->
+                    MovementIntent.credit(accountId, operation.type(), operation.amountCents(), operation.toAccountId(),
+                            operation.description(), operation.installments());
         };
     }
 
@@ -142,7 +145,11 @@ public class SecurityController {
 
     /** Movimentação a autorizar. Só os campos do tipo informado são usados. */
     public record Operation(Kind type, Integer amountCents, UUID toAccountId, String key, PixKeyType keyType,
-                            UUID keyId, String description) {
+                            UUID keyId, String description, Integer installments) {
+        public Operation(Kind type, Integer amountCents, UUID toAccountId, String key, PixKeyType keyType,
+                         UUID keyId, String description) {
+            this(type, amountCents, toAccountId, key, keyType, keyId, description, null);
+        }
     }
 
     public record OperationEnvelope(Operation operation) {

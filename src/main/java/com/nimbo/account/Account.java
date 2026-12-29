@@ -104,6 +104,19 @@ class Account {
         return apply(TransactionType.WITHDRAWAL, amountCents, null, TransferNote.NONE, UUID.randomUUID(), now());
     }
 
+    /** Crédito e cobrança do módulo financeiro; nunca expostos diretamente pela API da conta. */
+    synchronized Transaction creditMovement(TransactionType type, int cents, String description) {
+        requirePositive(cents);
+        if (type == TransactionType.LOAN_DISBURSEMENT) {
+            ensureCanCredit(cents);
+        } else if (type == TransactionType.LOAN_REPAYMENT || type == TransactionType.CARD_PAYMENT) {
+            ensureCanDebit(cents);
+        } else {
+            throw new IllegalArgumentException("Unsupported credit movement.");
+        }
+        return apply(type, cents, null, new TransferNote(null, null, description), UUID.randomUUID(), now());
+    }
+
     /** Transfere o valor entre as contas. O débito e o crédito precisam ocorrer juntos. */
     public Transaction transferTo(Account destination, int amountCents) {
         return transferTo(destination, amountCents, TransferNote.NONE);
@@ -187,7 +200,7 @@ class Account {
     private Transaction apply(TransactionType type, int amountCents, Account counterparty, TransferNote note,
                               UUID transactionId, Instant timestamp) {
         boolean credit = type == TransactionType.INITIAL_BALANCE || type == TransactionType.DEPOSIT
-                || type == TransactionType.TRANSFER_IN;
+                || type == TransactionType.TRANSFER_IN || type == TransactionType.LOAN_DISBURSEMENT;
         balanceCents = credit ? balanceCents + amountCents : balanceCents - amountCents;
         // No Pix, a outra parte é identificada pelo nome e pela chave; o ID da conta continua interno.
         boolean showAccountId = counterparty != null && note.pixKey() == null;

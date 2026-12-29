@@ -4,7 +4,7 @@
 
 A mobile-first digital banking simulator built with **Java, Spring Boot, React and TypeScript**. Nimbo explores how a banking application can handle transactions, persistence, authentication and a responsive user experience.
 
-All accounts, balances and Pix payments are simulated. No real money or banking services are involved.
+All accounts, balances, Pix payments and credit products are simulated. No real money or banking services are involved.
 
 ## Features
 
@@ -20,6 +20,7 @@ All accounts, balances and Pix payments are simulated. No real money or banking 
 - **Concurrency:** PostgreSQL row locks prevent lost updates and overdraws during simultaneous movements.
 - **Idempotency:** retrying the same operation returns the original receipt without debiting twice.
 - **Security:** Spring Security sessions, account-level authorization, CSRF protection and operation-specific confirmation.
+- **Credit engine (backend):** risk-based scoring, card invoices and loan offers with payment-capacity checks.
 - **Persistence and quality:** Flyway migrations, real PostgreSQL integration tests and automated GitHub Actions checks.
 
 ## Tech stack

@@ -28,7 +28,7 @@ public record MovementIntent(
     public enum Kind {
         PIX,
         TRANSFER,
-        WITHDRAWAL
+        WITHDRAWAL, CARD_ISSUE, CARD_DETAILS, CARD_LOCK, CARD_UNLOCK, CARD_PURCHASE, CARD_PAYMENT, LOAN_CONTRACT, LOAN_REPAYMENT
     }
 
     public static MovementIntent withdrawal(UUID source, Integer amountCents) {
@@ -53,6 +53,44 @@ public record MovementIntent(
         String cleanDescription = PixDescription.normalize(description);
         PixKeys.ParsedKey key = PixKeys.parse(rawKey, type);
         return new MovementIntent(source, Kind.PIX, amount, null, key.type(), key.value(), keyId, cleanDescription);
+    }
+
+    /** Constrói uma confirmação tipada; todos os parâmetros da operação ficam vinculados ao token. */
+    public static MovementIntent credit(UUID source, Kind kind, Integer amount, UUID target, String reference,
+                                        Integer installments) {
+        if (kind == Kind.CARD_ISSUE || kind == Kind.CARD_DETAILS || kind == Kind.CARD_LOCK || kind == Kind.CARD_UNLOCK) {
+            return new MovementIntent(source, kind, 0, null, null, null, null, null);
+        }
+        String normalized = reference == null ? null : reference.strip();
+        switch (kind) {
+            case CARD_PURCHASE -> {
+                if (normalized == null || normalized.isBlank() || normalized.length() > 100
+                        || normalized.codePoints().anyMatch(Character::isISOControl)
+                        || installments == null || installments < 1 || installments > 12) {
+                    throw new AuthException(AuthException.Code.INVALID_OPERATION, "Invalid merchant or installments.");
+                }
+                normalized = installments + ":" + normalized;
+                target = null;
+            }
+            case CARD_PAYMENT -> {
+                if (normalized == null || !normalized.matches("[0-9]{4}-[0-9]{2}")) {
+                    throw new AuthException(AuthException.Code.INVALID_OPERATION, "Invoice month is required.");
+                }
+                target = null;
+            }
+            case LOAN_CONTRACT -> {
+                if (target == null) throw new AuthException(AuthException.Code.INVALID_OPERATION, "Quote ID is required.");
+                normalized = null;
+            }
+            case LOAN_REPAYMENT -> {
+                if (target == null || installments == null || installments < 1 || installments > 24) {
+                    throw new AuthException(AuthException.Code.INVALID_OPERATION, "Loan and installment are required.");
+                }
+                normalized = Integer.toString(installments);
+            }
+            default -> throw new AuthException(AuthException.Code.INVALID_OPERATION, "Invalid credit operation.");
+        }
+        return new MovementIntent(source, kind, positive(amount), target, null, null, null, normalized);
     }
 
     private static int positive(Integer amountCents) {

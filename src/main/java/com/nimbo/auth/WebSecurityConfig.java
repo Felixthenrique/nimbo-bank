@@ -90,6 +90,12 @@ class WebSecurityConfig {
                                 account + "/security/webauthn/authentication-options",
                                 account + "/security/webauthn/authorizations",
                                 account + "/security/webauthn/credentials/removal").access(owner)
+                        .requestMatchers(HttpMethod.GET, account + "/credit", account + "/credit/card",
+                                account + "/credit/card/invoices", account + "/credit/loans").access(owner)
+                        .requestMatchers(HttpMethod.POST, account + "/credit/card", account + "/credit/card/details",
+                                account + "/credit/card/lock", account + "/credit/card/purchases", account + "/credit/card/invoices/{month}/payments",
+                                account + "/credit/loans/quote", account + "/credit/loans",
+                                account + "/credit/loans/{loanId}/installments/{number}/payments").access(owner)
                         .requestMatchers(HttpMethod.PUT, account + "/security/pin").access(owner)
                         .requestMatchers(HttpMethod.DELETE, account + "/pix-keys/{keyId}").access(owner)
                         // Qualquer outra rota ou método: negado (anônimo recebe 401, logado 403).

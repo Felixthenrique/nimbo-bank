@@ -31,6 +31,11 @@ import com.nimbo.security.AuthException;
 @RestControllerAdvice
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
+    @ExceptionHandler(com.nimbo.credit.CreditException.class)
+    ProblemDetail credit(com.nimbo.credit.CreditException e) {
+        return problem(e.status(), e.code(), e.getMessage());
+    }
+
     @ExceptionHandler(MovementIdempotency.Failure.class)
     ProblemDetail idempotency(MovementIdempotency.Failure e) {
         return problem(e.status(), e.code(), e.getMessage());
