@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.nimbo.account.AccountRepository;
+import com.nimbo.account.AccountService;
 import com.nimbo.pix.PixKeyType;
 import com.nimbo.security.MovementIntent.Kind;
 
@@ -28,12 +28,12 @@ import com.nimbo.security.MovementIntent.Kind;
 @RestController
 public class SecurityController {
 
-    private final AccountRepository accounts;
+    private final AccountService accounts;
     private final PinService pins;
     private final MovementAuthorizations authorizations;
     private final WebAuthnService webauthn;
 
-    public SecurityController(AccountRepository accounts, PinService pins, MovementAuthorizations authorizations,
+    public SecurityController(AccountService accounts, PinService pins, MovementAuthorizations authorizations,
                               WebAuthnService webauthn) {
         this.accounts = accounts;
         this.pins = pins;
@@ -43,7 +43,7 @@ public class SecurityController {
 
     @GetMapping("/accounts/{accountId}/security")
     public SecurityStatus status(@PathVariable("accountId") UUID accountId) {
-        accounts.require(accountId);
+        accounts.requireExisting(accountId);
         PinService.PinStatus pin = pins.status(accountId);
         return new SecurityStatus(pin.configured(), pin.locked(), pin.retryAfterSeconds(), pin.remainingAttempts(),
                 new DeviceStatus(webauthn.enabled(), webauthn.rpId(), webauthn.devicesOf(accountId)));
@@ -52,14 +52,14 @@ public class SecurityController {
     @PostMapping("/accounts/{accountId}/security/pin")
     @ResponseStatus(HttpStatus.CREATED)
     public SecurityStatus createPin(@PathVariable("accountId") UUID accountId, @RequestBody CreatePinRequest request) {
-        accounts.require(accountId);
+        accounts.requireExisting(accountId);
         pins.register(accountId, request.pin(), request.pinConfirmation());
         return status(accountId);
     }
 
     @PutMapping("/accounts/{accountId}/security/pin")
     public SecurityStatus changePin(@PathVariable("accountId") UUID accountId, @RequestBody ChangePinRequest request) {
-        accounts.require(accountId);
+        accounts.requireExisting(accountId);
         pins.change(accountId, request.currentPin(), request.newPin(), request.newPinConfirmation());
         return status(accountId);
     }
@@ -67,7 +67,7 @@ public class SecurityController {
     @PostMapping("/accounts/{accountId}/security/pin/verification")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void verifyPin(@PathVariable("accountId") UUID accountId, @RequestBody PinRequest request) {
-        accounts.require(accountId);
+        accounts.requireExisting(accountId);
         pins.verify(accountId, request.pin());
     }
 
@@ -76,7 +76,7 @@ public class SecurityController {
     @ResponseStatus(HttpStatus.CREATED)
     public AuthorizationResponse authorizeWithPin(@PathVariable("accountId") UUID accountId,
                                                   @RequestBody PinAuthorizationRequest request) {
-        accounts.require(accountId);
+        accounts.requireExisting(accountId);
         MovementIntent intent = toIntent(accountId, request.operation());
         pins.verify(accountId, request.pin());
         return AuthorizationResponse.of(authorizations.issue(intent), "PIN");
@@ -85,7 +85,7 @@ public class SecurityController {
     @PostMapping("/accounts/{accountId}/security/webauthn/registration-options")
     public WebAuthnService.Options registrationOptions(@PathVariable("accountId") UUID accountId,
                                                        @RequestBody PinRequest request) {
-        accounts.require(accountId);
+        accounts.requireExisting(accountId);
         return webauthn.startRegistration(accountId, request.pin());
     }
 
@@ -93,14 +93,14 @@ public class SecurityController {
     @ResponseStatus(HttpStatus.CREATED)
     public WebAuthnService.DeviceCredential register(@PathVariable("accountId") UUID accountId,
                                                      @RequestBody CredentialRequest request) {
-        accounts.require(accountId);
+        accounts.requireExisting(accountId);
         return webauthn.finishRegistration(accountId, request.requestId(), request.credential());
     }
 
     @PostMapping("/accounts/{accountId}/security/webauthn/authentication-options")
     public WebAuthnService.Options authenticationOptions(@PathVariable("accountId") UUID accountId,
                                                          @RequestBody OperationEnvelope request) {
-        accounts.require(accountId);
+        accounts.requireExisting(accountId);
         return webauthn.startAssertion(accountId, toIntent(accountId, request.operation()));
     }
 
@@ -108,7 +108,7 @@ public class SecurityController {
     @ResponseStatus(HttpStatus.CREATED)
     public AuthorizationResponse authorizeWithDevice(@PathVariable("accountId") UUID accountId,
                                                      @RequestBody CredentialRequest request) {
-        accounts.require(accountId);
+        accounts.requireExisting(accountId);
         return AuthorizationResponse.of(
                 webauthn.finishAssertion(accountId, request.requestId(), request.credential()), "WEBAUTHN");
     }
@@ -116,7 +116,7 @@ public class SecurityController {
     @PostMapping("/accounts/{accountId}/security/webauthn/credentials/removal")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void removeDevice(@PathVariable("accountId") UUID accountId, @RequestBody RemoveDeviceRequest request) {
-        accounts.require(accountId);
+        accounts.requireExisting(accountId);
         webauthn.remove(accountId, request.credentialId(), request.pin());
     }
 

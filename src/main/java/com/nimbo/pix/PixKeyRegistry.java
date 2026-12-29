@@ -9,7 +9,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.nimbo.account.AccountRepository;
+import com.nimbo.account.AccountService;
 import com.nimbo.pix.PixException.Code;
 
 /**
@@ -29,9 +29,9 @@ public class PixKeyRegistry {
     public static final int MAX_KEYS_PER_ACCOUNT = 5;
 
     private final PixKeyRepository keys;
-    private final AccountRepository accounts;
+    private final AccountService accounts;
 
-    public PixKeyRegistry(PixKeyRepository keys, AccountRepository accounts) {
+    public PixKeyRegistry(PixKeyRepository keys, AccountService accounts) {
         this.keys = keys;
         this.accounts = accounts;
     }
@@ -84,7 +84,7 @@ public class PixKeyRegistry {
 
     @Transactional
     public void remove(UUID accountId, UUID keyId) {
-        accounts.requireForUpdate(accountId);
+        accounts.lockForRelatedChanges(accountId);
         if (keys.deleteOwnKey(accountId, keyId) == 0) {
             throw new PixException(Code.PIX_KEY_NOT_FOUND,
                     "Pix key " + keyId + " was not found on this account.");
@@ -93,7 +93,7 @@ public class PixKeyRegistry {
 
     // Trava a conta até o fim da transação e confere o limite com a trava já obtida.
     private void lockBelowLimit(UUID accountId) {
-        accounts.requireForUpdate(accountId);
+        accounts.lockForRelatedChanges(accountId);
         if (keys.countByAccountId(accountId) >= MAX_KEYS_PER_ACCOUNT) {
             throw new PixException(Code.PIX_KEY_LIMIT_REACHED,
                     "An account can have at most " + MAX_KEYS_PER_ACCOUNT + " Pix keys.");

@@ -16,8 +16,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.nimbo.account.Account;
-import com.nimbo.account.AccountRepository;
+import com.nimbo.account.AccountReference;
 import com.nimbo.account.AccountService;
 import com.nimbo.account.FictitiousNames;
 import com.nimbo.account.OperationRejectedException;
@@ -48,17 +47,13 @@ import com.nimbo.security.MovementIntent;
 @RestController
 public class PixController {
 
-    static final int MAX_DESCRIPTION_LENGTH = 140;
-
-    private final AccountRepository accounts;
     private final AccountService accountService;
     private final PixKeyRegistry registry;
     private final MovementAuthorizations authorizations;
     private final MovementIdempotency idempotency;
 
-    public PixController(AccountRepository accounts, AccountService accountService, PixKeyRegistry registry,
+    public PixController(AccountService accountService, PixKeyRegistry registry,
                          MovementAuthorizations authorizations, MovementIdempotency idempotency) {
-        this.accounts = accounts;
         this.accountService = accountService;
         this.registry = registry;
         this.authorizations = authorizations;
@@ -67,14 +62,14 @@ public class PixController {
 
     @GetMapping("/accounts/{accountId}/pix-keys")
     public List<PixKey> listKeys(@PathVariable("accountId") UUID accountId) {
-        accounts.require(accountId);
+        accountService.requireExisting(accountId);
         return registry.keysOf(accountId);
     }
 
     @PostMapping("/accounts/{accountId}/pix-keys")
     @ResponseStatus(HttpStatus.CREATED)
     public PixKey registerKey(@PathVariable("accountId") UUID accountId, @RequestBody RegisterKeyRequest request) {
-        accounts.require(accountId);
+        accountService.requireExisting(accountId);
         PixKeys.ParsedKey key = PixKeys.parse(request.key(), request.type());
         if (key.type() == PixKeyType.RANDOM) {
             throw new PixException(Code.INVALID_PIX_KEY,
@@ -86,14 +81,14 @@ public class PixController {
     @PostMapping("/accounts/{accountId}/pix-keys/random")
     @ResponseStatus(HttpStatus.CREATED)
     public PixKey registerRandomKey(@PathVariable("accountId") UUID accountId) {
-        accounts.require(accountId);
+        accountService.requireExisting(accountId);
         return registry.registerRandom(accountId);
     }
 
     @DeleteMapping("/accounts/{accountId}/pix-keys/{keyId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void removeKey(@PathVariable("accountId") UUID accountId, @PathVariable("keyId") UUID keyId) {
-        accounts.require(accountId);
+        accountService.requireExisting(accountId);
         registry.remove(accountId, keyId);
     }
 
@@ -102,12 +97,12 @@ public class PixController {
     public PixRecipient lookup(@PathVariable("accountId") UUID accountId,
                                @RequestParam("key") String rawKey,
                                @RequestParam(value = "type", required = false) PixKeyType type) {
-        accounts.require(accountId);
+        accountService.requireExisting(accountId);
         PixKey key = resolve(rawKey, type);
         if (key.accountId().equals(accountId)) {
             throw new OperationRejectedException(Reason.SELF_TRANSFER, "This Pix key belongs to your own account.");
         }
-        return new PixRecipient(key.keyId(), accounts.require(key.accountId()).getHolderName(),
+        return new PixRecipient(key.keyId(), accountService.holderName(key.accountId()),
                 key.type(), key.value());
     }
 
@@ -119,7 +114,7 @@ public class PixController {
         // Valida valor, keyId, descrição e formato da chave antes de gastar o token.
         MovementIntent intent = MovementIntent.pix(accountId, request.key(), request.keyType(), request.keyId(),
                 request.amountCents(), request.description());
-        accounts.require(accountId);
+        accountService.requireExisting(accountId);
         // Consome a autorização antes de executar: se ela não servir, nada muda.
         return idempotency.execute(accountId, requestKey, intent, () -> {
             authorizations.consume(token, intent);
@@ -142,16 +137,16 @@ public class PixController {
     @Transactional
     public DemoRecipient createDemoRecipient() {
         CurrentUser.require();
-        Account account = accountService.open(FictitiousNames.next());
-        UUID id = account.getAccountId();
+        AccountReference account = accountService.open(FictitiousNames.next());
+        UUID id = account.accountId();
         PixKey email = null;
         while (email == null) {
-            String value = FictitiousNames.slug(account.getHolderName()) + "."
+            String value = FictitiousNames.slug(account.holderName()) + "."
                     + ThreadLocalRandom.current().nextInt(1000, 10000) + "@nimbo.test";
             // Se o número já estiver em uso, tryRegister devolve vazio sem desfazer a transação.
             email = registry.tryRegister(id, PixKeyType.EMAIL, value).orElse(null);
         }
-        return new DemoRecipient(account.getHolderName(), List.of(email, registry.registerRandom(id)));
+        return new DemoRecipient(account.holderName(), List.of(email, registry.registerRandom(id)));
     }
 
     private PixKey resolve(String rawKey, PixKeyType type) {
@@ -170,22 +165,6 @@ public class PixController {
                 .orElseThrow(() -> new PixException(Code.PIX_KEY_CHANGED,
                         "This Pix key was removed or registered again after the lookup. "
                                 + "Look up the recipient again before confirming."));
-    }
-
-    /** Descrição sem espaços nas pontas; vazia vira null. Também usada para montar a autorização. */
-    public static String cleanDescription(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        String text = raw.strip();
-        if (text.codePointCount(0, text.length()) > MAX_DESCRIPTION_LENGTH) {
-            throw new PixException(Code.INVALID_DESCRIPTION,
-                    "Description must have at most " + MAX_DESCRIPTION_LENGTH + " characters.");
-        }
-        if (text.codePoints().anyMatch(Character::isISOControl)) {
-            throw new PixException(Code.INVALID_DESCRIPTION, "Description cannot contain line breaks or control characters.");
-        }
-        return text;
     }
 
     public record RegisterKeyRequest(String key, PixKeyType type) {

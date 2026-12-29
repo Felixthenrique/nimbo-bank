@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component;
 
 /** Política de fundos fictícios: cada cadastro sorteia uma única vez o saldo em centavos. */
 @Component
-public final class SimulationFunds {
+final class SimulationFunds {
     public static final int MIN_INITIAL_CENTS = 50_000;
     public static final int MAX_INITIAL_CENTS = 3_000_000;
 

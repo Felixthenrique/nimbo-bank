@@ -315,7 +315,7 @@ class PixApiTest {
         pixWithKeyId(pair.payer, own, ownKeyId, 100)
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("SELF_TRANSFER"));
-        pix(pair.payer, pair.email, null, 100, "x".repeat(PixController.MAX_DESCRIPTION_LENGTH + 1))
+        pix(pair.payer, pair.email, null, 100, "x".repeat(PixDescription.MAX_DESCRIPTION_LENGTH + 1))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_DESCRIPTION"));
         pix(pair.payer, pair.email, null, 100, "linha\\nquebrada")
@@ -326,7 +326,7 @@ class PixApiTest {
         assertBalances(pair, 1_000, 0);
 
         // Descrição no limite exato é aceita.
-        pix(pair.payer, pair.email, null, 100, "y".repeat(PixController.MAX_DESCRIPTION_LENGTH))
+        pix(pair.payer, pair.email, null, 100, "y".repeat(PixDescription.MAX_DESCRIPTION_LENGTH))
                 .andExpect(status().isOk());
     }
 

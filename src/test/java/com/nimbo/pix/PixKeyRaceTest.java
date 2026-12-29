@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
-import com.nimbo.account.Account;
+import com.nimbo.account.AccountReference;
 import com.nimbo.account.AccountService;
 import com.nimbo.account.Transaction;
 import com.nimbo.pix.PixController.PixRecipient;
@@ -54,13 +54,13 @@ class PixKeyRaceTest {
     @Test
     void concurrentRemovalNeverSendsMoneyToAnotherHolder() throws Exception {
         // Contas gravadas no banco; o saldo inicial entra por um crédito, como no app.
-        Account payer = accountService.open("Pagador Teste");
-        Account bruna = accountService.open("Bruna Teste");
-        Account caio = accountService.open("Caio Teste");
-        accountService.deposit(payer.getAccountId(), 1_000_000);
-        pins.register(payer.getAccountId(), TestAuth.PIN.toCharArray(), TestAuth.PIN.toCharArray());
+        AccountReference payer = accountService.open("Pagador Teste");
+        AccountReference bruna = accountService.open("Bruna Teste");
+        AccountReference caio = accountService.open("Caio Teste");
+        accountService.deposit(payer.accountId(), 1_000_000);
+        pins.register(payer.accountId(), TestAuth.PIN.toCharArray(), TestAuth.PIN.toCharArray());
         String email = "corrida." + UUID.randomUUID().toString().substring(0, 8) + "@nimbo.test";
-        registry.register(bruna.getAccountId(), PixKeyType.EMAIL, email);
+        registry.register(bruna.accountId(), PixKeyType.EMAIL, email);
 
         AtomicBoolean running = new AtomicBoolean(true);
         CountDownLatch start = new CountDownLatch(1);
@@ -70,13 +70,13 @@ class PixKeyRaceTest {
         Future<Integer> swapper = pool.submit(() -> {
             start.await();
             int swaps = 0;
-            Account owner = bruna;
+            AccountReference owner = bruna;
             while (running.get()) {
-                for (PixKey key : registry.keysOf(owner.getAccountId())) {
-                    registry.remove(owner.getAccountId(), key.keyId());
+                for (PixKey key : registry.keysOf(owner.accountId())) {
+                    registry.remove(owner.accountId(), key.keyId());
                 }
                 owner = owner == bruna ? caio : bruna;
-                registry.register(owner.getAccountId(), PixKeyType.EMAIL, email);
+                registry.register(owner.accountId(), PixKeyType.EMAIL, email);
                 swaps++;
             }
             return swaps;
@@ -91,16 +91,16 @@ class PixKeyRaceTest {
                 for (int i = 0; i < 300; i++) {
                     PixRecipient recipient;
                     try {
-                        recipient = pix.lookup(payer.getAccountId(), email, null);
+                        recipient = pix.lookup(payer.accountId(), email, null);
                     } catch (PixException gone) {
                         continue; // Chave no intervalo entre remoção e recadastro.
                     }
                     try {
                         // Cada Pix pede sua própria autorização com o PIN de teste, como o app.
-                        String token = security.authorizeWithPin(payer.getAccountId(), new PinAuthorizationRequest(
+                        String token = security.authorizeWithPin(payer.accountId(), new PinAuthorizationRequest(
                                 TestAuth.PIN.toCharArray(), new Operation(Kind.PIX, 1, null, email, null,
                                         recipient.keyId(), null))).token();
-                        Transaction tx = pix.transfer(payer.getAccountId(), token, UUID.randomUUID().toString(), new PixTransferRequest(
+                        Transaction tx = pix.transfer(payer.accountId(), token, UUID.randomUUID().toString(), new PixTransferRequest(
                                 email, null, recipient.keyId(), 1, null));
                         assertThat(tx.counterpartyName()).isEqualTo(recipient.holderName());
                         confirmedCents.computeIfAbsent(recipient.holderName(), name -> new AtomicInteger())
@@ -129,17 +129,17 @@ class PixKeyRaceTest {
 
         int toBruna = sent(confirmedCents, bruna);
         int toCaio = sent(confirmedCents, caio);
-        assertThat(accountService.balance(bruna.getAccountId())).contains(toBruna);
-        assertThat(accountService.balance(caio.getAccountId())).contains(toCaio);
-        assertThat(accountService.balance(payer.getAccountId())).contains(1_000_000 - toBruna - toCaio);
+        assertThat(accountService.balance(bruna.accountId())).contains(toBruna);
+        assertThat(accountService.balance(caio.accountId())).contains(toCaio);
+        assertThat(accountService.balance(payer.accountId())).contains(1_000_000 - toBruna - toCaio);
         // Recusas não deixam rastro: o extrato de quem paga tem só o crédito inicial e os Pix aceitos.
-        assertThat(accountService.statement(payer.getAccountId()).transactions()).hasSize(1 + toBruna + toCaio);
-        assertThat(accountService.statement(bruna.getAccountId()).transactions()).hasSize(toBruna);
-        assertThat(accountService.statement(caio.getAccountId()).transactions()).hasSize(toCaio);
+        assertThat(accountService.statement(payer.accountId()).transactions()).hasSize(1 + toBruna + toCaio);
+        assertThat(accountService.statement(bruna.accountId()).transactions()).hasSize(toBruna);
+        assertThat(accountService.statement(caio.accountId()).transactions()).hasSize(toCaio);
     }
 
-    private static int sent(Map<String, AtomicInteger> confirmed, Account holder) {
-        AtomicInteger cents = confirmed.get(holder.getHolderName());
+    private static int sent(Map<String, AtomicInteger> confirmed, AccountReference holder) {
+        AtomicInteger cents = confirmed.get(holder.holderName());
         return cents == null ? 0 : cents.get();
     }
 }

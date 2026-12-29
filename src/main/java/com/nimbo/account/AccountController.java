@@ -34,15 +34,13 @@ import com.nimbo.security.MovementIntent;
  */
 @RestController
 public class AccountController {
-    private final AccountRepository accountRepository;
     private final AccountService accountService;
     private final MovementAuthorizations authorizations;
     private final MovementIdempotency idempotency;
     private final SimulationFunds funds;
 
-    public AccountController(AccountRepository accountRepository, AccountService accountService,
+    public AccountController(AccountService accountService,
                              MovementAuthorizations authorizations, MovementIdempotency idempotency, SimulationFunds funds) {
-        this.accountRepository = accountRepository;
         this.accountService = accountService;
         this.authorizations = authorizations;
         this.idempotency = idempotency;
@@ -147,9 +145,7 @@ public class AccountController {
     }
 
     private void requireExists(UUID accountId) {
-        if (!accountRepository.existsById(accountId)) {
-            throw new AccountNotFoundException(accountId);
-        }
+        accountService.requireExisting(accountId);
     }
 
     private static int requireAmount(Integer amountCents) {

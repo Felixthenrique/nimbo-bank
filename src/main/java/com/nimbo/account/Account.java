@@ -29,7 +29,7 @@ import jakarta.persistence.Transient;
  */
 @Entity
 @Table(name = "accounts")
-public class Account {
+class Account {
 
     @Id
     @Column(name = "account_id")

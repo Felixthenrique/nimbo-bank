@@ -3,7 +3,7 @@ package com.nimbo.security;
 import java.util.UUID;
 
 import com.nimbo.account.InvalidAmountException;
-import com.nimbo.pix.PixController;
+import com.nimbo.pix.PixDescription;
 import com.nimbo.pix.PixException;
 import com.nimbo.pix.PixKeyType;
 import com.nimbo.pix.PixKeys;
@@ -50,7 +50,7 @@ public record MovementIntent(
             throw new PixException(PixException.Code.PIX_KEY_ID_REQUIRED,
                     "keyId is required. Look up the recipient first and send the keyId it returned.");
         }
-        String cleanDescription = PixController.cleanDescription(description);
+        String cleanDescription = PixDescription.normalize(description);
         PixKeys.ParsedKey key = PixKeys.parse(rawKey, type);
         return new MovementIntent(source, Kind.PIX, amount, null, key.type(), key.value(), keyId, cleanDescription);
     }

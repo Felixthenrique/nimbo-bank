@@ -8,9 +8,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import com.nimbo.account.Account;
+import com.nimbo.account.AccountReference;
 import com.nimbo.account.AccountService;
-import com.nimbo.account.SimulationFunds;
 import com.nimbo.auth.LoginException.Code;
 
 /**
@@ -21,16 +20,14 @@ import com.nimbo.auth.LoginException.Code;
 public class RegistrationService {
 
     private final AccountService accounts;
-    private final SimulationFunds funds;
     private final UserLoginRepository logins;
     private final PasswordEncoder passwordEncoder;
     private final Clock clock;
     private final TransactionTemplate transaction;
 
     public RegistrationService(AccountService accounts, UserLoginRepository logins, PasswordEncoder passwordEncoder,
-                               Clock clock, PlatformTransactionManager transactionManager, SimulationFunds funds) {
+                               Clock clock, PlatformTransactionManager transactionManager) {
         this.accounts = accounts;
-        this.funds = funds;
         this.logins = logins;
         this.passwordEncoder = passwordEncoder;
         this.clock = clock;
@@ -55,9 +52,9 @@ public class RegistrationService {
                 if (logins.existsByEmail(email)) {
                     throw taken();
                 }
-                Account account = accounts.openRegistered(name, funds.initialBalanceCents());
+                AccountReference account = accounts.openRegistered(name);
                 // saveAndFlush: a restrição de e-mail único do banco é conferida ainda nesta transação.
-                return logins.saveAndFlush(new UserLogin(account.getAccountId(), email, hash, clock.instant()));
+                return logins.saveAndFlush(new UserLogin(account.accountId(), email, hash, clock.instant()));
             });
         } catch (DataIntegrityViolationException race) {
             // Outro cadastro com o mesmo e-mail chegou antes; a transação inteira (conta inclusive) foi desfeita.

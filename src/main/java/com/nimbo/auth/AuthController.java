@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.nimbo.account.AccountRepository;
+import com.nimbo.account.AccountService;
 import com.nimbo.auth.LoginException.Code;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -45,13 +45,13 @@ public class AuthController {
     private final LoginThrottle throttle;
     private final SessionAuthenticationStrategy sessionStrategy;
     private final SecurityContextRepository contexts;
-    private final AccountRepository accounts;
+    private final AccountService accounts;
     private final AuthProperties properties;
     private final SecurityContextHolderStrategy holder = SecurityContextHolder.getContextHolderStrategy();
 
     public AuthController(AuthenticationManager authenticationManager, RegistrationService registration,
                           LoginThrottle throttle, SessionAuthenticationStrategy sessionStrategy,
-                          SecurityContextRepository contexts, AccountRepository accounts, AuthProperties properties) {
+                          SecurityContextRepository contexts, AccountService accounts, AuthProperties properties) {
         this.authenticationManager = authenticationManager;
         this.registration = registration;
         this.throttle = throttle;
@@ -129,7 +129,7 @@ public class AuthController {
     }
 
     private SessionUser describe(NimboUser user) {
-        return new SessionUser(user.accountId(), user.email(), accounts.require(user.accountId()).getHolderName());
+        return new SessionUser(user.accountId(), user.email(), accounts.holderName(user.accountId()));
     }
 
     private static LoginException invalidCredentials() {

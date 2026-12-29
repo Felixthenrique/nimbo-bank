@@ -42,7 +42,7 @@ class PinPersistenceTest {
     JdbcTemplate jdbc;
 
     private UUID newAccount() {
-        return accounts.open("Conta Teste").getAccountId();
+        return accounts.open("Conta Teste").accountId();
     }
 
     private Map<String, Object> row(UUID accountId) {

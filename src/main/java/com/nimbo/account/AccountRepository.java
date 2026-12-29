@@ -10,7 +10,7 @@ import org.springframework.data.repository.query.Param;
 
 import jakarta.persistence.LockModeType;
 
-public interface AccountRepository extends JpaRepository<Account, UUID> {
+interface AccountRepository extends JpaRepository<Account, UUID> {
 
     /**
      * Carrega a conta com {@code SELECT ... FOR UPDATE}: outras transações que queiram travar a mesma

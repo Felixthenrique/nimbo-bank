@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -21,27 +22,56 @@ public class AccountService {
 
     private final AccountRepository accounts;
     private final LedgerEntryRepository ledger;
+    private final SimulationFunds funds;
 
-    public AccountService(AccountRepository accounts, LedgerEntryRepository ledger) {
+    public AccountService(AccountRepository accounts, LedgerEntryRepository ledger, SimulationFunds funds) {
         this.accounts = accounts;
         this.ledger = ledger;
+        this.funds = funds;
     }
 
     /** Abre destinatários fictícios sem login, com saldo zero. */
     @Transactional
-    public Account open(String holderName) {
-        return accounts.save(new Account(0, holderName));
+    public AccountReference open(String holderName) {
+        return reference(accounts.save(new Account(0, holderName)));
     }
 
     /** Abre a conta de um usuário e registra o saldo inicial no próprio extrato, atomicamente. */
     @Transactional
-    public Account openRegistered(String holderName, int initialCents) {
+    public AccountReference openRegistered(String holderName) {
+        int initialCents = funds.initialBalanceCents();
         Account account = accounts.saveAndFlush(new Account(0, holderName));
         if (initialCents > 0) {
             Transaction initial = account.creditInitialBalance(initialCents);
             ledger.saveAndFlush(new LedgerEntry(account.getAccountId(), null, initial));
         }
-        return account;
+        return reference(account);
+    }
+
+    private static AccountReference reference(Account account) {
+        return new AccountReference(account.getAccountId(), account.getHolderName());
+    }
+
+    /** Confere a existência sem entregar acesso à entidade ou ao repositório. */
+    @Transactional(readOnly = true)
+    public void requireExisting(UUID accountId) {
+        if (!accounts.existsById(accountId)) {
+            throw new AccountNotFoundException(accountId);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public String holderName(UUID accountId) {
+        return accounts.require(accountId).getHolderName();
+    }
+
+    /**
+     * Serializa alterações relacionadas à conta, como o limite de chaves Pix. A trava precisa
+     * participar da transação do chamador; não pode ser liberada antes da alteração.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockForRelatedChanges(UUID accountId) {
+        accounts.requireForUpdate(accountId);
     }
 
     @Transactional(readOnly = true)

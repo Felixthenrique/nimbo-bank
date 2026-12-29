@@ -23,6 +23,22 @@ Each account receives a unique `UUID` when it is created and keeps its balance i
 - **Concurrency.** Before applying the rules, the service locks the involved account rows with `SELECT … FOR UPDATE`, always in the same order (lower account id first), so opposite transfers cannot deadlock and no update is lost, even across several app instances. The statement is ordered by an identity column written while the row lock is held, so it is always in balance order.
 - **`AccountController`** validates input, checks the accounts exist and spends the confirmation token; **`ApiExceptionHandler`** turns failures into HTTP errors.
 
+### Backend module boundaries
+
+Nimbo runs as one Spring Boot application with a shared PostgreSQL database. It is organized by business capability rather than independent deployments.
+
+| Package | Responsibility |
+| --- | --- |
+| `account` | Account lifecycle, balance, ledger, transfers and idempotency |
+| `pix` | Pix key registration, recipient lookup and payment flow |
+| `auth` | Registration, sign-in and session ownership |
+| `security` | PIN, WebAuthn and movement authorization |
+| `web` | HTTP error translation shared by the modules |
+
+Other modules use the operations exposed by `AccountService`. They do not access the internal JPA account entity or repository directly. Account creation returns an immutable `AccountReference` (ID and holder name); the opening balance policy stays inside the account module. Pix key changes take the existing account lock inside the caller's transaction, and Pix description normalization is shared by authorization and execution without calling an HTTP controller.
+
+This keeps local database transactions and avoids introducing distributed communication for a simulator. Shared domain contracts and in-process service calls are intentional; the package boundaries are not separate deployments.
+
 ## Running
 
 Requires Java 21, Maven and a local PostgreSQL 16.

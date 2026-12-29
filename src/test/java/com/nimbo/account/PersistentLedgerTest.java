@@ -42,7 +42,7 @@ class PersistentLedgerTest {
     TransactionTemplate transaction;
 
     private UUID accountWith(int cents) {
-        UUID id = service.open("Conta Teste").getAccountId();
+        UUID id = service.open("Conta Teste").accountId();
         if (cents > 0) {
             service.deposit(id, cents);
         }

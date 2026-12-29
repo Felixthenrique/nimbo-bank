@@ -1,4 +1,4 @@
-package com.nimbo.account;
+package com.nimbo.web;
 
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -12,6 +12,10 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import com.nimbo.account.AccountNotFoundException;
+import com.nimbo.account.InvalidAmountException;
+import com.nimbo.account.MovementIdempotency;
+import com.nimbo.account.OperationRejectedException;
 import com.nimbo.auth.LoginException;
 import com.nimbo.pix.PixException;
 import com.nimbo.security.AuthException;

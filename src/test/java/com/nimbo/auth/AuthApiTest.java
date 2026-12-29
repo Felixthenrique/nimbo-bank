@@ -476,7 +476,7 @@ class AuthApiTest {
     @Test
     void accountsWithoutLoginCannotBeReadOrClaimedByKnowingTheirId() throws Exception {
         // Conta como as de antes da V2 (sem login), criada direto pelo serviço.
-        UUID legacy = accountService.open("Conta Antiga").getAccountId();
+        UUID legacy = accountService.open("Conta Antiga").accountId();
         accountService.deposit(legacy, 777);
         TestUsers.Owner someone = TestUsers.register(mvc);
 

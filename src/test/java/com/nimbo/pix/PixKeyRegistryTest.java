@@ -44,7 +44,7 @@ class PixKeyRegistryTest {
     TransactionTemplate transaction;
 
     private UUID newAccount() {
-        return accounts.open("Titular Teste").getAccountId();
+        return accounts.open("Titular Teste").accountId();
     }
 
     @Test
