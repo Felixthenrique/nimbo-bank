@@ -100,7 +100,7 @@ export function Security({ accountId, onBack }: { accountId: string; onBack: () 
             />
           </section>
           <p className="hint center">
-            Demonstração local, sem login: o PIN é verificado pelo servidor de teste e some quando ele reinicia.
+            PIN de teste verificado pelo servidor. Nunca use uma senha real.
           </p>
         </>
       )}

@@ -33,19 +33,12 @@ describe('Área Pix', () => {
     const labels = within(nav)
       .getAllByRole('button')
       .map((b) => b.textContent);
-    expect(labels).toEqual(['Ler QR Code', 'Pix Copia e Cola', 'Minhas chaves', 'Gerar QR Code']);
-    // Quebra de linha intencional, sem mudar o nome lido pelo leitor de tela.
-    const lines = within(nav)
-      .getAllByRole('button')
-      .map((b) => [...b.querySelectorAll('.action__line')].map((l) => l.textContent));
-    expect(lines).toEqual([
-      ['Ler', 'QR Code'],
-      ['Pix', 'Copia e Cola'],
-      ['Minhas', 'chaves'],
-      ['Gerar', 'QR Code'],
-    ]);
+    expect(labels).toEqual(['Ler QR Code', 'Pix Copia e Cola', 'Gerar QR Code', 'Minhas chaves']);
+    expect(within(nav).getByRole('heading', { name: 'Enviar' })).toBeTruthy();
+    expect(within(nav).getByRole('heading', { name: 'Receber' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Nova transferência' }).compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     for (const label of labels) fireEvent.click(within(nav).getByRole('button', { name: label! }));
-    expect(onOpen.mock.calls.map(([t]) => t)).toEqual(['scan', 'paste', 'keys', 'receive']);
+    expect(onOpen.mock.calls.map(([t]) => t)).toEqual(['scan', 'paste', 'receive', 'keys']);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -71,14 +64,13 @@ describe('Área Pix', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('mostra o saldo respeitando a preferência de ocultar', () => {
-    render(<PixHub accountId={ME} balanceCents={5000} onBack={vi.fn()} onOpen={vi.fn()} onPickContact={vi.fn()} onNewTransfer={vi.fn()} />);
-    expect(screen.getByText('R$ 50,00')).toBeTruthy();
+  it('não mostra o saldo na área Pix em nenhuma preferência de visibilidade', () => {
+    setupHub();
+    expect(screen.queryByText(/Saldo disponível/)).toBeNull();
     cleanup();
     localStorage.setItem('nimbo.hideBalance', '1');
-    render(<PixHub accountId={ME} balanceCents={5000} onBack={vi.fn()} onOpen={vi.fn()} onPickContact={vi.fn()} onNewTransfer={vi.fn()} />);
-    expect(screen.queryByText('R$ 50,00')).toBeNull();
-    expect(screen.getByLabelText('Saldo oculto')).toBeTruthy();
+    setupHub();
+    expect(screen.queryByText(/Saldo disponível/)).toBeNull();
   });
 
   it('recupera o Pix pendente registrado neste navegador sem enviar outro Pix', async () => {
@@ -113,7 +105,7 @@ describe('Área Pix', () => {
     expect(screen.queryByText('Pix pendentes de confirmação')).toBeNull();
   });
 
-  it('sem sugestões, explica como criar um destinatário; Nova transferência fica na base', () => {
+  it('sem sugestões, explica como criar um destinatário; Nova transferência é a ação principal', () => {
     const { onNewTransfer, onBack } = setupHub();
     expect(screen.getByText(/Ainda não há destinatários de exemplo/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Nova transferência' }));

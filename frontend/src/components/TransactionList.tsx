@@ -10,7 +10,7 @@ function Row({ t, onSelect }: { t: Transaction; onSelect?: (t: Transaction) => v
   const content = (
     <>
       <span className={`tx__icon ${credit ? 'tx__icon--in' : ''}`}>
-        <Icon name={t.type.startsWith('TRANSFER') ? 'transfer' : credit ? 'deposit' : 'withdraw'} size={18} />
+        <Icon name={t.type.startsWith('TRANSFER') ? 'pix' : credit ? 'deposit' : 'withdraw'} size={18} />
       </span>
       <span className="tx__main">
         <span className="tx__title">{transactionLabel(t)}</span>
@@ -24,7 +24,6 @@ function Row({ t, onSelect }: { t: Transaction; onSelect?: (t: Transaction) => v
         <span className={`tx__amount ${credit ? 'tx__amount--in' : ''}`}>
           {credit ? '+' : '−'} {formatBRL(t.amountCents)}
         </span>
-        <span className="tx__meta">Saldo {formatBRL(t.balanceAfterCents)}</span>
       </span>
     </>
   );

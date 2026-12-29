@@ -2,7 +2,7 @@ import { MAX_CENTS, formatBRL } from './money';
 import type { PixKeyType } from './pix';
 import { rememberPendingPix, forgetPendingPix, pendingPixRecord } from './pendingPix';
 
-export type TransactionType = 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER_OUT' | 'TRANSFER_IN';
+export type TransactionType = 'INITIAL_BALANCE' | 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER_OUT' | 'TRANSFER_IN';
 
 export interface Transaction {
   transactionId: string;

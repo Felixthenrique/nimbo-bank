@@ -37,17 +37,14 @@ export function PinSetup({ accountId, onDone }: { accountId: string; onDone: (st
 
   return (
     <form className="stack" onSubmit={submit} noValidate>
-      <p className="alert alert--info">
-        Crie um PIN fictício de 6 dígitos só para este simulador. Não use a senha do seu banco, do celular nem
-        qualquer senha real.
-      </p>
+      <p className="hint">Evite sequências e números repetidos.</p>
       <PinInput label="Novo PIN de movimentação" value={pin} onChange={setPin} disabled={busy} />
       <PinInput label="Repita o PIN" value={confirmation} onChange={setConfirmation} error={error} disabled={busy} />
       <button className="btn btn--primary" type="submit" disabled={busy} aria-busy={busy}>
         {busy ? 'Cadastrando…' : 'Cadastrar PIN'}
       </button>
       <p className="hint">
-        Sem login, não existe recuperação: guarde o PIN de teste. Para trocar, é preciso informar o PIN atual.
+        Não use a senha do seu banco ou celular. Para trocar o PIN, informe o atual.
       </p>
     </form>
   );

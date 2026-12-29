@@ -93,6 +93,7 @@ jobs:
             --nimbo.auth.bcrypt-strength=4 \
             --nimbo.auth.max-registrations-per-client=100000 \
             --nimbo.auth.max-failed-logins-per-client=100000 \
+            --nimbo.simulation.test-fixtures=true \
             --nimbo.security.pin-iterations=1000 > "$RUNNER_TEMP/nimbo-api.log" 2>&1 &
           api_pid=$!
           (

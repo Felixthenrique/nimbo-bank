@@ -38,13 +38,15 @@ public class AccountController {
     private final AccountService accountService;
     private final MovementAuthorizations authorizations;
     private final MovementIdempotency idempotency;
+    private final SimulationFunds funds;
 
     public AccountController(AccountRepository accountRepository, AccountService accountService,
-                             MovementAuthorizations authorizations, MovementIdempotency idempotency) {
+                             MovementAuthorizations authorizations, MovementIdempotency idempotency, SimulationFunds funds) {
         this.accountRepository = accountRepository;
         this.accountService = accountService;
         this.authorizations = authorizations;
         this.idempotency = idempotency;
+        this.funds = funds;
     }
 
     /**
@@ -70,6 +72,12 @@ public class AccountController {
     public Transaction deposit(@PathVariable("accountId") UUID accountId,
                                @RequestHeader(value = MovementIdempotency.HEADER, required = false) String key,
                                @RequestBody DepositRequest request) {
+        // A interface não oferece mais créditos manuais, e a API também os recusa.
+        // Apenas a suíte de integração, num banco _test, pode preparar cenários determinísticos.
+        if (!funds.allowsManualCredit()) {
+            throw new OperationRejectedException(OperationRejectedException.Reason.TEST_CREDIT_DISABLED,
+                    "Manual test credit is disabled. The initial balance is assigned at registration.");
+        }
         if (request.amountCents() == null) {
             // Mantém a ordem antiga dos erros: conta inexistente (404) vem antes de valor ausente (400).
             requireExists(accountId);

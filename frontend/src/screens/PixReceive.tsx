@@ -43,6 +43,7 @@ export function PixReceive({ accountId, onBack, makeImage = qrDataUrl }: Props) 
   const [generating, setGenerating] = useState(false);
   const [generated, setGenerated] = useState<Generated | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
   const inFlight = useRef(false);
   // Muda a cada edição; um resultado pedido antes da edição é descartado.
   const version = useRef(0);
@@ -53,6 +54,7 @@ export function PixReceive({ accountId, onBack, makeImage = qrDataUrl }: Props) 
     setGenerated(null);
     setAmountError(null);
     setCopied(false);
+    setCopyError(false);
   }
 
   async function generate(event: FormEvent) {
@@ -90,10 +92,11 @@ export function PixReceive({ accountId, onBack, makeImage = qrDataUrl }: Props) 
     if (!generated) return;
     try {
       await navigator.clipboard.writeText(generated.text);
+      setCopyError(false);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      /* sem permissão: o código continua visível para copiar à mão */
+      setCopyError(true);
     }
   }
 
@@ -101,7 +104,7 @@ export function PixReceive({ accountId, onBack, makeImage = qrDataUrl }: Props) 
     <main className="screen">
       <TopBar title="Gerar QR Code" onBack={onBack} />
 
-      <form className="stack" onSubmit={generate} noValidate>
+      <form className="stack" onSubmit={generate} noValidate hidden={!!generated}>
         <p className="hint">
           O valor cai na sua conta de teste. Se ela ainda não tiver chave Pix, o Nimbo cria uma chave aleatória fictícia.
         </p>
@@ -146,26 +149,16 @@ export function PixReceive({ accountId, onBack, makeImage = qrDataUrl }: Props) 
 
       {generated && (
         <section className="card qr-result" aria-label="QR Code gerado">
+          <h2>QR Code gerado</h2>
+          <strong className="receipt-amount">{generated.amountCents === null ? 'Valor livre' : formatBRL(generated.amountCents)}</strong>
+          {generated.amountCents === null && <p className="hint">Quem paga escolhe o valor</p>}
           {generated.image ? (
             <img className="qr-result__image" src={generated.image} alt="QR Code Pix do Nimbo" width={240} height={240} />
           ) : (
             <p className="hint">Não foi possível desenhar a imagem. Use o código em texto abaixo.</p>
           )}
-          <dl className="details">
-            <div>
-              <dt>Valor</dt>
-              <dd>{generated.amountCents === null ? 'Livre' : formatBRL(generated.amountCents)}</dd>
-            </div>
-            <div>
-              <dt>{keyTypeLabel[generated.key.type]}</dt>
-              <dd className="mono">{formatPixKey(generated.key.type, generated.key.value)}</dd>
-            </div>
-          </dl>
-          <code className="code-box" aria-label="Código Pix Copia e Cola">
-            {generated.text}
-          </code>
           <div className="qr-result__actions">
-            <button className="btn btn--secondary" onClick={copy}>
+            <button className="btn btn--primary" onClick={copy}>
               <Icon name={copied ? 'check' : 'copy'} size={20} />
               {copied ? 'Código copiado' : 'Copiar código'}
             </button>
@@ -176,7 +169,19 @@ export function PixReceive({ accountId, onBack, makeImage = qrDataUrl }: Props) 
               </a>
             )}
           </div>
-          <p className="hint">Só o Nimbo lê este código. Ele deixa de valer se a chave for removida ou recadastrada.</p>
+          <button className="btn btn--text" onClick={() => edit(() => {})}>Editar valor</button>
+          {copyError && <p role="status" className="hint">Não foi possível copiar automaticamente. Abra os detalhes e copie o código.</p>}
+          <details className="technical-details" open={copyError || undefined}>
+            <summary>Ver detalhes</summary>
+            <dl className="details"><div>
+              <dt>{keyTypeLabel[generated.key.type]}</dt>
+              <dd className="mono">{formatPixKey(generated.key.type, generated.key.value)}</dd>
+            </div></dl>
+            {generated.image && <code className="code-box" aria-label="Código Pix Copia e Cola">{generated.text}</code>}
+          </details>
+          {!generated.image && <code className="code-box" aria-label="Código Pix Copia e Cola">{generated.text}</code>}
+
+          <p className="hint">Funciona apenas no Nimbo. O código deixa de valer se a chave for removida.</p>
         </section>
       )}
     </main>

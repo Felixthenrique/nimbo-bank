@@ -82,6 +82,16 @@ public class Account {
         return balanceCents;
     }
 
+    /** Lançamento de abertura, chamado apenas enquanto a conta nova ainda está na transação de cadastro. */
+    synchronized Transaction creditInitialBalance(int amountCents) {
+        requirePositive(amountCents);
+        if (balanceCents != 0 || !history.isEmpty()) {
+            throw new IllegalStateException("Initial balance can only be credited to a new empty account.");
+        }
+        ensureCanCredit(amountCents);
+        return apply(TransactionType.INITIAL_BALANCE, amountCents, null, TransferNote.NONE, UUID.randomUUID(), now());
+    }
+
     public synchronized Transaction deposit(int amountCents) {
         requirePositive(amountCents);
         ensureCanCredit(amountCents);
@@ -176,7 +186,8 @@ public class Account {
 
     private Transaction apply(TransactionType type, int amountCents, Account counterparty, TransferNote note,
                               UUID transactionId, Instant timestamp) {
-        boolean credit = type == TransactionType.DEPOSIT || type == TransactionType.TRANSFER_IN;
+        boolean credit = type == TransactionType.INITIAL_BALANCE || type == TransactionType.DEPOSIT
+                || type == TransactionType.TRANSFER_IN;
         balanceCents = credit ? balanceCents + amountCents : balanceCents - amountCents;
         // No Pix, a outra parte é identificada pelo nome e pela chave; o ID da conta continua interno.
         boolean showAccountId = counterparty != null && note.pixKey() == null;

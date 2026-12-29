@@ -10,24 +10,27 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.nimbo.account.Account;
 import com.nimbo.account.AccountService;
+import com.nimbo.account.SimulationFunds;
 import com.nimbo.auth.LoginException.Code;
 
 /**
- * Cadastro: cria a conta (saldo zero) e o login dono dela na mesma transação. Se o e-mail já
+ * Cadastro: cria a conta, o lançamento de abertura e o login dono dela na mesma transação. Se o e-mail já
  * existir, inclusive numa corrida entre dois cadastros iguais, nada fica gravado.
  */
 @Service
 public class RegistrationService {
 
     private final AccountService accounts;
+    private final SimulationFunds funds;
     private final UserLoginRepository logins;
     private final PasswordEncoder passwordEncoder;
     private final Clock clock;
     private final TransactionTemplate transaction;
 
     public RegistrationService(AccountService accounts, UserLoginRepository logins, PasswordEncoder passwordEncoder,
-                               Clock clock, PlatformTransactionManager transactionManager) {
+                               Clock clock, PlatformTransactionManager transactionManager, SimulationFunds funds) {
         this.accounts = accounts;
+        this.funds = funds;
         this.logins = logins;
         this.passwordEncoder = passwordEncoder;
         this.clock = clock;
@@ -52,7 +55,7 @@ public class RegistrationService {
                 if (logins.existsByEmail(email)) {
                     throw taken();
                 }
-                Account account = accounts.open(name);
+                Account account = accounts.openRegistered(name, funds.initialBalanceCents());
                 // saveAndFlush: a restrição de e-mail único do banco é conferida ainda nesta transação.
                 return logins.saveAndFlush(new UserLogin(account.getAccountId(), email, hash, clock.instant()));
             });

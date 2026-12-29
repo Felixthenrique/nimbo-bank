@@ -2,11 +2,16 @@ import {
   ArrowDownToLine, ArrowUpToLine, ArrowLeftRight, ReceiptText, ChevronLeft,
   RefreshCw, Copy, Plus, Check, KeyRound, Trash2, Search, Shuffle, Mail,
   IdCard, Smartphone, Eye, EyeOff, QrCode, ScanQrCode, ClipboardPaste, CreditCard,
-  Cloud, House, LayoutGrid, Pencil, ShieldCheck, LogOut, CircleX, HandCoins, Camera, CameraOff, ImageUp, Download, Send, ChevronRight,
+  Cloud, House, LayoutGrid, Pencil, ShieldCheck, LogOut, CircleX, HandCoins, Banknote, Share2, CalendarDays, LockKeyhole, UserRound, Camera, CameraOff, ImageUp, Download, Send, ChevronRight,
 } from 'lucide-react';
 
 const icons = {
-  deposit: ArrowDownToLine,
+  deposit: Banknote,
+  receive: ArrowDownToLine,
+  share: Share2,
+  calendar: CalendarDays,
+  lock: LockKeyhole,
+  user: UserRound,
   withdraw: ArrowUpToLine,
   transfer: ArrowLeftRight,
   statement: ReceiptText,

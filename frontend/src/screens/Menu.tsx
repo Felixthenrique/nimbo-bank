@@ -1,17 +1,18 @@
 import { Icon, type IconName } from '../components/Icon';
 import { TopBar } from '../components/TopBar';
+import { BrandBar } from '../components/BrandBar';
 import type { View } from '../App';
 
-type Destination = 'keys' | 'receive' | 'deposit';
+type Destination = 'keys' | 'receive';
 const items: { target: Destination; label: string; description: string; icon: IconName }[] = [
   { target: 'keys', label: 'Minhas chaves', description: 'Cadastre e gerencie suas chaves Pix.', icon: 'key' },
   { target: 'receive', label: 'Receber com QR Code', description: 'Gere um código Pix de teste.', icon: 'qr' },
-  { target: 'deposit', label: 'Crédito de teste', description: 'Adicione saldo fictício à conta.', icon: 'deposit' },
 ];
 
-export function Menu({ onBack, onOpen }: { onBack: () => void; onOpen: (view: View) => void }) {
+export function Menu({ onBack, onOpen, accountId, onProfile }: { onBack: () => void; onOpen: (view: View) => void; accountId?: string; onProfile?: () => void }) {
   return (
     <main className="screen menu-screen">
+      {accountId && onProfile && <BrandBar accountId={accountId} onProfile={onProfile} />}
       <TopBar title="Menu" onBack={onBack} />
       <section className="card menu-options" aria-label="Serviços da conta">
         <h2>Minha conta</h2>

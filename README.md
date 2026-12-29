@@ -9,7 +9,7 @@ All accounts, balances and Pix payments are simulated. No real money or banking 
 ## Features
 
 - Account registration, sign-in and profile management.
-- Balance, test deposits and transfers between simulated accounts.
+- Random simulated opening balance and transfers between accounts.
 - Pix keys, QR codes, Copy and Paste, and recovery of unconfirmed payments.
 - Transaction history with date and text filters and reopenable receipts.
 - Movement PIN, device confirmation with WebAuthn and transaction receipts.
@@ -54,7 +54,7 @@ Open [http://localhost:5173](http://localhost:5173) and create a test account.
 
 ## Tests
 
-The project has **621 automated tests**: 292 backend, 319 frontend and 10 full-stack integration tests. GitHub Actions runs the suites and the production build against an isolated PostgreSQL database.
+GitHub Actions runs backend, frontend and full-stack integration tests and the production build against an isolated PostgreSQL database.
 
 [View CI runs](https://github.com/Felixthenrique/nimbo-bank/actions/workflows/ci.yml) · [Local test instructions](docs/TECHNICAL.md#tests)
 

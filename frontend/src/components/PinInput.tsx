@@ -24,6 +24,7 @@ export function PinInput({
       <label className="field__label" htmlFor={id}>
         {label}
       </label>
+      <div className={`pin-entry${error ? ' is-invalid' : ''}${disabled ? ' is-disabled' : ''}`}>
       <input
         id={id}
         className={`input pin-input ${error ? 'is-invalid' : ''}`}
@@ -47,6 +48,7 @@ export function PinInput({
           <i key={i} className={i < value.length ? 'is-filled' : undefined} aria-hidden="true" />
         ))}
       </span>
+      </div>
       {error && (
         <span id={`${id}-error`} className="field__error" role="alert">
           {error}

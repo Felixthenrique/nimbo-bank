@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Statement } from '../api';
 import { Home } from './Home';
@@ -45,20 +45,20 @@ afterEach(() => {
 });
 
 describe('Home', () => {
-  it('saúda o titular e mostra Pix, Transferir, Crédito de teste e Extrato, sem saque', () => {
+  it('saúda o titular e mostra Pix, Transferir e Receber, sem crédito manual', () => {
     const { onNavigate } = setup();
     expect(screen.getByRole('heading', { name: 'Olá, Lia' })).toBeTruthy();
-    expect(screen.getByText('Lia Cirro · conta de teste')).toBeTruthy();
+    expect(screen.getByText('Conta de teste')).toBeTruthy();
 
     const actions = screen.getByRole('navigation', { name: 'Operações' });
     const labels = within(actions)
       .getAllByRole('button')
       .map((b) => b.textContent);
-    expect(labels).toEqual(['Pix', 'Transferir', 'Crédito de teste', 'Extrato']);
+    expect(labels).toEqual(['Pix', 'Transferir', 'Receber']);
     expect(actions.textContent).not.toMatch(/Sacar|Saque/);
 
     for (const label of labels) fireEvent.click(within(actions).getByRole('button', { name: label! }));
-    expect(onNavigate.mock.calls.map(([t]) => t)).toEqual(['pix', 'transfer', 'deposit', 'statement']);
+    expect(onNavigate.mock.calls.map(([t]) => t)).toEqual(['pix', 'transfer', 'receive']);
     // Navegar não faz nenhuma operação: a Home não chama a API sozinha.
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -81,9 +81,7 @@ describe('Home', () => {
     expect(localStorage.getItem('nimbo.hideBalance')).toBeNull();
   });
 
-  it('atualiza sem esconder o saldo atual e copia o ID completo', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  it('atualiza sem esconder o saldo atual e deixa o ID apenas no perfil', () => {
     const { onRefresh, rerender, ...props } = setup();
     expect(screen.getByText('13:45')).toBeTruthy();
 
@@ -93,11 +91,10 @@ describe('Home', () => {
     expect(screen.getByText('R$ 1.234,56')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Atualizar saldo' }) as HTMLButtonElement).disabled).toBe(true);
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: `Copiar ID da conta ${ID}` }));
-    });
-    expect(writeText).toHaveBeenCalledWith(ID);
-    expect(screen.getByText('ID copiado')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Copiar ID/ })).toBeNull();
+    expect(document.body.textContent).not.toContain(ID);
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir perfil' }));
+    expect(props.onProfile).toHaveBeenCalledOnce();
   });
 
   it('mostra Cartão de crédito, Nimbo Reserva e Empréstimo apenas como Em breve, sem ação', () => {
@@ -112,12 +109,12 @@ describe('Home', () => {
     expect(section.textContent).not.toMatch(/R\$|limite disponível|contratar agora/i);
   });
 
-  it('sem movimentações, mostra o mascote e um atalho para crédito de teste', () => {
+  it('sem movimentações, mostra o mascote e um atalho para receber Pix', () => {
     const { onNavigate } = setup({ statement: statement(0) });
     const recent = screen.getByRole('region', { name: 'Últimas movimentações' });
     expect(recent.querySelector('.mascot--calm')).toBeTruthy();
-    fireEvent.click(within(recent).getByRole('button', { name: 'Adicionar crédito de teste' }));
-    expect(onNavigate).toHaveBeenCalledWith('deposit');
+    fireEvent.click(within(recent).getByRole('button', { name: 'Receber Pix' }));
+    expect(onNavigate).toHaveBeenCalledWith('receive');
   });
 
   it('lista as quatro movimentações mais recentes', () => {
@@ -134,6 +131,28 @@ describe('Home', () => {
     expect(within(recent).getAllByRole('listitem')).toHaveLength(4);
     expect(within(recent).queryByText('+ R$ 1,00')).toBeNull();
     expect(within(recent).getByText('+ R$ 5,00')).toBeTruthy();
+  });
+
+  it('mostra o saldo inicial como entrada de abertura, sem criar ação de crédito manual', () => {
+    setup({ statement: statement(50000, [{ transactionId: 'initial', type: 'INITIAL_BALANCE', amountCents: 50000,
+      balanceAfterCents: 50000, counterpartyAccountId: null, timestamp: '2026-12-28T21:00:00Z' }]) });
+    expect(screen.getByText('Saldo inicial')).toBeTruthy();
+    expect(screen.getByText('+ R$ 500,00')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Crédito de teste' })).toBeNull();
+  });
+
+  it('oculta apenas o saldo da conta, mantendo os valores das movimentações visíveis', () => {
+    const tx = { transactionId: 'ocultar', type: 'DEPOSIT' as const, amountCents: 98765,
+      balanceAfterCents: 123456, counterpartyAccountId: null, timestamp: '2026-12-23T13:00:00Z' };
+    const props = { statement: statement(123456, [tx]) };
+    setup(props);
+    fireEvent.click(screen.getByRole('button', { name: 'Ocultar saldo' }));
+    expect(screen.getByText('+ R$ 987,65')).toBeTruthy();
+    expect(screen.queryByText('R$ 1.234,56')).toBeNull();
+    cleanup();
+    setup(props);
+    expect(screen.getByLabelText('Saldo oculto')).toBeTruthy();
+    expect(screen.getByText('+ R$ 987,65')).toBeTruthy();
   });
 
   it('sem extrato carregado, as ações ficam desativadas', () => {

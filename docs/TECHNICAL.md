@@ -114,7 +114,7 @@ Open http://127.0.0.1:5173 and choose **Criar conta de teste** (name, suggested 
 ```bash
 npm test                 # frontend unit and component tests (the 10 integration tests are skipped here)
 npm run build            # TypeScript check and production build
-npm run test:integration # 10 real API tests through the Vite proxy; start both local servers first
+npm run test:integration # 10 real API tests; use the isolated instance described below
 ```
 
 **Isolated instance for experiments** (does not touch the default 8080/5173 or `nimbo_demo`): point the API at a separate database and ports. The integration test registers many accounts from one address, so raise the registration limit for that instance only.
@@ -122,8 +122,9 @@ npm run test:integration # 10 real API tests through the Vite proxy; start both 
 ```bash
 # API on 8085 with a separate database (must already exist on your local PostgreSQL)
 java -jar target/nimbo-bank-0.0.1-SNAPSHOT.jar --server.port=8085 \
-  --spring.datasource.url=jdbc:postgresql://127.0.0.1:55432/nimbo_auth_demo \
+  --spring.datasource.url=jdbc:postgresql://127.0.0.1:55432/nimbo_auth_test \
   --nimbo.security.webauthn.origins=http://localhost:5177 \
+  --nimbo.simulation.test-fixtures=true \
   --nimbo.auth.max-registrations-per-client=1000
 # Vite on 5177 proxying to it, then the live tests
 cd frontend
@@ -131,13 +132,13 @@ NIMBO_WEB_PORT=5177 NIMBO_API=http://localhost:8085 npm run dev
 NIMBO_WEB=http://127.0.0.1:5177 npm run test:integration
 ```
 
-In Node there is no browser cookie store, so `integration.test.ts` keeps one cookie + CSRF token per fictitious user (a test-only "browser") and sends each call with the session of the account in the path. Shipped code has no test bypass.
+In Node there is no browser cookie store, so `integration.test.ts` keeps one cookie + CSRF token per fictitious user (a test-only "browser") and sends each call with the session of the account in the path. The fixture mode is enabled only at server startup on a local database ending in `_test`; it cannot be enabled by a request.
 
 ### Screens
 
 The layout is mobile-first and checked at 320 px and 430–440 px wide (large phones such as the iPhone 16 Pro Max); on a desktop it is shown as a centred column. The visual identity is Nimbo's own: mist white, night-blue text, soft fog blue, green only for success.
 
-- **Home.** A top bar with the Nimbo logo and profile avatar that stays pinned while scrolling (opaque, below the notch safe area). Greeting with the fictitious holder name, a light balance card with a show/hide toggle (remembered in this browser), the account id as a secondary copy button and a refresh button. A fixed bottom navigation links Home, Pix, Statement and Menu, and is hidden during transfers and other focused flows. The hidden balance uses the closed-eye Nimbo cloud mark. Main actions: **Pix** (opens the Pix area), **Transferir** (goes straight to the transfer by key), **Crédito de teste** and **Extrato**. Then the latest entries and a short list of **upcoming features** (credit card, Nimbo Reserva, loan) marked *Em breve*. They are not implemented: nothing can be contracted and no credit balance is shown. *Meu perfil* stores an optional photo and display nickname only in this browser, per test account. The nickname is not the account holder name. Switch account returns to the entry screen; sign out clears the remembered account ID. Account closure is marked as upcoming.
+- **Home.** A top bar with the Nimbo logo and profile avatar that stays pinned while scrolling (opaque, below the notch safe area). Greeting with the fictitious holder name, a light balance card with a show/hide toggle (remembered in this browser), a refresh button; the account id is in the profile. A fixed bottom navigation links Home, Pix, Statement and Menu, and is hidden during transfers and other focused flows. The hidden balance uses the closed-eye Nimbo cloud mark. Main actions: **Pix** (opens the Pix area), **Transferir** (goes straight to the transfer by key), **Receber**. Then the latest entries and a short list of **upcoming features** (credit card, Nimbo Reserva, loan) marked *Em breve*. They are not implemented: nothing can be contracted and no credit balance is shown. *Meu perfil* stores an optional photo and display nickname only in this browser, per test account. The nickname is not the account holder name. Switch account returns to the entry screen; sign out clears the remembered account ID. Account closure is marked as upcoming.
 - **Pix area.** Four shortcuts (*Ler QR Code*, *Pix Copia e Cola*, *Minhas chaves*, *Gerar QR Code*), suggestions taken from the fictitious example recipients already saved in this browser, and **Nova transferência**, which opens the usual lookup → amount → review → confirm flow. Back always returns to the screen you came from.
 
 ### Simulated QR Code and Copia e Cola
@@ -224,7 +225,7 @@ All amounts are integer cents in JSON numbers (`"amountCents": 1050` means R$ 10
 |---|---|---|---|
 | `POST` | `/accounts` | – | `410 ACCOUNT_CREATION_MOVED` (use `POST /auth/register`) |
 | `GET` | `/accounts/{id}` | – | `200`, the balance in cents as a bare number |
-| `POST` | `/accounts/{id}/deposits` | `{"amountCents": 10000}` | `200`, the statement entry |
+| `POST` | `/accounts/{id}/deposits` | `{"amountCents": 10000}` | Disabled in the app; test fixtures only |
 | `POST` | `/accounts/{id}/withdrawals` | `{"amountCents": 2500}` | `200`, the statement entry |
 | `POST` | `/transfers` | `{"fromAccountId": "…", "toAccountId": "…", "amountCents": 3000}` | `200`, the debit entry on the source account |
 | `GET` | `/accounts/{id}/statement` | – | `200`, balance plus every entry, oldest first |
@@ -243,10 +244,9 @@ signup() { # $1 = cookie jar, $2 = e-mail fictício
 ALICE=$(signup alice.jar alice@nimbo.test)
 BOB=$(signup bob.jar bob@nimbo.test)
 
-curl -s -b alice.jar -c alice.jar -X POST localhost:8080/accounts/$ALICE/deposits -H "Idempotency-Key: $(uuidgen)" -H "X-CSRF-TOKEN: $(csrf alice.jar)" \
-     -H 'Content-Type: application/json' -d '{"amountCents": 10000}'
-# {"transactionId":"…","type":"DEPOSIT","amountCents":10000,"balanceAfterCents":10000,
-#  "counterpartyAccountId":null,"timestamp":"2026-12-22T12:00:00.123Z"}
+# Every new account already has an assigned opening balance.
+curl -s -b alice.jar localhost:8080/accounts/$ALICE/statement
+# The first entry has type INITIAL_BALANCE and its amount equals the opening balance.
 
 # Saídas exigem um token de confirmação (ver "Movement confirmation" acima).
 curl -s -b alice.jar -X POST localhost:8080/accounts/$ALICE/withdrawals -H "Idempotency-Key: $(uuidgen)" -H "X-Nimbo-Authorization: $TOKEN" \
@@ -255,17 +255,17 @@ curl -s -b alice.jar -X POST localhost:8080/accounts/$ALICE/withdrawals -H "Idem
 curl -s -b alice.jar -X POST localhost:8080/transfers -H "Idempotency-Key: $(uuidgen)" -H "X-Nimbo-Authorization: $TOKEN2" \
      -H "X-CSRF-TOKEN: $(csrf alice.jar)" -H 'Content-Type: application/json' \
      -d "{\"fromAccountId\":\"$ALICE\",\"toAccountId\":\"$BOB\",\"amountCents\":3000}"
-# {"transactionId":"…","type":"TRANSFER_OUT","amountCents":3000,"balanceAfterCents":4500,
+# {"transactionId":"…","type":"TRANSFER_OUT","amountCents":3000,"balanceAfterCents":94500,
 #  "counterpartyAccountId":"<BOB>","timestamp":"…"}
 
-curl -s -b bob.jar localhost:8080/accounts/$BOB      # 3000
+curl -s -b bob.jar localhost:8080/accounts/$BOB      # opening balance + 3000
 curl -s -b alice.jar localhost:8080/accounts/$BOB    # 403 ACCESS_DENIED: not Alice's account
 
 curl -s -b alice.jar localhost:8080/accounts/$ALICE/statement
 # {"accountId":"<ALICE>","balanceCents":4500,"transactions":[
 #   {"type":"DEPOSIT","amountCents":10000,"balanceAfterCents":10000,…},
 #   {"type":"WITHDRAWAL","amountCents":2500,"balanceAfterCents":7500,…},
-#   {"type":"TRANSFER_OUT","amountCents":3000,"balanceAfterCents":4500,"counterpartyAccountId":"<BOB>",…}]}
+#   {"type":"TRANSFER_OUT","amountCents":3000,"balanceAfterCents":94500,"counterpartyAccountId":"<BOB>",…}]}
 ```
 
 Both sides of a transfer share the same `transactionId`, so the `TRANSFER_OUT` on one statement can be matched with the `TRANSFER_IN` on the other.
@@ -340,7 +340,7 @@ A refused request never changes any balance or statement.
 
 GitHub Actions runs the backend suite against an isolated PostgreSQL 16 service, the frontend tests and production build, and full-stack tests through the Vite proxy on every branch push and pull request targeting main.
 
-`mvn test` runs 292 tests against a **real PostgreSQL test database**, with no mocks and no in-memory substitute. Point the same three variables at a database whose name ends in `_test`:
+`mvn test` runs 294 tests against a **real PostgreSQL test database**, with no mocks and no in-memory substitute. Point the same three variables at a database whose name ends in `_test`:
 
 ```bash
 export NIMBO_DB_URL=jdbc:postgresql://127.0.0.1:55432/nimbo_test
@@ -386,3 +386,7 @@ Nimbo is an educational, local financial simulator using fictional accounts and 
 Java 21, Spring Boot 3.5.16 (Spring Web, Spring Security 6.5, Spring Data JPA/Hibernate), PostgreSQL 16, Flyway, Maven, JUnit 5 + AssertJ + Spring MockMvc + spring-security-test.
 
 Dependency versions are managed through Maven BOM properties and verified in the build. React, TypeScript, Vite and Vitest power the web interface, with Lucide icons, `qrcode` for generating and `jsqr` for reading simulated QR Codes.
+
+### Opening balances and test fixtures
+
+Registration picks an integer amount in cents from 50,000 to 3,000,000 inclusive. The initial ledger entry and sign-in are persisted in the same transaction. Existing balances and entries are unchanged. Manual test credit is disabled in normal operation. Automated scenarios explicitly enable `--nimbo.simulation.test-fixtures=true` on a local PostgreSQL database whose name ends in `_test`; these use zero starting balances and the legacy deposit endpoint for repeatable assertions.

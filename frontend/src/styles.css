@@ -2,10 +2,10 @@
   --night: #26364a;
   --night-soft: #3a4d64;
   /* Branco névoa levemente frio, para não puxar para o amarelo. */
-  --mist: #eef4f8;
-  --fog: #d6e5ef;
+  --mist: #edf5fa;
+  --fog: #d6e8f3;
   --fog-soft: #e4eef5;
-  --fog-deep: #b9cfdc;
+  --fog-deep: #b9d9eb;
   --green: #226049;
   --green-soft: #e3efe9;
   --red: #9b3434;
@@ -408,18 +408,19 @@ button.icon-btn:hover:not(:disabled) {
   overflow: hidden;
   border: 1px solid var(--fog);
   border-radius: 22px;
-  background: linear-gradient(150deg, #fff 0%, #f3f8fb 48%, #dbeaf3 100%);
+  background: linear-gradient(135deg, #d5ebf8 0%, #b5dcec 55%, #93c6e2 100%);
   color: var(--night);
   box-shadow: var(--shadow);
 }
 
 .balance__cloud {
   position: absolute;
-  top: -14px;
-  right: -22px;
-  width: 150px;
-  color: var(--fog);
-  opacity: 0.55;
+  top: auto;
+  bottom: -18px;
+  right: -26px;
+  width: 208px;
+  color: #e5f4fc;
+  opacity: 0.72;
   pointer-events: none;
 }
 
@@ -1306,13 +1307,13 @@ button.icon-btn:hover:not(:disabled) {
   overflow: visible;
 }
 
-/* Um stroke contornaria cada círculo por dentro; as sombras desenham só a borda externa. */
-.mascot__body {
-  fill: #fff;
-  filter: drop-shadow(0 0 0 var(--night)) drop-shadow(1.5px 0 0 var(--night)) drop-shadow(-1.5px 0 0 var(--night))
-    drop-shadow(0 1.5px 0 var(--night)) drop-shadow(0 -1.5px 0 var(--night));
-}
-
+/* Nuvem suave, colorida e expressiva; a marca continua sólida e sem rosto. */
+.mascot__gradient-start { stop-color: #c4e4f4; }
+.mascot__gradient-end { stop-color: #83bde0; }
+.mascot__marks { stroke: #377ead; }
+.mascot__marks--sad { stroke: #9b3434; }
+.mascot--sad .mascot__gradient-start { stop-color: #e9d7dd; }
+.mascot--sad .mascot__gradient-end { stop-color: #d9b4c1; }
 .mascot__face {
   stroke: var(--night);
 }
@@ -1335,16 +1336,9 @@ button.icon-btn:hover:not(:disabled) {
   animation: hop 0.7s ease-out 1, float 3.2s ease-in-out 0.7s infinite;
 }
 
-.mascot--happy .mascot__body {
-  fill: var(--green-soft);
-}
-
-.mascot--sad .mascot__body {
-  fill: var(--fog);
-}
-
 .mascot__drop {
-  fill: #8fb3c8;
+  fill: #bd7086;
+  stroke: none;
   animation: drop 1.8s ease-in infinite;
 }
 
@@ -1539,10 +1533,15 @@ button.icon-btn:hover:not(:disabled) {
 }
 
 /* Confirmação com PIN e Segurança */
-.pin-input { font-size: 1.375rem; letter-spacing: .5em; text-align: center; font-variant-numeric: tabular-nums; }
-.pin-dots { display: flex; justify-content: center; gap: 10px; }
-.pin-dots i { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--fog-deep); }
-.pin-dots i.is-filled { background: var(--night); border-color: var(--night); }
+/* Um único input de senha acessível, desenhado como seis células. */
+.pin-entry { position: relative; border-radius: 12px; }
+.pin-entry .pin-input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: text; z-index: 1; }
+.pin-dots { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px; pointer-events: none; }
+.pin-dots i { display: grid; place-items: center; min-height: 46px; border-radius: 10px; border: 1.5px solid var(--fog-deep); background: #f0f7fc; }
+.pin-dots i.is-filled::after { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--night); }
+.pin-entry:focus-within { outline: 2px solid var(--night); outline-offset: 3px; }
+.pin-entry.is-invalid .pin-dots i { border-color: var(--red); }
+.pin-entry.is-disabled { opacity: .6; }
 .confirm-summary { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
 .device-option .btn { gap: 8px; }
 .security-state { display: flex; align-items: center; gap: 8px; color: var(--green); font-weight: 600; }
@@ -1599,3 +1598,95 @@ button.icon-btn:hover:not(:disabled) {
   padding-top: 8px;
   border-top: 1px solid var(--line);
 }
+
+/* Sistema visual Nimbo: padrões aprovados para as próximas telas. */
+body { background: linear-gradient(160deg, #edf5fa, #dceefa); }
+.screen { gap: 16px; }
+.card { border: 1px solid #cbdde9; box-shadow: 0 2px 10px rgb(38 54 74 / 4%); }
+.topbar__title { font-size: 1.18rem; font-weight: 750; }
+.home { gap: 14px; }
+.home__bar { box-shadow: none; }
+.greeting { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.demo-pill, .success-pill, .simulation-tag { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; font-size: .82rem; }
+.demo-pill { padding: 3px 12px; border-radius: 999px; background: #c8e5f5; color: var(--night); }
+.balance { border: 0; padding: 16px 18px 12px; border-radius: 18px; box-shadow: none; }
+.balance__label { font-size: .97rem; color: var(--night); }
+.balance__value { font-size: clamp(2rem, 9vw, 2.65rem); min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.balance__foot { border: 0; padding: 0; margin: 2px 0 0; }
+.balance__foot .icon-btn { width: 40px; height: 40px; }
+.balance__time { text-align: left; color: var(--night); }
+.balance__head .icon-btn { width: 44px; height: 44px; }
+.home .actions { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.home .action { min-height: 82px; padding: 10px 3px; border-radius: 14px; background: #c6e3f4; gap: 5px; }
+.home .action__icon { background: transparent; border: none; box-shadow: none; width: 34px; height: 34px; }
+.home .action:hover:not(:disabled) { background: var(--fog-deep); }
+.home .action:hover:not(:disabled) .action__icon { background: transparent; }
+.section-head { gap: 8px; }
+.section-head h2 { font-size: 1.02rem; }
+.section-head .text-link { font-size: .82rem; font-weight: 700; white-space: nowrap; min-height: 40px; }
+.upcoming .upcoming__item { padding: 8px 0; }
+.upcoming .upcoming__icon { background: transparent; width: 30px; height: 34px; }
+.upcoming__top { justify-content: space-between; }
+.upcoming .badge { font-size: .66rem; }
+.tx__open { gap: 8px; }
+.tx__amount { white-space: nowrap; }
+.tx__title { font-weight: 680; }
+.bottom-nav { padding: 7px 10px max(10px, env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; }
+.bottom-nav__item { border-radius: 14px; min-height: 56px; }
+.bottom-nav__item.is-active { background: #c9e6f7; }
+.bottom-nav__item.is-active .bottom-nav__icon { background: transparent; color: var(--night); }
+.bottom-nav__icon { height: 28px; }
+.pix-hub__balance { background: linear-gradient(110deg, #d6edf8, #bddff2); border-radius: 14px; margin-top: 0; padding: 11px 14px; text-align: left; color: var(--night); font-size: .94rem; }
+.pix-shortcuts { display: flex; flex-direction: column; gap: 14px; }
+.pix-shortcuts h2 { font-size: 1.05rem; }
+.pix-shortcut-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pix-tile { min-height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border: 1px solid #bbd3e3; background: #f7fbfe; border-radius: 14px; color: var(--night); font-weight: 600; font-size: .9rem; padding: 10px; }
+.pix-tile:hover { background: var(--fog); }
+.simulation-tag { align-self: center; background: #d4e9f7; border-radius: 999px; padding: 3px 14px 3px 5px; color: var(--night); }
+.welcome { isolation: isolate; position: relative; gap: 14px; }
+.welcome::before { content: ''; position: fixed; inset: auto 0 0; height: 110px; z-index: -1; pointer-events: none; background: radial-gradient(ellipse 45% 90% at 15% 100%, #c7e2f2 0 80%, transparent 81%), radial-gradient(ellipse 45% 90% at 70% 100%, #d1e9f8 0 80%, transparent 81%); }
+.welcome__brand { justify-content: center; padding-top: 4px; }
+.welcome__brand .brand-name { font-size: 1.65rem; }
+.welcome__hero { padding: 4px 0; gap: 6px; }
+.welcome__hero h1 { font-size: 1.65rem; }
+.welcome__hero .mascot { margin: 8px 0; }
+.welcome--register .welcome__hero { padding: 2px 0 4px; }
+.auth-switch { gap: 4px; padding: 4px; background: #e0edf5; border: 1px solid #bcd5e7; border-radius: 14px; }
+.auth-switch .chip { border-radius: 10px; min-height: 44px; font-size: .9rem; border: 0; }
+.auth-form { gap: 10px; }
+.auth-form .alert { padding: 8px 10px; font-size: .8rem; }
+.auth-form .hint { font-size: .8rem; }
+.auth-input { display: block; position: relative; }
+.auth-input > svg { position: absolute; z-index: 1; top: 50%; left: 13px; transform: translateY(-50%); color: var(--night); pointer-events: none; }
+.auth-input .input { padding-left: 41px; }
+.confirm-summary { background: linear-gradient(135deg, #d7edf9, #afd6ed); border-color: #c6deed; text-align: center; }
+.success-pill { border-radius: 999px; padding: 5px 13px; background: var(--green-soft); color: var(--green); }
+.receipt-hero { padding: 0 0 4px; gap: 6px; }
+.receipt-hero h2 { font-size: 1.3rem; }
+.receipt-amount { color: var(--night); }
+.receipt-card .details { margin-top: 0; }
+.receipt-card .details > div:first-child { border-top: 0; padding-top: 2px; }
+.technical-details { padding: 12px; background: #e8f3fb; border-radius: 12px; width: 100%; text-align: left; color: var(--night); overflow-wrap: anywhere; }
+.technical-details > summary { cursor: pointer; font-weight: 650; }
+.technical-details[open] summary { margin-bottom: 10px; }
+.result--success .result__amount { color: var(--night); }
+.result--success .result__title { font-size: 1.65rem; }
+.result--success, .result--failure { padding-top: max(38px, env(safe-area-inset-top)); }
+.result--success .result__amount { font-size: 2.6rem; }
+.result--success .result__actions { margin-top: clamp(12px, 4vh, 32px); }
+.qr-result { gap: 12px; padding: 18px; }
+.qr-result h2 { font-size: 1.25rem; }
+.qr-result .receipt-amount { color: var(--green); font-size: 1.5rem; }
+.qr-result__actions { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+.qr-result .technical-details { padding: 9px 12px; font-size: .85rem; }
+[hidden] { display: none !important; }
+@media (max-width: 359px) {
+  .home .action { min-height: 80px; }
+  .home .action__icon { width: 30px; height: 30px; }
+  .section-head h2 { font-size: .94rem; }
+  .pin-dots { gap: 5px; }
+}
+
+.balance__value--long { font-size: clamp(1.35rem, 6.4vw, 1.95rem); }
+.pix-hub > .topbar:not(.home__bar), .statement-screen > .topbar:not(.home__bar), .menu-screen > .topbar:not(.home__bar) { min-height: 38px; }
+.pix-hub > .topbar:not(.home__bar) .topbar__title, .statement-screen > .topbar:not(.home__bar) .topbar__title, .menu-screen > .topbar:not(.home__bar) .topbar__title { text-align: left; font-size: 1.5rem; }

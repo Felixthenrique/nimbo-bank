@@ -27,10 +27,21 @@ public class AccountService {
         this.ledger = ledger;
     }
 
-    /** Abre uma conta com saldo zero. */
+    /** Abre destinatários fictícios sem login, com saldo zero. */
     @Transactional
     public Account open(String holderName) {
         return accounts.save(new Account(0, holderName));
+    }
+
+    /** Abre a conta de um usuário e registra o saldo inicial no próprio extrato, atomicamente. */
+    @Transactional
+    public Account openRegistered(String holderName, int initialCents) {
+        Account account = accounts.saveAndFlush(new Account(0, holderName));
+        if (initialCents > 0) {
+            Transaction initial = account.creditInitialBalance(initialCents);
+            ledger.saveAndFlush(new LedgerEntry(account.getAccountId(), null, initial));
+        }
+        return account;
     }
 
     @Transactional(readOnly = true)

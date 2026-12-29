@@ -89,18 +89,16 @@ export function Welcome({ notice, onSignedIn }: Props) {
   const registering = mode === 'register';
 
   return (
-    <main className="screen welcome">
+    <main className={`screen welcome ${registering ? 'welcome--register' : 'welcome--login'}`}>
       <header className="welcome__brand">
         <Logo size={44} />
         <span className="brand-name">Nimbo</span>
       </header>
 
       <section className="welcome__hero">
-        <Mascot mood={busy ? 'busy' : 'calm'} size={96} />
-        <h1>Seu banco leve, para testar sem medo.</h1>
-        <p className="muted">
-          Um simulador de conta digital. Experimente créditos de teste, Pix simulado e extrato com valores e dados fictícios.
-        </p>
+        <h1>{registering ? 'Crie sua conta' : 'Bem-vindo ao Nimbo'}</h1>
+        <p className="muted">{registering ? 'Comece em poucos passos.' : 'Seu banco leve, para testar sem medo.'}</p>
+        {!registering && <Mascot mood={busy ? 'busy' : 'happy'} size={148} />}
       </section>
 
       {notice && (
@@ -122,11 +120,11 @@ export function Welcome({ notice, onSignedIn }: Props) {
         {registering && (
           <>
             <p className="alert alert--info small">
-              Seu endereço <strong>@nimbo.com</strong> é interno ao Nimbo, gerado pelo primeiro nome. Nenhuma mensagem é enviada.
+              E-mail interno <strong>@nimbo.com</strong>, gerado pelo primeiro nome. Nenhuma mensagem é enviada.
             </p>
             <label className="field">
               <span className="field__label">Nome</span>
-              <input
+              <span className="auth-input"><Icon name="user" size={19} /><input
                 className={`input${problems.name ? ' is-invalid' : ''}`}
                 value={name}
                 onChange={(e) => {
@@ -138,14 +136,14 @@ export function Welcome({ notice, onSignedIn }: Props) {
                 autoComplete="off"
                 placeholder="Lia Cirro"
                 aria-invalid={Boolean(problems.name)}
-              />
+              /></span>
               {problems.name && <span className="field__error">{problems.name}</span>}
             </label>
           </>
         )}
         <label className="field">
           <span className="field__label">E-mail</span>
-          <input
+          <span className="auth-input"><Icon name="email" size={19} /><input
             className={`input${problems.email ? ' is-invalid' : ''}`}
             type="email"
             inputMode="email"
@@ -160,13 +158,13 @@ export function Welcome({ notice, onSignedIn }: Props) {
             spellCheck={false}
             placeholder="nome@nimbo.com"
             aria-invalid={Boolean(problems.email)}
-          />
+          /></span>
           {registering && <span className="hint">Pode ajustar o endereço caso já esteja em uso.</span>}
           {problems.email && <span className="field__error">{problems.email}</span>}
         </label>
         <label className="field">
           <span className="field__label">Senha de acesso</span>
-          <span className="password-field">
+          <span className="password-field auth-input"><Icon name="lock" size={19} />
             <input
               className={`input${problems.password ? ' is-invalid' : ''}`}
               type={showPassword ? 'text' : 'password'}
@@ -189,7 +187,7 @@ export function Welcome({ notice, onSignedIn }: Props) {
           <>
             <label className="field">
               <span className="field__label">Repita a senha</span>
-              <span className="password-field">
+              <span className="password-field auth-input"><Icon name="lock" size={19} />
                 <input
                   className={`input${problems.confirmation ? ' is-invalid' : ''}`}
                   type={showConfirmation ? 'text' : 'password'}
@@ -209,7 +207,7 @@ export function Welcome({ notice, onSignedIn }: Props) {
               {problems.confirmation && <span className="field__error">{problems.confirmation}</span>}
             </label>
             <p className="hint">
-              De 8 a 16 caracteres. A senha de acesso é diferente do PIN de 6 dígitos que confirma Pix e saques.
+              De 8 a 16 caracteres. O PIN de movimentação é separado.
             </p>
           </>
         )}
@@ -225,14 +223,13 @@ export function Welcome({ notice, onSignedIn }: Props) {
         </button>
         {!registering && (
           <p className="hint center">
-            Esqueceu a senha? Sem e-mail real não há recuperação segura: crie outra conta de teste.
+            Esqueceu a senha? Crie outra conta de teste.
           </p>
         )}
       </form>
 
       <footer className="disclaimer">
-        Ambiente de demonstração: sem dinheiro real e sem dados pessoais. A senha fica só como hash no servidor e a
-        sessão termina ao sair ou após 30 minutos sem uso.
+        Ambiente de simulação. Não use dados pessoais nem senhas reais.
       </footer>
     </main>
   );

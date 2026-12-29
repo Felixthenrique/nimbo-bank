@@ -28,37 +28,51 @@ export function TransactionReceipt({ transaction: tx, onBack }: Props) {
     { label: 'Identificador', value: tx.transactionId },
   ];
 
+  const receiptText = [
+    'Nimbo | Comprovante simulado',
+    `Valor: ${formatBRL(tx.amountCents)}`,
+    ...rows.map(({ label, value }) => `${label}: ${value}`),
+  ].join('\n');
+
   async function copy() {
     try {
-      await navigator.clipboard.writeText([
-        'Nimbo | Comprovante simulado',
-        `Valor: ${formatBRL(tx.amountCents)}`,
-        ...rows.map(({ label, value }) => `${label}: ${value}`),
-      ].join('\n'));
+      await navigator.clipboard.writeText(receiptText);
       setFeedback('Comprovante copiado.');
     } catch { setFeedback('Não foi possível copiar. Os dados continuam disponíveis nesta tela.'); }
+  }
+
+  async function share() {
+    if (typeof navigator.share !== 'function') { await copy(); return; }
+    try { await navigator.share({ title: 'Nimbo | Comprovante simulado', text: receiptText }); }
+    catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) setFeedback('Não foi possível compartilhar. Você pode copiar os dados.');
+    }
   }
 
   return (
     <main className="screen receipt-screen">
       <TopBar title="Comprovante" onBack={onBack} />
+      <div className="receipt-hero">
+        <span className="success-pill"><Icon name="check" size={16} /> Concluído</span>
+        <Mascot mood="happy" size={128} />
+        <h2>{title}</h2>
+        <strong className="receipt-amount">{formatBRL(tx.amountCents)}</strong>
+      </div>
       <section className="card receipt-card">
-        <div className="receipt-hero">
-          <Mascot mood="happy" size={72} />
-          <span className="small muted">Operação concluída</span>
-          <h2>{title}</h2>
-          <strong className="receipt-amount">{formatBRL(tx.amountCents)}</strong>
-        </div>
         <dl className="details">
-          {rows.map(({ label, value }) => (
+          {rows.filter(row => row.label !== 'Identificador').map(({ label, value }) => (
             <div key={label}>
               <dt>{label}</dt>
-              <dd className={label === 'Identificador' ? 'mono small' : undefined}>{value}</dd>
+              <dd>{value}</dd>
             </div>
           ))}
         </dl>
+        <details className="technical-details"><summary>Ver detalhes</summary>
+          <p className="hint">Identificador da operação</p><p className="mono">{tx.transactionId}</p>
+        </details>
       </section>
-      <button className="btn btn--primary" onClick={() => void copy()}>
+      <button className="btn btn--primary" onClick={() => void share()}><Icon name="share" size={18} /> Compartilhar comprovante</button>
+      <button className="btn btn--secondary" onClick={() => void copy()}>
         <Icon name="copy" size={18} /> Copiar comprovante
       </button>
       {feedback && <p role="status" className="hint center">{feedback}</p>}

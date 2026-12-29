@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Statement, Transaction } from '../api';
 import { toDateInput } from '../history';
 import { StatementView } from './StatementView';
 
+beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
 const now = new Date();
@@ -54,6 +55,20 @@ const preset = (name: string) => fireEvent.click(screen.getByRole('button', { na
 const rows = () => screen.queryAllByRole('listitem');
 
 describe('Extrato com filtros', () => {
+  it('oculta o saldo atual sem ocultar os valores de cada lançamento', () => {
+    localStorage.setItem('nimbo.hideBalance', '1');
+    setup();
+    expect(screen.queryByText('R$ 30,00')).toBeNull();
+    expect(screen.getAllByRole('button', { name: /R\$\s10,00/ })).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar saldo' }));
+    expect(screen.getByText('R$ 30,00')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ocultar saldo' }));
+    cleanup();
+    setup();
+    expect(screen.getByLabelText('Saldo oculto')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: /R\$\s10,00/ })).toHaveLength(3);
+  });
+
   it('mostra nomes e descrições vindos da API', () => {
     setup();
     expect(rows()).toHaveLength(3);

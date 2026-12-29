@@ -137,6 +137,7 @@ describe('Gerar QR Code', () => {
     expect(generatedCode(makeImage)).toMatchObject({ code: { keyType: 'RANDOM', keyId: RANDOM.keyId } });
 
     // Gerar de novo reaproveita a chave criada.
+    fireEvent.click(screen.getByRole('button', { name: 'Editar valor' }));
     fireEvent.change(amount(), { target: { value: '20' } });
     await generate();
     expect(calls('POST', '/pix-keys/random')).toHaveLength(1);
@@ -152,7 +153,8 @@ describe('Gerar QR Code', () => {
     expect(amount().value).toBe('');
     await generate();
     expect(generatedCode(makeImage)).toMatchObject({ code: { amountCents: null } });
-    expect(screen.getByText('Livre')).toBeTruthy();
+    expect(screen.getByText('Valor livre')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar valor' }));
 
     fireEvent.click(freeToggle());
     expect(amount().disabled).toBe(false);

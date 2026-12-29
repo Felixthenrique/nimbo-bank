@@ -4,37 +4,37 @@ import { listPendingPix } from '../pendingPix';
 import { asApiError } from '../useStatement';
 import { formatDateTime } from '../format';
 import { TransactionReceipt } from '../components/TransactionReceipt';
-import { HiddenBalance } from '../components/Cloud';
+import { Mascot } from '../components/Cloud';
 import { Icon, type IconName } from '../components/Icon';
 import { TopBar } from '../components/TopBar';
-import { formatBRL } from '../money';
+import { BrandBar } from '../components/BrandBar';
 import { formatPixKey, keyTypeLabel } from '../pix';
-import { balanceHidden, savedContacts, type PixContact } from '../storage';
+import { savedContacts, type PixContact } from '../storage';
 
 export type PixShortcut = 'scan' | 'paste' | 'keys' | 'receive';
 
 interface Props {
   accountId: string;
-  balanceCents?: number;
   onBack: () => void;
   onOpen: (target: PixShortcut) => void;
   onPickContact: (contact: PixContact) => void;
   onNewTransfer: () => void;
   onSettled?: () => void;
+  onProfile?: () => void;
 }
 
 // Cada rótulo quebra em duas linhas fixas; o nome acessível continua sendo a frase inteira.
 const shortcuts: { target: PixShortcut; lines: [string, string]; icon: IconName }[] = [
   { target: 'scan', lines: ['Ler', 'QR Code'], icon: 'scan' },
   { target: 'paste', lines: ['Pix', 'Copia e Cola'], icon: 'paste' },
-  { target: 'keys', lines: ['Minhas', 'chaves'], icon: 'key' },
   { target: 'receive', lines: ['Gerar', 'QR Code'], icon: 'qr' },
+  { target: 'keys', lines: ['Minhas', 'chaves'], icon: 'key' },
 ];
 
 const SUGGESTIONS = 4;
 
 /** Área Pix: atalhos, destinatários de exemplo e o início de uma nova transferência. */
-export function PixHub({ accountId, balanceCents, onBack, onOpen, onPickContact, onNewTransfer, onSettled }: Props) {
+export function PixHub({ accountId, onBack, onOpen, onPickContact, onNewTransfer, onSettled, onProfile }: Props) {
   // Os mais recentes primeiro; a lista vem dos destinatários fictícios já criados por esta conta.
   const contacts = savedContacts(accountId).slice(-SUGGESTIONS).reverse();
   const [pending, setPending] = useState(() => listPendingPix(accountId));
@@ -72,22 +72,24 @@ export function PixHub({ accountId, balanceCents, onBack, onOpen, onPickContact,
 
   return (
     <main className="screen pix-hub">
+      {onProfile && <BrandBar accountId={accountId} onProfile={onProfile} />}
       <TopBar title="Pix" onBack={onBack} />
-      {balanceCents !== undefined && (
-        <p className="pix-hub__balance muted small">
-          Saldo disponível: <strong>{balanceHidden() ? <HiddenBalance size={32} /> : formatBRL(balanceCents)}</strong>
-        </p>
-      )}
 
-      <nav className="shortcuts" aria-label="Atalhos Pix">
-        {shortcuts.map((s) => (
-          <button key={s.target} className="action" onClick={() => onOpen(s.target)}>
-            <span className="action__icon">
-              <Icon name={s.icon} />
-            </span>
-            <span className="action__line">{s.lines[0]}</span> <span className="action__line">{s.lines[1]}</span>
-          </button>
-        ))}
+      <button className="btn btn--primary" onClick={onNewTransfer}>
+        <Icon name="pix" size={22} /> Nova transferência
+      </button>
+      <nav className="pix-shortcuts" aria-label="Atalhos Pix">
+        {['Enviar', 'Receber'].map((group, index) => <section className="stack" key={group}>
+          <h2>{group}</h2>
+          <div className="pix-shortcut-grid">
+            {shortcuts.slice(index * 2, index * 2 + 2).map(s => (
+              <button key={s.target} className="pix-tile" onClick={() => onOpen(s.target)}>
+                <Icon name={s.icon} size={26} />
+                <span>{s.lines.join(' ')}</span>
+              </button>
+            ))}
+          </div>
+        </section>)}
       </nav>
 
       {pending.length > 0 && (
@@ -108,7 +110,7 @@ export function PixHub({ accountId, balanceCents, onBack, onOpen, onPickContact,
 
       <section className="card" aria-labelledby="suggestions-title">
         <div className="section-head">
-          <h2 id="suggestions-title">Enviar para</h2>
+          <h2 id="suggestions-title">Enviar novamente</h2>
         </div>
         {contacts.length === 0 ? (
           <p className="hint">
@@ -134,13 +136,7 @@ export function PixHub({ accountId, balanceCents, onBack, onOpen, onPickContact,
         )}
       </section>
 
-      <div className="pix-hub__foot">
-        <button className="btn btn--primary" onClick={onNewTransfer}>
-          <Icon name="send" size={20} />
-          Nova transferência
-        </button>
-        <p className="hint center">Simulação: nomes e chaves são fictícios e nada é enviado a bancos reais.</p>
-      </div>
+      <div className="simulation-tag"><Mascot mood="happy" size={38} /><span>Pix simulado</span></div>
     </main>
   );
 }

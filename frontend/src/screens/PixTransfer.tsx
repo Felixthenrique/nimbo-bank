@@ -86,7 +86,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
       const error = asApiError(e);
       if (error.kind === 'self_transfer') setKeyError('Essa chave é da sua própria conta.');
       else setKeyError(error.message);
-      // O servidor guarda tudo em memória: após reiniciar, o destinatário salvo deixa de existir.
+      // Uma chave que deixou de existir no servidor deve sair dos contatos locais.
       if (fromContact && error.kind === 'pix_key_not_found') {
         updateContacts(contacts.filter((c) => c.key !== fromContact.key));
         setKeyError('Esse destinatário de exemplo não existe mais no servidor e foi removido da lista.');
@@ -230,6 +230,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
       <SuccessScreen
         title="Pix enviado"
         amountCents={tx.amountCents}
+        transaction={tx}
         onExit={onExit}
         rows={[
           { label: 'Para', value: tx.counterpartyName ?? recipient?.holderName },

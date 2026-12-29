@@ -158,8 +158,7 @@ export function ConfirmMovement({ accountId, operation, summary, actionLabel, on
         <div className="card stack">
           <h2 className="card__title">Cadastre seu PIN de movimentação</h2>
           <p className="muted">
-            Antes de enviar dinheiro, o Nimbo pede um PIN de 6 dígitos. Cadastre agora; depois você confirma esta
-            operação com ele.
+            6 dígitos para confirmar movimentações. Depois do cadastro, confirme este Pix.
           </p>
           <PinSetup
             accountId={accountId}

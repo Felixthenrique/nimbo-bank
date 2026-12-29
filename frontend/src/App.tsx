@@ -6,7 +6,6 @@ import { Home } from './screens/Home';
 import { BottomNav, type MainTab } from './components/BottomNav';
 import { Menu } from './screens/Menu';
 import { Profile } from './screens/Profile';
-import { Deposit } from './screens/Deposit';
 import { PixHub } from './screens/PixHub';
 import { PixKeys } from './screens/PixKeys';
 import { PixPaste } from './screens/PixPaste';
@@ -23,7 +22,6 @@ import { asApiError, useStatement } from './useStatement';
 export type View =
   | 'home'
   | 'statement'
-  | 'deposit'
   | 'pix'
   | 'transfer'
   | 'keys'
@@ -179,21 +177,21 @@ export function App() {
 
   switch (view) {
     case 'statement':
-      return mainPage(<StatementView statement={statement} error={error} loading={loading} onRefresh={refresh} onBack={back} />, 'statement');
+      return mainPage(<StatementView accountId={accountId} onProfile={() => open('profile')} statement={statement} error={error} loading={loading} onRefresh={refresh} onBack={back} />, 'statement');
     case 'pix':
       return mainPage(
         <PixHub
           accountId={accountId}
-          balanceCents={statement?.balanceCents}
           onBack={back}
           onOpen={open}
           onPickContact={(contact) => startTransfer({ contact })}
           onNewTransfer={() => startTransfer()}
           onSettled={refresh}
+          onProfile={() => open('profile')}
         />, 'pix'
       );
     case 'menu':
-      return mainPage(<Menu onBack={back} onOpen={open} />, 'menu');
+      return mainPage(<Menu onBack={back} onOpen={open} accountId={accountId} onProfile={() => open('profile')} />, 'menu');
     case 'profile':
       return (
         <Profile
@@ -216,10 +214,6 @@ export function App() {
       return <PixPaste onBack={back} onCode={(code) => startTransfer({ code })} />;
     case 'receive':
       return <PixReceive accountId={accountId} onBack={back} />;
-  }
-
-  if (view === 'deposit' && statement) {
-    return <Deposit accountId={accountId} balanceCents={statement.balanceCents} onSettled={refresh} onExit={exit} />;
   }
 
   if (view === 'transfer' && statement) {

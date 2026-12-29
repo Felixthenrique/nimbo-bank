@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import type { ApiError, Statement } from '../api';
 import { Mascot } from '../components/Cloud';
+import { BalanceCard } from '../components/BalanceCard';
+import { BrandBar } from '../components/BrandBar';
+import { balanceHidden, saveBalanceHidden } from '../storage';
 import { Icon } from '../components/Icon';
 import { TransactionList } from '../components/TransactionList';
 import { TransactionReceipt } from '../components/TransactionReceipt';
 import { filterTransactions, periodError, presetLabel, presetRange, type Preset } from '../history';
-import { formatBRL } from '../money';
 
 interface Props {
   statement: Statement | null;
@@ -13,11 +15,14 @@ interface Props {
   loading: boolean;
   onRefresh: () => void;
   onBack: () => void;
+  accountId?: string;
+  onProfile?: () => void;
 }
 
 const PRESETS: Preset[] = ['all', 'today', '7d', '30d', 'month', 'custom'];
 
-export function StatementView({ statement, error, loading, onRefresh, onBack }: Props) {
+export function StatementView({ statement, error, loading, onRefresh, onBack, accountId, onProfile }: Props) {
+  const [hidden, setHidden] = useState(balanceHidden);
   const [preset, setPreset] = useState<Preset>('all');
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
@@ -48,7 +53,8 @@ export function StatementView({ statement, error, loading, onRefresh, onBack }: 
   if (selected) return <TransactionReceipt transaction={selected} onBack={() => setSelectedId(null)} />;
 
   return (
-    <main className="screen">
+    <main className="screen statement-screen">
+      {accountId && onProfile && <BrandBar accountId={accountId} onProfile={onProfile} />}
       <header className="topbar">
         <button className="icon-btn" onClick={onBack} aria-label="Voltar">
           <Icon name="back" />
@@ -60,15 +66,14 @@ export function StatementView({ statement, error, loading, onRefresh, onBack }: 
       </header>
 
       {statement && (
-        <section className="summary">
-          <span className="muted">Saldo atual</span>
-          <strong>{formatBRL(statement.balanceCents)}</strong>
+        <BalanceCard label="Saldo atual" cents={statement.balanceCents} hidden={hidden}
+          onToggle={() => { saveBalanceHidden(!hidden); setHidden(!hidden); }}>
           <span className="hint" aria-live="polite">
             {filtering
               ? `${filtered.length} de ${all.length} ${all.length === 1 ? 'lançamento' : 'lançamentos'}`
               : `${all.length} ${all.length === 1 ? 'lançamento' : 'lançamentos'}`}
           </span>
-        </section>
+        </BalanceCard>
       )}
 
       {error && (
@@ -100,7 +105,7 @@ export function StatementView({ statement, error, loading, onRefresh, onBack }: 
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Buscar por nome, descrição ou tipo"
+                placeholder="Buscar movimentação"
                 aria-label="Buscar no extrato"
               />
             </label>
