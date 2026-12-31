@@ -1,5 +1,7 @@
 # Nimbo
 
+<img src="frontend/public/favicon.svg" alt="Nimbo — ícone da nuvem" width="88" height="88">
+
 [![CI](https://github.com/Felixthenrique/nimbo-bank/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Felixthenrique/nimbo-bank/actions/workflows/ci.yml)
 
 A mobile-first digital banking simulator built with **Java, Spring Boot, React and TypeScript**. Nimbo explores how a banking application can handle transactions, persistence, authentication and a responsive user experience.
