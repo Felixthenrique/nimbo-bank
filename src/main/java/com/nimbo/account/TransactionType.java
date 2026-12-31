@@ -9,5 +9,7 @@ public enum TransactionType {
     TRANSFER_IN,
     LOAN_DISBURSEMENT,
     LOAN_REPAYMENT,
-    CARD_PAYMENT
+    CARD_PAYMENT,
+    RESERVE_SAVE,
+    RESERVE_REDEEM
 }

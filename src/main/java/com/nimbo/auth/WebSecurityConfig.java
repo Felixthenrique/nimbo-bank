@@ -92,6 +92,8 @@ class WebSecurityConfig {
                                 account + "/security/webauthn/authentication-options",
                                 account + "/security/webauthn/authorizations",
                                 account + "/security/webauthn/credentials/removal").access(owner)
+                        .requestMatchers(HttpMethod.GET, account + "/reserve").access(owner)
+                        .requestMatchers(HttpMethod.POST, account + "/reserve/saves", account + "/reserve/redemptions").access(owner)
                         .requestMatchers(HttpMethod.GET, account + "/credit", account + "/credit/card", account + "/credit/card/access", account + "/credit/card/catalog",
                                 account + "/credit/card/invoices", account + "/credit/loans").access(owner)
                         .requestMatchers(HttpMethod.POST, account + "/credit/card", account + "/credit/card/details",

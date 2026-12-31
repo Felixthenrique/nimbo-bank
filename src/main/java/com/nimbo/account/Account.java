@@ -42,6 +42,9 @@ class Account {
     @Column(name = "balance_cents", nullable = false)
     private int balanceCents;
 
+    @Column(name = "reserve_cents", nullable = false)
+    private int reserveCents;
+
     @Transient
     private final List<Transaction> history = new ArrayList<>();
 
@@ -79,6 +82,31 @@ class Account {
 
     public synchronized int getBalanceCents() {
         return balanceCents;
+    }
+
+    synchronized int getReserveCents() {
+        return reserveCents;
+    }
+
+    /** Moves money between the two internal balances; never creates funds. */
+    synchronized Transaction reserveMovement(TransactionType type, int cents) {
+        requirePositive(cents);
+        if (type == TransactionType.RESERVE_SAVE) {
+            ensureCanDebit(cents);
+            if (cents > Integer.MAX_VALUE - reserveCents) {
+                throw new OperationRejectedException(Reason.BALANCE_LIMIT_EXCEEDED, "Reserve balance limit exceeded.");
+            }
+            reserveCents += cents;
+        } else if (type == TransactionType.RESERVE_REDEEM) {
+            if (cents > reserveCents) {
+                throw new OperationRejectedException(Reason.INSUFFICIENT_RESERVE, "Insufficient reserve balance.");
+            }
+            ensureCanCredit(cents);
+            reserveCents -= cents;
+        } else {
+            throw new IllegalArgumentException("Unsupported reserve movement.");
+        }
+        return apply(type, cents, null, TransferNote.NONE, UUID.randomUUID(), now());
     }
 
     /** Opening entry, created only while the new account is still in the registration transaction. */
@@ -199,7 +227,8 @@ class Account {
     private Transaction apply(TransactionType type, int amountCents, Account counterparty, TransferNote note,
                               UUID transactionId, Instant timestamp) {
         boolean credit = type == TransactionType.INITIAL_BALANCE || type == TransactionType.DEPOSIT
-                || type == TransactionType.TRANSFER_IN || type == TransactionType.LOAN_DISBURSEMENT;
+                || type == TransactionType.TRANSFER_IN || type == TransactionType.LOAN_DISBURSEMENT
+                || type == TransactionType.RESERVE_REDEEM;
         balanceCents = credit ? balanceCents + amountCents : balanceCents - amountCents;
         // For Pix, identify the counterparty by holder name and key; its account ID remains internal.
         boolean showAccountId = counterparty != null && note.pixKey() == null;

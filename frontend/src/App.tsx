@@ -34,11 +34,13 @@ export type View =
   | 'credit'
   | 'credit-card'
   | 'loan'
-  | 'score';
+  | 'score'
+  | 'reserve';
 
 const CreditHub = lazy(() => import('./screens/CreditHub').then(m => ({ default: m.CreditHub })));
 const CreditCardScreen = lazy(() => import('./screens/CreditCard').then(m => ({ default: m.CreditCardScreen })));
 const LoanScreen = lazy(() => import('./screens/Loan').then(m => ({ default: m.LoanScreen })));
+const ReserveScreen = lazy(() => import('./screens/Reserve').then(m => ({ default: m.ReserveScreen })));
 const ScoreScreen = lazy(() => import('./screens/Score').then(m => ({ default: m.ScoreScreen })));
 
 type TransferStart = { contact: PixContact } | { code: PixCode } | undefined;
@@ -153,7 +155,7 @@ export function App() {
   }
 
   function mainPage(content: ReactNode, active: MainTab) {
-    return <div className="app-shell">{content}<BottomNav active={active} onNavigate={navigateTab} /></div>;
+    return <div className="app-shell"><BottomNav active={active} onNavigate={navigateTab} accountId={accountId ?? undefined} onProfile={() => open('profile')} />{content}</div>;
   }
 
   function startTransfer(start?: TransferStart) {
@@ -214,6 +216,8 @@ export function App() {
       return <Suspense fallback={creditFallback}><CreditCardScreen key={accountId} accountId={accountId} onBack={back} onSettled={refresh} /></Suspense>;
     case 'loan':
       return <Suspense fallback={creditFallback}><LoanScreen key={accountId} accountId={accountId} onBack={back} onSettled={refresh} onScore={() => open('score')} /></Suspense>;
+    case 'reserve':
+      return <Suspense fallback={creditFallback}><ReserveScreen key={accountId} accountId={accountId} onBack={back} onSettled={refresh} /></Suspense>;
     case 'score':
       return <Suspense fallback={creditFallback}><ScoreScreen key={accountId} accountId={accountId} onBack={back} /></Suspense>;
     case 'statement':

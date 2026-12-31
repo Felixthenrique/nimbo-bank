@@ -28,11 +28,18 @@ public record MovementIntent(
     public enum Kind {
         PIX,
         TRANSFER,
-        WITHDRAWAL, CARD_ISSUE, CARD_DETAILS, CARD_LOCK, CARD_UNLOCK, CARD_PURCHASE, CARD_PAYMENT, LOAN_CONTRACT, LOAN_REPAYMENT
+        WITHDRAWAL, CARD_ISSUE, CARD_DETAILS, CARD_LOCK, CARD_UNLOCK, CARD_PURCHASE, CARD_PAYMENT, LOAN_CONTRACT, LOAN_REPAYMENT, RESERVE_SAVE, RESERVE_REDEEM
     }
 
     public static MovementIntent withdrawal(UUID source, Integer amountCents) {
         return new MovementIntent(source, Kind.WITHDRAWAL, positive(amountCents), null, null, null, null, null);
+    }
+
+    public static MovementIntent reserve(UUID source, Kind kind, Integer cents) {
+        if (kind != Kind.RESERVE_SAVE && kind != Kind.RESERVE_REDEEM) {
+            throw new AuthException(AuthException.Code.INVALID_OPERATION, "Invalid reserve operation.");
+        }
+        return new MovementIntent(source, kind, positive(cents), null, null, null, null, null);
     }
 
     public static MovementIntent transfer(UUID source, UUID toAccountId, Integer amountCents) {

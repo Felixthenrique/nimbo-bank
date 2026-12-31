@@ -16,6 +16,8 @@ All accounts, balances, Pix payments and credit products are simulated. No real 
 - Paginated transaction history with date and text filters and reopenable receipts.
 - Movement PIN, device confirmation with WebAuthn and transaction receipts.
 - Virtual credit card, simulated purchases and invoices, loans and Nimbo Score.
+- Nimbo Reserve: safe internal saving and redemption, separate from available funds.
+- Responsive desktop workspace and mobile navigation.
 
 ## Engineering highlights
 
@@ -60,7 +62,7 @@ Open [http://localhost:5173](http://localhost:5173) and create a test account.
 
 GitHub Actions runs backend, frontend and full-stack integration tests and the production build against an isolated PostgreSQL database.
 
-This source release passed 679 local tests (327 backend, 339 frontend, 13 full-stack) and the production build.
+The reserve release passed 688 local tests (333 backend, 341 frontend, 14 full-stack) and the production build.
 
 [View CI runs](https://github.com/Felixthenrique/nimbo-bank/actions/workflows/ci.yml) · [Local test instructions](docs/TECHNICAL.md#tests)
 
@@ -69,5 +71,6 @@ This source release passed 679 local tests (327 backend, 339 frontend, 13 full-s
 - [Technical reference](docs/TECHNICAL.md) — setup, architecture, REST API, database schema and tests.
 - [Backend walkthrough](docs/WALKTHROUGH.md) — design decisions and key implementation details.
 - [Credit API](docs/CREDIT_API.md) — simulated card and loan contracts.
+- [Reserve API](docs/RESERVE_API.md) — internal saving, redemption and balance invariants.
 - [Docker demo deployment](docs/DEPLOYMENT.md) — run an isolated demo.
 - [Security controls](docs/SECURITY.md) — scope, protections and public-demo constraints.

@@ -25,7 +25,7 @@ import {
   type MovementOperation,
   getCreditProfile, getCreditCard, getCardAccess, issueCreditCard, revealCardDetails, makeCardPurchase, getRandomCreditPurchase,
   listCreditInvoices, payCreditInvoice, setCreditCardLock, quoteLoan, contractLoan,
-  listCreditLoans, payLoanInstallment,
+  listCreditLoans, payLoanInstallment, getReserve, saveReserve, redeemReserve,
 } from './api';
 
 // PIN fictício usado só nesta integração, nunca uma senha real.
@@ -623,6 +623,21 @@ describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
     const replay = await viaBrowser({ cookie: oldCookie, csrf: null }, `/api/accounts/${me}/statement`);
     expect(replay.status).toBe(401);
     expect((await rejected(currentUser())).kind).toBe('unauthenticated');
+  });
+
+  it('moves reserve funds both ways with exact PIN, separate balance, and statement receipt', async () => {
+    const me = await createAccount();
+    await deposit(me, 10000);
+    const saved = await saveReserve(me, 4500, await tokenFor(me, { type: 'RESERVE_SAVE', amountCents: 4500 }));
+    expect(saved.type).toBe('RESERVE_SAVE');
+    expect(await getReserve(me)).toEqual({ availableCents: 5500, reservedCents: 4500 });
+    expect(await getBalance(me)).toBe(5500);
+    const wrong = await tokenFor(me, { type: 'RESERVE_SAVE', amountCents: 2000 });
+    expect((await rejected(redeemReserve(me, 2000, wrong))).kind).toBe('authorization');
+    const redeemed = await redeemReserve(me, 2000, await tokenFor(me, { type: 'RESERVE_REDEEM', amountCents: 2000 }));
+    expect(redeemed.type).toBe('RESERVE_REDEEM');
+    expect(await getReserve(me)).toEqual({ availableCents: 7500, reservedCents: 2500 });
+    expect((await getStatementPage(me, { q: 'nimbo reserva' })).transactions.map(t => t.type)).toEqual(['RESERVE_SAVE', 'RESERVE_REDEEM']);
   });
 
   it('Gerar QR Code: escolhe a chave sozinho e só cria uma aleatória quando não há nenhuma', async () => {

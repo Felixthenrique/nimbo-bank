@@ -2,7 +2,7 @@ import { MAX_CENTS, formatBRL } from './money';
 import type { PixKeyType } from './pix';
 import { rememberPendingPix, forgetPendingPix, pendingPixRecord } from './pendingPix';
 
-export type TransactionType = 'INITIAL_BALANCE' | 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER_OUT' | 'TRANSFER_IN' | 'LOAN_DISBURSEMENT' | 'LOAN_REPAYMENT' | 'CARD_PAYMENT';
+export type TransactionType = 'INITIAL_BALANCE' | 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER_OUT' | 'TRANSFER_IN' | 'LOAN_DISBURSEMENT' | 'LOAN_REPAYMENT' | 'CARD_PAYMENT' | 'RESERVE_SAVE' | 'RESERVE_REDEEM';
 
 export interface Transaction {
   transactionId: string;
@@ -129,7 +129,7 @@ export class ApiError extends Error {
 export type MovementOperation =
   | { type: 'PIX'; key: string; keyType?: PixKeyType; keyId: string; amountCents: number; description?: string }
   | { type: 'TRANSFER'; toAccountId: string; amountCents: number }
-  | { type: 'WITHDRAWAL'; amountCents: number }
+  | { type: 'WITHDRAWAL' | 'RESERVE_SAVE' | 'RESERVE_REDEEM'; amountCents: number }
   | { type: 'CARD_ISSUE' | 'CARD_DETAILS' | 'CARD_LOCK' | 'CARD_UNLOCK' }
   | { type: 'CARD_PURCHASE'; amountCents: number; description: string; installments: number; toAccountId?: string }
   | { type: 'CARD_PAYMENT'; amountCents: number; description: string }
@@ -333,6 +333,8 @@ function describeError(status: number, code: string, body: unknown, mutation: bo
       return new ApiError('invalid', 'Não foi possível identificar a operação. Recarregue a página.', false, detail);
     case 'IDEMPOTENCY_CONFLICT':
       return new ApiError('invalid', 'O identificador já pertence a outra operação. Confira o extrato.', true, detail);
+    case 'INSUFFICIENT_RESERVE':
+      return new ApiError('insufficient_funds', 'Você não tem esse valor guardado na reserva.', false, detail);
     case 'INSUFFICIENT_FUNDS':
       return new ApiError('insufficient_funds', 'Saldo insuficiente para esta operação.', false, detail);
     case 'TEMPORARY_DEMO_ISOLATION':
@@ -560,6 +562,7 @@ const pendingMovements = new Map<string, string>();
 // Store only the opaque fingerprint of one outstanding credit mutation. No payload, PIN,
 // card details, or authorization token is persisted. A different operation must wait until
 // the user checks the previous result rather than risking a duplicate contract or purchase.
+const reservePendingKey = (accountId: string) => 'nimbo.pendingReserve.' + accountId;
 const creditPendingKey = (accountId: string) => 'nimbo.pendingCredit.' + accountId;
 export function hasPendingCredit(accountId: string): boolean {
   try { return typeof window !== 'undefined' && localStorage.getItem(creditPendingKey(accountId)) !== null; }
@@ -580,6 +583,8 @@ async function movementPost<T = Transaction>(path: string, body: unknown, token?
   let storageKey: string;
   let key: string;
   const creditAccount = creditMutationAccount(path);
+  const reserveAccount = /^\/accounts\/([^/]+)\/reserve\/(saves|redemptions)$/.exec(path)?.[1];
+
   try {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path + '\n' + serialized));
     storageKey = 'nimbo.pendingMovement.' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
@@ -589,12 +594,19 @@ async function movementPost<T = Transaction>(path: string, body: unknown, token?
         throw new ApiError('invalid', 'Existe uma operação de crédito com resultado pendente. Confira suas faturas ou empréstimos antes de iniciar outra.', true);
       }
     }
+    if (reserveAccount && typeof window !== 'undefined') {
+      const existing = localStorage.getItem(reservePendingKey(reserveAccount));
+      if (existing && existing !== storageKey) {
+        throw new ApiError('invalid', 'Há uma movimentação da reserva pendente. Confira o resultado ou repita exatamente a operação anterior.', true);
+      }
+    }
     key = (typeof window !== 'undefined' ? localStorage.getItem(storageKey) : null)
       ?? pendingMovements.get(storageKey) ?? crypto.randomUUID();
     if (typeof window !== 'undefined') localStorage.setItem(storageKey, key);
     pendingMovements.set(storageKey, key);
     if (pixAccountId) rememberPendingPix(pixAccountId, key, storageKey);
     if (creditAccount && typeof window !== 'undefined') localStorage.setItem(creditPendingKey(creditAccount), storageKey);
+    if (reserveAccount && typeof window !== 'undefined') localStorage.setItem(reservePendingKey(reserveAccount), storageKey);
   } catch (e) {
     if (e instanceof ApiError) throw e;
     // Sem persistência, não arriscamos perder a identificação ao recarregar a página.
@@ -605,6 +617,9 @@ async function movementPost<T = Transaction>(path: string, body: unknown, token?
     if (pixAccountId) forgetPendingPix(pixAccountId, key);
     if (creditAccount && typeof window !== 'undefined' && localStorage.getItem(creditPendingKey(creditAccount)) === storageKey) {
       localStorage.removeItem(creditPendingKey(creditAccount));
+    }
+    if (reserveAccount && typeof window !== 'undefined' && localStorage.getItem(reservePendingKey(reserveAccount)) === storageKey) {
+      localStorage.removeItem(reservePendingKey(reserveAccount));
     }
   }
 
@@ -704,6 +719,36 @@ export function getStatementPage(accountId: string, options: StatementPageOption
     if (value) params.set(key, value);
   }
   return request<StatementPage>(`/accounts/${accountId}/statement/page?${params}`, { signal: options.signal });
+}
+
+export interface ReserveBalance { availableCents: number; reservedCents: number }
+export const getReserve = (accountId: string): Promise<ReserveBalance> => request('/accounts/' + accountId + '/reserve');
+export const saveReserve = (accountId: string, amountCents: number, token: string): Promise<Transaction> =>
+  movementPost('/accounts/' + accountId + '/reserve/saves', { amountCents }, token);
+export const redeemReserve = (accountId: string, amountCents: number, token: string): Promise<Transaction> =>
+  movementPost('/accounts/' + accountId + '/reserve/redemptions', { amountCents }, token);
+
+export function hasPendingReserve(accountId: string): boolean {
+  try { return localStorage.getItem(reservePendingKey(accountId)) !== null; } catch { return false; }
+}
+export async function checkPendingReserve(accountId: string): Promise<Transaction | null> {
+  const fingerprint = localStorage.getItem(reservePendingKey(accountId));
+  if (!fingerprint) return null;
+  const id = localStorage.getItem(fingerprint);
+  if (!id) {
+    // The completed request cleared its identifier before the app closed.
+    localStorage.removeItem(reservePendingKey(accountId));
+    return null;
+  }
+  const result = await request<{ status: 'COMPLETED' | 'UNCONFIRMED'; receipt: Transaction | null }>(
+    '/accounts/' + accountId + '/movements/' + id);
+  if (result.status === 'UNCONFIRMED') return null;
+  if (!result.receipt || !['RESERVE_SAVE', 'RESERVE_REDEEM'].includes(result.receipt.type)) {
+    throw new ApiError('server', 'Não foi possível identificar o comprovante da reserva.');
+  }
+  clearMovement(fingerprint, id);
+  if (localStorage.getItem(reservePendingKey(accountId)) === fingerprint) localStorage.removeItem(reservePendingKey(accountId));
+  return result.receipt;
 }
 
 export function deposit(accountId: string, amountCents: number): Promise<Transaction> {

@@ -222,6 +222,33 @@ guest_pix={"key":guest_key["value"],"keyType":"RANDOM","keyId":guest_key["keyId"
 grant=authenticated(guest_path+"/security/authorizations",guest_a,201,method="POST",body={"pin":pin,"operation":{**guest_pix,"type":"PIX"}})
 authenticated(guest_path+"/pix/transfers",guest_a,200,method="POST",body=guest_pix,extra={"X-Nimbo-Authorization":grant["token"],"Idempotency-Key":str(uuid.uuid4())})
 require(authenticated(guest_path,guest_a)==opening-100,"Guest Pix did not debit its own account")
+# Reserve remains private and conserves the guest's funds through the public-mode proxy.
+reserve=guest_path+"/reserve"
+before=opening-100
+require(authenticated(reserve,guest_a)=={"availableCents":before,"reservedCents":0},"Unexpected initial reserve")
+authenticated("/api/accounts/"+guest_b[1]+"/reserve",guest_a,403)
+require(status(reserve,ip=guest_a[0])==401,"Anonymous reserve read accepted")
+reserve_amount={"amountCents":500}
+authenticated(reserve+"/saves",guest_a,403,method="POST",body=reserve_amount,use_csrf=False,
+              extra={"Idempotency-Key":str(uuid.uuid4())})
+authenticated(reserve+"/saves",guest_a,401,method="POST",body=reserve_amount,
+              extra={"Idempotency-Key":str(uuid.uuid4())})
+require(authenticated(reserve,guest_a)=={"availableCents":before,"reservedCents":0},"Unauthorized reserve changed funds")
+time.sleep(4)
+reserve_grant=authenticated(guest_path+"/security/authorizations",guest_a,201,method="POST",
+                            body={"pin":pin,"operation":{"type":"RESERVE_SAVE",**reserve_amount}})
+reserve_headers={"X-Nimbo-Authorization":reserve_grant["token"],"Idempotency-Key":str(uuid.uuid4())}
+saved=authenticated(reserve+"/saves",guest_a,200,method="POST",body=reserve_amount,extra=reserve_headers)
+replayed=authenticated(reserve+"/saves",guest_a,200,method="POST",body=reserve_amount,extra=reserve_headers)
+require(saved["transactionId"]==replayed["transactionId"],"Reserve request repeated the movement")
+require(authenticated(reserve,guest_a)=={"availableCents":before-500,"reservedCents":500},"Save failed conservation")
+redeem_amount={"amountCents":200}
+redeem_grant=authenticated(guest_path+"/security/authorizations",guest_a,201,method="POST",
+                            body={"pin":pin,"operation":{"type":"RESERVE_REDEEM",**redeem_amount}})
+authenticated(reserve+"/redemptions",guest_a,200,method="POST",body=redeem_amount,
+              extra={"X-Nimbo-Authorization":redeem_grant["token"],"Idempotency-Key":str(uuid.uuid4())})
+require(authenticated(reserve,guest_a)=={"availableCents":before-300,"reservedCents":300},"Redemption failed conservation")
+print("PASS: reserve isolation, CSRF, PIN, idempotency and balance conservation")
 authenticated("/api/auth/logout",guest_a,204,method="POST")
 require(status("/api/auth/me",ip=guest_a[0],cookie=guest_a[2])==401,"Guest logout did not revoke its session")
 print("PASS: one-click guest access, 30-minute expiry, private session, isolated Pix and guest logout")

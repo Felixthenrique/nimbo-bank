@@ -103,17 +103,15 @@ describe('Home', () => {
     expect(props.onProfile).toHaveBeenCalledOnce();
   });
 
-  it('opens the new credit products and keeps only Nimbo Reserva as an upcoming feature', () => {
+  it('opens credit and reserve products', () => {
     const { onNavigate } = setup();
     const products = screen.getByRole('region', { name: 'Para você' });
     fireEvent.click(within(products).getByRole('button', { name: /Cartão de crédito/ }));
     fireEvent.click(within(products).getByRole('button', { name: /Empréstimo/ }));
     fireEvent.click(within(products).getByRole('button', { name: /Nimbo Score/ }));
-    expect(onNavigate.mock.calls.map(([target]) => target)).toEqual(['credit-card', 'loan', 'score']);
-    const section = screen.getByRole('region', { name: 'Próximos recursos' });
-    expect(within(section).getByText('Nimbo Reserva')).toBeTruthy();
-    expect(within(section).getAllByText('Em breve')).toHaveLength(1);
-    expect(within(section).queryAllByRole('button')).toHaveLength(0);
+    fireEvent.click(within(products).getByRole('button', { name: /Nimbo Reserva/ }));
+    expect(onNavigate.mock.calls.map(([target]) => target)).toEqual(['credit-card', 'loan', 'score', 'reserve']);
+    expect(screen.queryByText('Em breve')).toBeNull();
   });
 
   it('sem movimentações, mostra o mascote e um atalho para receber Pix', () => {

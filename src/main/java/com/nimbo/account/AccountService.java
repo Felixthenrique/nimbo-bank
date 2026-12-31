@@ -50,6 +50,24 @@ public class AccountService {
         return movement;
     }
 
+    /** Both balance partitions are read from the same account row. */
+    @Transactional(readOnly = true)
+    public ReserveBalance reserveBalance(UUID accountId) {
+        Account account = accounts.require(accountId);
+        return new ReserveBalance(account.getBalanceCents(), account.getReserveCents());
+    }
+
+    public record ReserveBalance(int availableCents, int reservedCents) {}
+
+    /** Posts an internal reserve transfer while holding the same lock as every other debit and credit. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Transaction reserveMovement(UUID accountId, TransactionType type, int cents) {
+        Account account = accounts.requireForUpdate(accountId);
+        Transaction movement = account.reserveMovement(type, cents);
+        ledger.saveAndFlush(new LedgerEntry(accountId, null, movement));
+        return movement;
+    }
+
     /** Opens a fictitious recipient account without login and with a zero balance. */
     @Transactional
     public AccountReference open(String holderName) {

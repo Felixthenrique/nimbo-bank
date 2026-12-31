@@ -82,7 +82,7 @@ Migrations live in [`src/main/resources/db/migration`](../src/main/resources/db/
 
 `V4__movement_idempotency.sql` creates **`movement_idempotency`**, linking each account and request UUID to the committed ledger transaction and its original response.
 
-`V5` establishes simulated opening balances. `V6` through `V9` add the credit engine, card locking, rounded limits and seeded purchase catalog. `V10` adds an account/date index for paginated statements. `V11` adds persistent public-demo quotas; `V12` adds temporary demo accounts and their expiry constraints.
+`V5` establishes simulated opening balances. `V6` through `V9` add the credit engine, card locking, rounded limits and seeded purchase catalog. `V10` adds an account/date index for paginated statements. `V11` adds persistent public-demo quotas; `V12` adds temporary demo accounts and their expiry constraints. `V13` adds the zero-initialized internal reserve balance and two ledger types (see [Reserve API](RESERVE_API.md)).
 
 **Not persisted on purpose:** movement authorization tokens, pending WebAuthn challenges, HTTP sessions and login-throttle counters stay in memory. A restart invalidates them, and the user signs in and confirms again.
 
@@ -135,7 +135,7 @@ Open http://127.0.0.1:5173 and choose **Criar conta de teste** (name, suggested 
 ```bash
 npm test                 # frontend unit and component tests (integration tests are skipped here)
 npm run build            # TypeScript check and production build
-npm run test:integration # 13 real API tests; use the isolated instance described below
+npm run test:integration # 14 real API tests; use the isolated instance described below
 ```
 
 **Isolated instance for experiments** (does not touch the default 8080/5173 or `nimbo_demo`): point the API at a separate database and ports. The integration test registers many accounts from one address, so raise the registration limit for that instance only.
@@ -159,7 +159,7 @@ In Node there is no browser cookie store, so `integration.test.ts` keeps one coo
 
 The layout is mobile-first and checked at 320 px and 430–440 px wide (large phones such as the iPhone 16 Pro Max); on a desktop it is shown as a centred column. The visual identity is Nimbo's own: mist white, night-blue text, soft fog blue, green only for success.
 
-- **Home.** A top bar with the Nimbo logo and profile avatar that stays pinned while scrolling (opaque, below the notch safe area). Greeting with the fictitious holder name, a light balance card with a show/hide toggle (remembered in this browser), a refresh button; the account id is in the profile. A fixed bottom navigation links Home, Pix, Credit, Statement and Menu, and is hidden during transfers and other focused flows. The hidden balance uses the closed-eye Nimbo cloud mark. Main actions: **Pix** (opens the Pix area), **Transferir** (goes straight to the transfer by key), **Receber**. Then the latest four entries, with the full paginated statement available separately, and implemented credit products for card limits, simulated purchases/invoices, loans and Nimbo Score. Nimbo Reserva is marked *Em breve*. *Meu perfil* stores an optional photo and display nickname only in this browser, per test account. The nickname is not the account holder name. Switch account returns to the entry screen; sign out clears the remembered account ID. Account closure is marked as upcoming.
+- **Home.** A top bar with the Nimbo logo and profile avatar that stays pinned while scrolling (opaque, below the notch safe area). Greeting with the fictitious holder name, a light balance card with a show/hide toggle (remembered in this browser), a refresh button; the account id is in the profile. A fixed bottom navigation links Home, Pix, Credit, Statement and Menu, and is hidden during transfers and other focused flows. The hidden balance uses the closed-eye Nimbo cloud mark. Main actions: **Pix** (opens the Pix area), **Transferir** (goes straight to the transfer by key), **Receber**. Then the latest four entries, with the full paginated statement available separately, and implemented credit products for card limits, simulated purchases/invoices, loans and Nimbo Score. Nimbo Reserva supports saving and redeeming the account’s own simulated funds. At desktop widths, a horizontal navigation and two-column dashboard replace the mobile layout; focused confirmation flows remain narrow for readability. *Meu perfil* stores an optional photo and display nickname only in this browser, per test account. The nickname is not the account holder name. Switch account returns to the entry screen; sign out clears the remembered account ID. Account closure is marked as upcoming.
 - **Pix area.** Four shortcuts (*Ler QR Code*, *Pix Copia e Cola*, *Minhas chaves*, *Gerar QR Code*), suggestions taken from the fictitious example recipients already saved in this browser, and **Nova transferência**, which opens the usual lookup → amount → review → confirm flow. Back always returns to the screen you came from.
 
 ### Simulated QR Code and Copia e Cola

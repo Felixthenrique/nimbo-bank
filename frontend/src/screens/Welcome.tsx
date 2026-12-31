@@ -104,6 +104,7 @@ export function Welcome({ notice, onSignedIn }: Props) {
         {!registering && <Mascot mood={busy ? 'busy' : 'happy'} size={148} />}
       </section>
 
+      <div className="welcome__access">
       {notice && (
         <p className="alert alert--info" role="status">
           {notice}
@@ -241,6 +242,7 @@ export function Welcome({ notice, onSignedIn }: Props) {
           </p>
         )}
       </form>
+      </div>
 
       <footer className="disclaimer">
         Ambiente de simulação. Não use dados pessoais nem senhas reais.

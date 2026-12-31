@@ -15,6 +15,8 @@ export const typeLabel: Record<Transaction['type'], string> = {
   LOAN_DISBURSEMENT: 'Empréstimo contratado',
   LOAN_REPAYMENT: 'Parcela de empréstimo',
   CARD_PAYMENT: 'Pagamento de fatura',
+  RESERVE_SAVE: 'Guardado no Nimbo Reserva',
+  RESERVE_REDEEM: 'Resgate do Nimbo Reserva',
 };
 
 /** Título do lançamento; transferências feitas por chave aparecem como Pix. */
@@ -24,7 +26,7 @@ export function transactionLabel(t: Transaction): string {
 }
 
 export function isCredit(t: Transaction): boolean {
-  return t.type === 'INITIAL_BALANCE' || t.type === 'DEPOSIT' || t.type === 'TRANSFER_IN' || t.type === 'LOAN_DISBURSEMENT';
+  return t.type === 'INITIAL_BALANCE' || t.type === 'DEPOSIT' || t.type === 'TRANSFER_IN' || t.type === 'LOAN_DISBURSEMENT' || t.type === 'RESERVE_REDEEM';
 }
 
 const time = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });

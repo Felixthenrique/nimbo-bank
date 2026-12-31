@@ -1,4 +1,7 @@
 import { Icon, type IconName } from './Icon';
+import { Logo } from './Cloud';
+import { Avatar } from './Avatar';
+import { savedProfile } from '../storage';
 
 export type MainTab = 'home' | 'pix' | 'credit' | 'statement' | 'menu';
 
@@ -10,9 +13,11 @@ const tabs: { target: MainTab; label: string; icon: IconName }[] = [
   { target: 'menu', label: 'Menu', icon: 'menu' },
 ];
 
-export function BottomNav({ active, onNavigate }: { active: MainTab; onNavigate: (tab: MainTab) => void }) {
+export function BottomNav({ active, onNavigate, accountId, onProfile }: { active: MainTab; onNavigate: (tab: MainTab) => void; accountId?: string; onProfile?: () => void }) {
   return (
-    <nav className="bottom-nav" aria-label="Navegação principal">
+    <header className="bottom-nav">
+      <span className="desktop-nav__brand" aria-hidden="true"><Logo size={38} /><span className="brand-name">Nimbo</span></span>
+      <nav className="desktop-nav__tabs" aria-label="Navegação principal">
       {tabs.map(({ target, label, icon }) => (
         <button key={target} type="button" className={`bottom-nav__item ${active === target ? 'is-active' : ''}`}
           onClick={() => onNavigate(target)} aria-label={`Ir para ${label}`} aria-current={active === target ? 'page' : undefined}>
@@ -20,6 +25,8 @@ export function BottomNav({ active, onNavigate }: { active: MainTab; onNavigate:
           <span>{label}</span>
         </button>
       ))}
-    </nav>
+      </nav>
+      {accountId && onProfile && <button className="desktop-nav__profile profile-avatar" onClick={onProfile} aria-label="Abrir meu perfil"><Avatar photo={savedProfile(accountId).avatar} size={42} /></button>}
+    </header>
   );
 }

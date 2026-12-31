@@ -8,6 +8,7 @@ public class OperationRejectedException extends RuntimeException {
 
     public enum Reason {
         INSUFFICIENT_FUNDS,
+        INSUFFICIENT_RESERVE,
         SELF_TRANSFER,
         TEST_CREDIT_DISABLED,
         BALANCE_LIMIT_EXCEEDED,

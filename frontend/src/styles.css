@@ -1831,3 +1831,117 @@ body { background: linear-gradient(160deg, #edf5fa, #dceefa); }
 .guest-entry__button { width: 100%; min-height: 48px; }
 .guest-entry__divider { display: flex; align-items: center; gap: 10px; color: var(--muted, #526b7c); font-size: .78rem; justify-content: center; }
 .guest-entry__divider::before, .guest-entry__divider::after { content: ''; flex: 1; height: 1px; background: #bcd5e7; }
+
+/* Reserve */
+.reserve-hero { position:relative; display:flex; align-items:center; gap:8px; padding:24px 18px; min-height:168px; border-radius:22px; background:linear-gradient(145deg,#26364a,#426983); color:#fff; overflow:hidden; }
+.reserve-hero__content { display:grid; gap:9px; flex:1; min-width:0; padding-right:2px; }
+.reserve-eyebrow { color:#dbe7ee; font-size:.72rem; font-weight:700; letter-spacing:.1em; }
+.reserve-hero strong { color:white; font-size:clamp(1.35rem,6.5vw,2.1rem); line-height:1.12; letter-spacing:-.04em; overflow-wrap:anywhere; }
+.reserve-hero small { color:#dbe7ee; font-size:.79rem; line-height:1.4; }
+.reserve-hero .mascot { flex-shrink:0; margin-top:16px; }
+.reserve-eye { position:absolute; right:13px; top:10px; background:transparent; border:0; color:white; border-radius:8px; padding:7px; cursor:pointer; }
+.reserve-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.reserve-actions .btn { min-width:0; padding-inline:7px; }
+.reserve-available { text-align:right; min-width:0; overflow-wrap:anywhere; }
+.reserve-info { border-color:#c9dbe8; }
+
+/* Responsive banking workspace: mobile keeps its bottom tabs; desktop uses a
+   restrained horizontal navigation and purpose-built content grids. */
+.desktop-nav__brand, .bottom-nav .desktop-nav__profile { display: none; }
+.home__overview, .welcome__access { display: contents; }
+.desktop-nav__tabs { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
+
+@media (min-width: 640px) and (max-width: 899px) {
+  .screen { width: calc(100% - 40px); max-width: 640px; }
+  .bottom-nav { width: min(100%, 640px); }
+}
+
+@media (min-width: 900px) {
+  body { background: #e9f2f8; }
+  .screen { width: calc(100% - 48px); max-width: 640px; margin: 28px auto;
+    --pad-top: 28px; --pad-x: 32px; padding-bottom: 32px; }
+  .screen > * { min-width: 0; }
+  .screen > .topbar:not(.home__bar) { gap: 12px; }
+  .screen > .topbar:not(.home__bar) .topbar__title { font-size: 1.5rem; text-align: left; }
+  .app-shell { min-height: 100dvh; }
+  .bottom-nav { position: sticky; inset: 0 0 auto; transform: none; width: 100%;
+    min-height: 76px; padding: 10px max(28px, calc((100% - 1160px)/2));
+    display: flex; align-items: center; justify-content: space-between; gap: 20px;
+    background: #f8fbfd; border: 0; border-bottom: 1px solid #cbdde9;
+    border-radius: 0; box-shadow: 0 2px 12px rgb(38 54 74 / 5%); }
+  .desktop-nav__brand { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+  .desktop-nav__brand .brand-name { font-size: 1.35rem; transform: none; }
+  .desktop-nav__tabs { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; }
+  .bottom-nav .desktop-nav__profile { display: inline-flex; }
+  .bottom-nav__item { flex-direction: row; gap: 8px; min-height: 46px; padding: 8px 13px;
+    white-space: nowrap; font-size: .91rem; }
+  .bottom-nav__icon { width: 24px; height: 26px; }
+  .bottom-nav__item:hover:not(.is-active) { background: #e5eff6; }
+  .app-shell > .screen { padding-bottom: 32px; }
+  .app-shell > :is(.home,.pix-hub,.credit-hub,.statement-screen,.menu-screen) {
+    max-width: 1160px; width: calc(100% - 56px); padding: 8px 0 44px; margin: 28px auto 0;
+    border-radius: 0; box-shadow: none; background: transparent; gap: 22px; }
+  .app-shell .home__bar { display: none; }
+  .app-shell .toast { bottom: 28px; }
+  .home { display: grid; align-items: start;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-areas: "greeting greeting" "overview products" "recent products"; }
+  .home .greeting { grid-area: greeting; flex-direction: row; align-items: center; gap: 14px; }
+  .home .greeting h1 { font-size: 2rem; }
+  .home__overview { display: flex; flex-direction: column; gap: 14px; grid-area: overview; min-width: 0; }
+  .home__recent { grid-area: recent; }
+  .home__products { grid-area: products; }
+  .home .balance { min-height: 200px; justify-content: center; padding: 25px 26px; }
+  .home .balance__value { font-size: clamp(2.2rem, 3vw, 3.15rem); }
+  .home .balance__value--long { font-size: clamp(1.8rem, 2.6vw, 2.6rem); }
+  .home .balance__cloud { width: 255px; }
+  .home .actions { gap: 12px; }
+  .home .action { min-height: 98px; font-size: .95rem; }
+  .home :is(.home__recent,.home__products) { padding: 24px; }
+  .home__products .menu-option { padding: 20px 0; }
+  .home .section-head h2 { font-size: 1.16rem; }
+  .pix-hub > .btn--primary { align-self: flex-start; min-width: 260px; }
+  .pix-hub .pix-shortcuts { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  .pix-hub .pix-tile { min-height: 110px; font-size: 1rem; }
+  .pix-hub .card { padding: 24px; }
+  .statement-screen { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); align-items: start; }
+  .statement-screen > :is(.topbar,.alert,.empty,.card) { grid-column: 1/-1; }
+  .statement-screen > .balance { min-height: 160px; }
+  .statement-screen .filters { align-self: center; }
+  .statement-screen > .card { padding: 24px; }
+  .credit-hub .credit-loan-hero { min-height: 158px; padding: 28px; }
+  .credit-hub .credit-loan-hero h2 { font-size: 1.65rem; }
+  .credit-hub .credit-loan-hero small { font-size: .96rem; }
+  .credit-hub > .menu-options { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px;
+    padding: 0; background: transparent; border: 0; box-shadow: none; }
+  .credit-hub .menu-option { border: 1px solid #cbdde9; background: #fff; border-radius: 18px;
+    min-height: 138px; padding: 20px; display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 10px; align-items: center; box-shadow: var(--shadow); }
+  .credit-hub .menu-option__text { min-width: 0; }
+  .menu-screen .menu-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; padding: 24px; }
+  .menu-screen .menu-options h2 { grid-column: 1/-1; }
+  .menu-screen .menu-option { padding: 20px 12px; border: 1px solid #cbdde9; border-radius: 14px; }
+  .menu-screen > .btn { align-self: flex-start; min-width: 220px; }
+  .welcome--login, .welcome--register { display: grid; max-width: 1000px; min-height: 540px;
+    grid-template-columns: minmax(0,1fr) minmax(0,1fr); grid-template-rows: auto 1fr auto;
+    grid-template-areas: "brand access" "hero access" "footer footer"; gap: 22px 36px;
+    align-items: start; padding: 40px; margin: max(32px, 6vh) auto; }
+  .welcome--login > .welcome__brand, .welcome--register > .welcome__brand { grid-area: brand; justify-content: flex-start; }
+  :is(.welcome--login,.welcome--register) > .welcome__hero { grid-area: hero; justify-content: center;
+    align-self: stretch; padding: 24px; border-radius: 24px; background: #d6e8f3; }
+  :is(.welcome--login,.welcome--register) > .welcome__hero h1 { font-size: clamp(1.8rem, 2.7vw, 2.4rem); }
+  .welcome__access { display: flex; flex-direction: column; gap: 16px; grid-area: access; align-self: center; min-width: 0; }
+  :is(.welcome--login,.welcome--register) > .disclaimer { grid-area: footer; }
+  .reserve-screen { max-width: 720px; }
+  .reserve-hero { min-height: 210px; padding: 28px; }
+  .reserve-hero strong { font-size: 2.55rem; }
+  .reserve-hero small { font-size: .96rem; }
+  .credit-screen:not(.credit-hub) .credit-card-scene { max-width: 480px; margin: 0 auto; }
+  .processing-screen, .result--success, .result--failure { min-height: min(680px, calc(100dvh - 56px)); }
+}
+
+@media (min-width: 900px) and (max-width: 1050px) {
+  .bottom-nav { gap: 12px; padding-inline: 22px; }
+  .desktop-nav__tabs { gap: 4px; }
+  .bottom-nav__item { padding-inline: 9px; font-size: .85rem; }
+  .home { grid-template-columns: minmax(0,1.06fr) minmax(0,1fr); }
+}

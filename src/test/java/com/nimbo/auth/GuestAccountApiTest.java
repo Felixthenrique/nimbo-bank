@@ -100,6 +100,16 @@ class GuestAccountApiTest {
         mvc.perform(post(a.path("/pix/transfers")).session(a.session()).header(a.csrf().header(),a.csrf().token())
                 .header("X-Nimbo-Authorization",token).header("Idempotency-Key",UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON).content(destination)).andExpect(status().isOk());
+        var reserveAuth = mvc.perform(post(a.path("/security/authorizations")).session(a.session()).header(a.csrf().header(),a.csrf().token())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"pin\":\"246810\",\"operation\":{\"type\":\"RESERVE_SAVE\",\"amountCents\":100}}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        mvc.perform(post(a.path("/reserve/saves")).session(a.session()).header(a.csrf().header(),a.csrf().token())
+                .header("X-Nimbo-Authorization",JSON.readTree(reserveAuth).path("token").asText())
+                .header("Idempotency-Key",UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content("{\"amountCents\":100}"))
+                .andExpect(status().isOk());
+        mvc.perform(get(a.path("/reserve")).session(a.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.reservedCents").value(100));
+        mvc.perform(get(a.path("/reserve")).session(b.session())).andExpect(status().isForbidden());
         MockHttpSession anon=new MockHttpSession(); var csrf=TestUsers.csrf(mvc,anon);
         mvc.perform(post("/auth/login").session(anon).header(csrf.header(),csrf.token()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"email\":\""+a.email()+"\",\"password\":\"FakePassword42!\"}"))
@@ -108,7 +118,7 @@ class GuestAccountApiTest {
         clock.advance(Duration.ofMinutes(29));
         mvc.perform(get("/auth/me").session(a.session())).andExpect(status().isOk());
         clock.advance(Duration.ofMinutes(1));
-        mvc.perform(get("/auth/me").session(a.session())).andExpect(status().isUnauthorized())
+        mvc.perform(get(a.path("/reserve")).session(a.session())).andExpect(status().isUnauthorized())
             .andExpect(jsonPath("$.code").value("GUEST_SESSION_EXPIRED"));
         assertThat(a.session().isInvalid()).isTrue();
         mvc.perform(get("/auth/me").session(regular.session())).andExpect(status().isOk());

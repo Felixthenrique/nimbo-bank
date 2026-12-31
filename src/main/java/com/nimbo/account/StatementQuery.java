@@ -33,7 +33,9 @@ class StatementQuery {
                     when 'TRANSFER_IN' then 'Transferência recebida'
                     when 'LOAN_DISBURSEMENT' then 'Empréstimo contratado'
                     when 'LOAN_REPAYMENT' then 'Parcela de empréstimo'
-                    when 'CARD_PAYMENT' then 'Pagamento de fatura' end,
+                    when 'CARD_PAYMENT' then 'Pagamento de fatura'
+                    when 'RESERVE_SAVE' then 'Guardado no Nimbo Reserva'
+                    when 'RESERVE_REDEEM' then 'Resgate do Nimbo Reserva' end,
                 counterparty_name, description, pix_key,
                 case
                     when pix_key_type='CPF' and length(pix_key)=11 then

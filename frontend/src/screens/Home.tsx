@@ -8,7 +8,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { TransactionList } from '../components/TransactionList';
 import { balanceHidden, saveBalanceHidden, savedProfile } from '../storage';
 
-export type HomeTarget = 'pix' | 'transfer' | 'receive' | 'statement' | 'credit-card' | 'loan' | 'score';
+export type HomeTarget = 'pix' | 'transfer' | 'receive' | 'statement' | 'credit-card' | 'loan' | 'score' | 'reserve';
 
 interface Props {
   accountId: string;
@@ -33,9 +33,9 @@ const actions: { target: HomeTarget; label: string; icon: IconName }[] = [
 const products: { title: string; subtitle: string; icon: IconName; target: HomeTarget }[] = [
   { title: 'Cartão de crédito', subtitle: 'Limite, compras e faturas', icon: 'card', target: 'credit-card' },
   { title: 'Empréstimo', subtitle: 'Simule e acompanhe suas parcelas', icon: 'loan', target: 'loan' },
+  { title: 'Nimbo Reserva', subtitle: 'Guarde dinheiro do seu jeito', icon: 'reserve', target: 'reserve' },
   { title: 'Nimbo Score', subtitle: 'Conheça seu perfil de crédito', icon: 'score', target: 'score' },
 ];
-const upcoming: { title: string; icon: IconName }[] = [{ title: 'Nimbo Reserva', icon: 'reserve' }];
 
 const RECENT = 4;
 
@@ -62,6 +62,7 @@ export function Home({ accountId, guestExpiresAt, statement, error, loading, upd
         <span className="demo-pill">{guestExpiresAt ? `Temporária · até ${new Date(guestExpiresAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : 'Conta de teste'}</span>
       </div>
 
+      <div className="home__overview">
       <BalanceCard cents={statement?.balanceCents} hidden={hidden} onToggle={toggleHidden}
         loading={loading} updatedAt={updatedAt} onRefresh={onRefresh} />
 
@@ -81,8 +82,9 @@ export function Home({ accountId, guestExpiresAt, statement, error, loading, upd
           </button>
         ))}
       </nav>
+      </div>
 
-      <section className="card" aria-labelledby="recent-title">
+      <section className="card home__recent" aria-labelledby="recent-title">
         <div className="section-head">
           <h2 id="recent-title">Últimas movimentações</h2>
           {recent.length > 0 && <button className="btn btn--text text-link" onClick={() => onNavigate('statement')}>Ver extrato</button>}
@@ -103,7 +105,7 @@ export function Home({ accountId, guestExpiresAt, statement, error, loading, upd
         )}
       </section>
 
-      <section className="card menu-options" aria-labelledby="products-title">
+      <section className="card menu-options home__products" aria-labelledby="products-title">
         <div className="section-head"><h2 id="products-title">Para você</h2></div>
         {products.map(product => (
           <button className="menu-option" key={product.target} onClick={() => onNavigate(product.target)}>
@@ -112,26 +114,6 @@ export function Home({ accountId, guestExpiresAt, statement, error, loading, upd
             <Icon name="next" size={18} />
           </button>
         ))}
-      </section>
-      <section className="card upcoming" aria-labelledby="upcoming-title">
-        <div className="section-head">
-          <h2 id="upcoming-title">Próximos recursos</h2>
-        </div>
-        <ul>
-          {upcoming.map((u) => (
-            <li key={u.title} className="upcoming__item">
-              <span className="upcoming__icon">
-                <Icon name={u.icon} size={20} />
-              </span>
-              <span className="upcoming__main">
-                <span className="upcoming__top">
-                  <span className="upcoming__title">{u.title}</span>
-                  <span className="badge">Em breve</span>
-                </span>
-              </span>
-            </li>
-          ))}
-        </ul>
       </section>
     </main>
   );
