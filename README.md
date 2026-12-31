@@ -2,47 +2,47 @@
 
 [![CI](https://github.com/Felixthenrique/nimbo-bank/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Felixthenrique/nimbo-bank/actions/workflows/ci.yml)
 
-A mobile-first digital banking simulator built with **Java, Spring Boot, React and TypeScript**. Nimbo explores how a banking application can handle transactions, persistence, authentication and a responsive user experience.
+O Nimbo é um simulador de banco digital mobile-first desenvolvido com **Java, Spring Boot, React e TypeScript**. O projeto explora o funcionamento de uma aplicação bancária, desde o processamento de transações e a persistência de dados até a autenticação e a experiência responsiva em mobile e desktop.
 
-All accounts, balances, Pix payments and credit products are simulated. No real money or banking services are involved.
+Todas as contas, saldos, pagamentos via Pix e operações de crédito são simulados. O Nimbo não movimenta dinheiro real nem oferece serviços bancários.
 
-**[Open the live demo](https://nimbo.tfelix.dev)** — choose *Experimentar sem cadastro* to start an isolated 30-minute guest account without reusable credentials. Use only fictitious data.
+**[Acessar a demo](https://nimbo.tfelix.dev)**: selecione *Experimentar sem cadastro* para acessar uma conta temporária isolada, válida por 30 minutos, sem credenciais reutilizáveis. Utilize apenas dados fictícios.
 
-## Features
+## Funcionalidades
 
-- Account registration, sign-in, profile management and isolated 30-minute guest access without reusable credentials.
-- Random simulated opening balance and transfers between accounts.
-- Pix keys, QR codes, Copy and Paste, and recovery of unconfirmed payments.
-- Paginated transaction history with date and text filters and reopenable receipts.
-- Movement PIN, device confirmation with WebAuthn and transaction receipts.
-- Virtual credit card, simulated purchases and invoices, loans and Nimbo Score.
-- Nimbo Reserve: safe internal saving and redemption, separate from available funds.
-- Responsive desktop workspace and mobile navigation.
+- Criação de contas, login, gerenciamento de perfil e acesso temporário isolado por 30 minutos.
+- Saldo inicial simulado e aleatório, com transferências entre contas.
+- Chaves Pix, QR Code, Pix Copia e Cola e recuperação de pagamentos não confirmados.
+- Extrato paginado com filtros de data, busca por texto e consulta aos comprovantes.
+- PIN para movimentações, confirmação por dispositivo com WebAuthn e comprovantes de transação.
+- Cartão de crédito virtual, compras simuladas, faturas, empréstimos e Nimbo Score.
+- Nimbo Reserva: aplicação e resgate simulados, com saldo separado do saldo disponível.
+- Interface responsiva no desktop e navegação voltada para mobile.
 
-## Engineering highlights
+## Destaques técnicos
 
-- **Financial consistency:** money is represented in integer cents; transfers update both balances and ledger entries atomically.
-- **Concurrency:** PostgreSQL row locks prevent lost updates and overdraws during simultaneous movements.
-- **Idempotency:** retrying the same operation returns the original receipt without debiting twice.
-- **Security:** Spring Security sessions, account-level authorization, CSRF protection and operation-specific confirmation.
-- **Credit engine:** risk-based scoring, card limits, installment purchases and loan offers with payment-capacity checks.
-- **Persistence and quality:** Flyway migrations, real PostgreSQL integration tests and automated GitHub Actions checks.
+- **Consistência financeira:** valores monetários são representados em centavos inteiros. Cada transferência atualiza os dois saldos e os respectivos registros no ledger de forma atômica.
+- **Concurrency:** row locks no PostgreSQL evitam perda de atualizações e saldo negativo em movimentações concorrentes.
+- **Idempotency:** repetir a mesma operação retorna o comprovante original, sem duplicar o débito.
+- **Segurança:** sessões com Spring Security, controle de acesso por conta, proteção CSRF e confirmação específica para operações sensíveis.
+- **Credit engine:** score baseado em risco, limites de cartão, compras parceladas e ofertas de empréstimo com validação da capacidade de pagamento.
+- **Persistência e qualidade:** migrations com Flyway, testes de integração com PostgreSQL e verificações automatizadas via GitHub Actions.
 
 ## Tech stack
 
-| Backend | Frontend | Database & tooling |
+| Backend | Frontend | Database e ferramentas |
 | --- | --- | --- |
 | Java 21, Spring Boot 4.2.1, Spring Security, Spring Data JPA | React, TypeScript, Vite | PostgreSQL 16, Flyway, Maven, Docker Compose, GitHub Actions |
 
-## Run locally
+## Executar localmente
 
-Requires Java 21, Maven, Node.js 24, npm and Docker with Compose.
+Pré-requisitos: Java 21, Maven, Node.js 24, npm e Docker com Compose.
 
 **Backend (terminal 1):**
 
 ```bash
 cp .env.example .env
-# Set a local-only database password in .env.
+# Defina uma senha exclusiva para o banco local no arquivo .env.
 docker compose --env-file .env up -d
 set -a; source .env; set +a
 mvn spring-boot:run
@@ -56,21 +56,21 @@ npm ci
 npm run dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173) and create a test account.
+Acesse [http://localhost:5173](http://localhost:5173) e crie uma conta de teste.
 
-## Tests
+## Testes
 
-GitHub Actions runs backend, frontend and full-stack integration tests and the production build against an isolated PostgreSQL database.
+O GitHub Actions executa os testes de backend, frontend e integração full-stack, além do build de produção, utilizando um banco PostgreSQL isolado.
 
-The reserve release passed 688 local tests (333 backend, 341 frontend, 14 full-stack) and the production build.
+A release do Nimbo Reserva passou em 688 testes locais (333 de backend, 341 de frontend e 14 full-stack), além do build de produção.
 
-[View CI runs](https://github.com/Felixthenrique/nimbo-bank/actions/workflows/ci.yml) · [Local test instructions](docs/TECHNICAL.md#tests)
+[Execuções do CI](https://github.com/Felixthenrique/nimbo-bank/actions/workflows/ci.yml) · [Instruções para executar os testes localmente](docs/TECHNICAL.md#tests)
 
-## Documentation
+## Documentação
 
-- [Technical reference](docs/TECHNICAL.md) — setup, architecture, REST API, database schema and tests.
-- [Backend walkthrough](docs/WALKTHROUGH.md) — design decisions and key implementation details.
-- [Credit API](docs/CREDIT_API.md) — simulated card and loan contracts.
-- [Reserve API](docs/RESERVE_API.md) — internal saving, redemption and balance invariants.
-- [Docker demo deployment](docs/DEPLOYMENT.md) — run an isolated demo.
-- [Security controls](docs/SECURITY.md) — scope, protections and public-demo constraints.
+- [Referência técnica](docs/TECHNICAL.md): configuração, arquitetura, REST API, database schema e testes.
+- [Backend walkthrough](docs/WALKTHROUGH.md): decisões de arquitetura e detalhes de implementação.
+- [Credit API](docs/CREDIT_API.md): contratos de cartão e empréstimo simulados.
+- [Reserve API](docs/RESERVE_API.md): aplicação, resgate e regras de consistência dos saldos.
+- [Deploy da demo com Docker](docs/DEPLOYMENT.md): execução de uma demo isolada.
+- [Controles de segurança](docs/SECURITY.md): escopo, proteções e restrições da demo pública.
