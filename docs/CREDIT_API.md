@@ -1,29 +1,22 @@
-# Nimbo — contrato do módulo de crédito
+# Nimbo — credit module API contract
 
-O módulo `credit` é um simulador didático. Não há cartão de pagamento real, bandeira, adquirente, consulta a bureaus,
-IOF, tarifas ou transferência de dinheiro real. Os valores monetários são inteiros em centavos; taxas mensais são
-basis points (300 = 3% a.m.). Datas são ISO 8601. O calendário de faturas usa America/Sao_Paulo.
+The `credit` module is an educational simulator. It has no real payment card, card network, acquiring bank, external credit bureau, IOF tax, fees, or real-money transfers. Monetary amounts are integer cents; monthly interest rates are expressed in basis points (300 = 3% per month). Dates use ISO 8601. Billing cycles use America/Sao_Paulo.
 
-## Segurança e repetição
+## Security and retries
 
-Todas as rotas têm prefixo `/accounts/{accountId}/credit`. A mesma sessão dona da conta e token CSRF das rotas Pix
-são obrigatórios. Para POST de mutação, inclua `Idempotency-Key: <UUID>` e, exceto na simulação de empréstimo,
-`X-Nimbo-Authorization: <token>`. A consulta protegida de dados do cartão não usa idempotência, mas requer uma confirmação
-nova e responde com `Cache-Control: no-store`. Não persistir os dados revelados no navegador.
+All routes use the `/accounts/{accountId}/credit` prefix. The same account-owner session and CSRF token used by the Pix routes are required. For mutating POST requests, include `Idempotency-Key: <UUID>` and, except for loan quotes, `X-Nimbo-Authorization: <token>`. The protected card-details lookup does not use idempotency. A successful CARD_ISSUE or CARD_DETAILS confirmation opens a fixed five-minute account-and-login-session-bound viewing window; subsequent reads in that window need no movement token. The window does not authorize purchases, repayments, locking, or loans. The details endpoint and access-status lookup return `Cache-Control: no-store`. Do not persist revealed card details in the browser.
 
-Emita o token em `POST /accounts/{accountId}/security/authorizations`, com PIN e `operation`; também pode usar
-o fluxo WebAuthn existente com a mesma intenção. A operação não é uma string arbitrária: tipo, valor, destinatário
-e demais campos são vinculados à autorização. Repetir a mesma mutação com o mesmo UUID devolve o resultado
-original sem nova cobrança; uma chave com dados diferentes recebe 409. Em erro sem resultado salvo, uma nova
-confirmação pode ser necessária. Ao receber o resultado original de uma mutação, recarregue as telas de consulta.
+Issue a token through `POST /accounts/{accountId}/security/authorizations` with the PIN and `operation`, or use the existing WebAuthn flow with the same intent. The operation is typed rather than an arbitrary string: its type, amount, target, and other parameters are bound to the authorization. Retrying the same mutation with the same UUID returns the original result without another charge; reusing that key with different data returns 409. A failed operation without a saved result may require a new confirmation. After receiving a replayed result, refresh the read endpoints to obtain current state.
 
-## Consultas
+## Read endpoints
 
-| Verbo e caminho relativo | Resposta principal (JSON) |
+| Method and relative path | Main JSON response |
 | --- | --- |
-| GET `/` (na prática, sem barra final) | Profile |
+| GET (base path without trailing slash) | Profile |
 | GET `/card` | Card |
 | GET `/card/invoices` | Invoice[] |
+| GET `/card/access` | {expiresAt,remainingSeconds}; null and 0 when expired |
+| GET `/card/catalog?exclude=<UUID>` | CatalogItem (exclude is optional) |
 | GET `/loans` | Loan[] |
 
 **Profile**: `score` (0–1000), `riskTier` (LOW: >=750, MEDIUM: 550–749, HIGH: <550),
@@ -32,60 +25,55 @@ confirmação pode ser necessária. Ao receber o resultado original de uma muta�
 `maximumLoan12MonthsCents`, `overdue`, `paidOnTime`, `paidLate`.
 
 **Card**: `issued`, `holderName`, `totalLimitCents`, `availableLimitCents`, `usedLimitCents`,
-`maskedNumber`, `blocked` (voluntário ou dívida vencida), `locked` (voluntário),
-`closingDate`, `dueDate`, `currentInvoiceCents`. Sem emissão, `availableLimitCents`, `usedLimitCents`
-e `maskedNumber` são null, e `totalLimitCents` é a oferta inicial.
+`maskedNumber`, `blocked` (voluntary lock or overdue debt), `locked` (voluntary lock),
+`closingDate`, `dueDate`, `currentInvoiceCents`. Before issuance, `availableLimitCents`, `usedLimitCents`, and `maskedNumber` are null; `totalLimitCents` is the initial offer.
+
+**CatalogItem**: catalogId (UUID), itemName, merchant, category, story, amountCents, maxInstallments.
+The read-only catalog contains fictitious situations priced from small everyday purchases to electronics and travel.
+An optional exclude UUID avoids returning the immediately previous item. Its selection does not reserve credit or write a movement.
 
 **Invoice**: `month` (YYYY-MM), `closingDate`, `dueDate`, `totalCents`, `paidCents`,
-`remainingCents`, `status` (OPEN, CLOSED, PAID, OVERDUE), `purchases` (itens com `purchaseId`,
+`remainingCents`, `status` (OPEN, CLOSED, PAID, OVERDUE), `purchases` (items with `purchaseId`,
 `merchant`, `installmentNumber`, `installments`, `amountCents`, `purchasedAt`).
 
 **Loan**: `loanId`, `quoteId`, `principalCents`, `months`, `rateBps`, `installmentCents`,
 `totalCents`, `remainingCents`, `status` (ACTIVE, PAID, OVERDUE), `contractedAt`,
-`installments` (itens com `number`, `dueDate`, `amountCents`, `status` (PENDING, OVERDUE, PAID), `paidOn`).
+`installments` (items with `number`, `dueDate`, `amountCents`, `status` (PENDING, OVERDUE, PAID), `paidOn`).
 
-## Mutações
+## Query efficiency
 
-Todas retornam HTTP 200 com o JSON correspondente. Os exemplos são fictícios. Campo omitido não é necessário
-na intenção de autorização.
+Invoice and loan lists fetch the parent records and their related rows in at most two account-scoped JDBC queries. The profile reads invoice totals and loan installments in two credit-data queries; card summaries reuse the invoice totals instead of querying them twice. Groups are assembled using maps, so the number of queries does not grow with the number of invoices or loans. Processing the returned rows still scales with their count. Purchase and loan installments are inserted using JDBC batches in the existing account transaction.
 
-| POST relativo | Corpo JSON | `operation` para autorizar | Resposta |
+A regression test in `CreditApiTest` checks these query counts against real PostgreSQL with 12 invoice months and two loans, and verifies that the returned JSON matches the authenticated API. The existing authorization, account isolation, row locks, and idempotency rules are unchanged.
+
+## Mutations
+
+All return HTTP 200 with the corresponding JSON response. Examples are fictitious. Omitted fields are not required in the authorization intent.
+
+| Relative POST path | JSON body | Authorization `operation` | Response |
 | --- | --- | --- | --- |
-| `/card` | {} ou sem corpo | {"type":"CARD_ISSUE"} | Card |
-| `/card/details` | {} ou sem corpo | {"type":"CARD_DETAILS"} | {holderName,cardNumber,cvv,expiration,simulated}; número NIMBO-DEMO e CVV SIM não são PAN/CVV reais |
+| `/card` | {} or no body | {"type":"CARD_ISSUE"} | Card |
+| `/card/details` | {} or no body | {"type":"CARD_DETAILS"} when recent access is unavailable | {holderName,cardNumber,cvv,expiration,simulated,accessExpiresAt,accessRemainingSeconds}; NIMBO-DEMO number and SIM code are not real PAN/CVV values |
 | `/card/lock` | {"locked":true} | {"type":"CARD_LOCK"} | Card |
 | `/card/lock` | {"locked":false} | {"type":"CARD_UNLOCK"} | Card |
 | `/card/purchases` | {"amountCents":12000,"merchant":"Loja","installments":3} | {"type":"CARD_PURCHASE","amountCents":12000,"description":"Loja","installments":3} | {purchaseId,merchant,amountCents,installments,purchasedAt} |
 | `/card/invoices/2027-01/payments` | {"amountCents":4000} | {"type":"CARD_PAYMENT","amountCents":4000,"description":"2027-01"} | {month,amountCents,transaction} |
-| `/loans/quote` | {"principalCents":40000,"months":12} | não exige autorização | {quoteId,principalCents,months,rateBps,installmentCents,totalCents,totalInterestCents,expiresAt,simulated} |
+| `/loans/quote` | {"principalCents":40000,"months":12} | no movement authorization required | {quoteId,principalCents,months,rateBps,installmentCents,totalCents,totalInterestCents,expiresAt,simulated} |
 | `/loans` | {"quoteId":"<UUID>","principalCents":40000} | {"type":"LOAN_CONTRACT","amountCents":40000,"toAccountId":"<quoteId>"} | Loan |
-| `/loans/{loanId}/installments/1/payments` | {"amountCents":<valor parcela>} | {"type":"LOAN_REPAYMENT","amountCents":<valor parcela>,"toAccountId":"<loanId>","installments":1} | {loanId,installment,amountCents,transaction} |
+| `/loans/{loanId}/installments/1/payments` | {"amountCents":<installment amount>} | {"type":"LOAN_REPAYMENT","amountCents":<installment amount>,"toAccountId":"<loanId>","installments":1} | {loanId,installment,amountCents,transaction} |
 
-A expiração exibida no cartão é YYYY-MM, não deverá ser enviada a um gateway. Os novos tipos de lançamento no
-extrato são LOAN_DISBURSEMENT (entrada), LOAN_REPAYMENT e CARD_PAYMENT (saídas).
-As demais propriedades de Transaction permanecem iguais.
+Catalog purchases bind catalogId to the confirmation intent through toAccountId. The server checks the original merchant, price, and installment cap from PostgreSQL; an incorrect or missing catalog identifier cannot replay a catalog-bound token. Legacy non-catalog test purchases remain available.
 
-Os códigos de negócio retornam `application/problem+json`: CREDIT_INVALID_REQUEST (400), CREDIT_NOT_FOUND (404),
-CREDIT_CONFLICT (409), CREDIT_DECLINED (422); autorizações usam os códigos existentes de Security/Auth.
-Falta de saldo ao pagar usa INSUFFICIENT_FUNDS (422).
+The card expiration is formatted as YYYY-MM and must never be submitted to a payment gateway. New statement entry types are LOAN_DISBURSEMENT (credit), LOAN_REPAYMENT and CARD_PAYMENT (debits). The remaining Transaction properties are unchanged.
 
-## Política de simulação
+Business errors return `application/problem+json`: CREDIT_INVALID_REQUEST (400), CREDIT_NOT_FOUND (404), CREDIT_CONFLICT (409), CREDIT_DECLINED (422). Authorization uses the existing Security/Auth error codes. Insufficient funds during repayment return INSUFFICIENT_FUNDS (422).
 
-Perfil inicial neutro (600); saldo de referência é exclusivamente a entrada INITIAL_BALANCE imutável. Contas anteriores
-sem essa entrada usam o menor perfil (R$500), sem alterar o saldo. Renda e limite inicial interpolam linearmente entre
-os pontos R$500/1.500/200; R$5.000/3.000/1.500; R$15.000/6.000/3.000; R$30.000/10.000/5.000
-(saldo, renda, limite em reais). Pix, depósitos e empréstimos nunca são renda simulada.
+## Simulation policy
 
-A capacidade mensal de empréstimo é 25% da renda menos a maior soma mensal de parcelas abertas de cartão e empréstimo.
-Limite adicional de principal: 150% do capital de abertura menos as obrigações em aberto; atraso bloqueia novos créditos.
-Score melhora por faturas fechadas e parcelas nos vencimentos, cai com atraso e comprometimento excessivo. Juros mensais
-2%, 3% ou 5% conforme risco. Prazo de 3 a 24 meses e principal entre R$100 e R$45.000, sujeito a política.
-A simulação tem validade de 10 minutos e as condições são reavaliadas na contratação. Parcelas fixas no sistema Price
-arredondadas para cima em centavos, sem encargos adicionais, total exatamente valor da parcela × prazo.
+Accounts start at a neutral score of 600. The reference balance is exclusively the immutable INITIAL_BALANCE entry. Older accounts without that entry receive the conservative BRL 500 reference without changing the actual balance. Monthly income and initial credit limit are linearly interpolated from the following points (opening balance / simulated income / card limit, in BRL): 500 / 1,500 / 200; 5,000 / 3,000 / 1,500; 15,000 / 6,000 / 3,000; 30,000 / 10,000 / 5,000. Pix transfers, deposits, and loan disbursements never count as simulated income.
 
-O cartão reserva o valor total das compras, parcela o valor em centavos sem perder ou criar centavos, fecha dia 20
-e vence dia 5. Pagamentos parciais ou totais liberam limite proporcional; compras após o fechamento entram na fatura seguinte.
-Atrasos são calculados na consulta (sem job): cartão bloqueia novas compras e crédito é recusado até regularização.
-A fatura e o empréstimo são pagos via saldo, manualmente, com registro atômico no extrato; parcelas de empréstimo
-são pagas integralmente e na ordem. Não há débito automático, juros de mora/rotativo, renegociação,
-desconto por antecipação, análise de aumento de limite, compras reais, estorno ou pagamento mínimo nesta versão.
+Initial card limits and maximum loan offers are rounded down to whole BRL 100 increments; actual balances, installments, and outstanding commitments remain exact. Legacy card limits are rounded only when the existing obligations fit.
+
+Monthly borrowing capacity is 25% of simulated income minus the highest sum of outstanding card and loan installments for any month. An additional principal cap equals 150% of opening capital less outstanding obligations. Overdue debt blocks new credit. Score improves with on-time closed invoices and scheduled installments, and decreases with late payments and excessive commitments. Monthly interest is 2%, 3%, or 5% based on risk. Terms range from three to 24 months, with principals between BRL 100 and 45,000, subject to eligibility. A quote expires in ten minutes; creditworthiness is checked again when contracting the loan. The Price method creates fixed installments rounded up to the nearest cent, with no additional charges and a total exactly equal to installment amount times term.
+
+A card purchase reserves its full amount against the credit limit. Installments preserve the total to the cent. The billing cycle closes on the 20th and payment is due on the 5th. Partial or full payment frees available limit proportionally; purchases after closing enter the following invoice. Overdue status is calculated when requested rather than by a scheduled job. It blocks new card purchases and new credit until repayment. Card and loan payments are manual account-balance debits with atomic ledger entries. Loan installments are paid in full and in order. This version has no automatic debit, late fees or revolving interest, renegotiation, early-payment discount, limit-increase review, commercial purchases, refunds, or minimum-payment feature.

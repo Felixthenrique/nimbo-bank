@@ -6,13 +6,16 @@ A mobile-first digital banking simulator built with **Java, Spring Boot, React a
 
 All accounts, balances, Pix payments and credit products are simulated. No real money or banking services are involved.
 
+**[Open the live demo](https://nimbo.tfelix.dev)** — choose *Experimentar sem cadastro* to start an isolated 30-minute guest account without reusable credentials. Use only fictitious data.
+
 ## Features
 
-- Account registration, sign-in and profile management.
+- Account registration, sign-in, profile management and isolated 30-minute guest access without reusable credentials.
 - Random simulated opening balance and transfers between accounts.
 - Pix keys, QR codes, Copy and Paste, and recovery of unconfirmed payments.
-- Transaction history with date and text filters and reopenable receipts.
+- Paginated transaction history with date and text filters and reopenable receipts.
 - Movement PIN, device confirmation with WebAuthn and transaction receipts.
+- Virtual credit card, simulated purchases and invoices, loans and Nimbo Score.
 
 ## Engineering highlights
 
@@ -20,14 +23,14 @@ All accounts, balances, Pix payments and credit products are simulated. No real 
 - **Concurrency:** PostgreSQL row locks prevent lost updates and overdraws during simultaneous movements.
 - **Idempotency:** retrying the same operation returns the original receipt without debiting twice.
 - **Security:** Spring Security sessions, account-level authorization, CSRF protection and operation-specific confirmation.
-- **Credit engine (backend):** risk-based scoring, card invoices and loan offers with payment-capacity checks.
+- **Credit engine:** risk-based scoring, card limits, installment purchases and loan offers with payment-capacity checks.
 - **Persistence and quality:** Flyway migrations, real PostgreSQL integration tests and automated GitHub Actions checks.
 
 ## Tech stack
 
 | Backend | Frontend | Database & tooling |
 | --- | --- | --- |
-| Java 21, Spring Boot, Spring Security, Spring Data JPA | React, TypeScript, Vite | PostgreSQL 16, Flyway, Maven, Docker Compose, GitHub Actions |
+| Java 21, Spring Boot 4.2.1, Spring Security, Spring Data JPA | React, TypeScript, Vite | PostgreSQL 16, Flyway, Maven, Docker Compose, GitHub Actions |
 
 ## Run locally
 
@@ -57,9 +60,14 @@ Open [http://localhost:5173](http://localhost:5173) and create a test account.
 
 GitHub Actions runs backend, frontend and full-stack integration tests and the production build against an isolated PostgreSQL database.
 
+This source release passed 679 local tests (327 backend, 339 frontend, 13 full-stack) and the production build.
+
 [View CI runs](https://github.com/Felixthenrique/nimbo-bank/actions/workflows/ci.yml) · [Local test instructions](docs/TECHNICAL.md#tests)
 
 ## Documentation
 
 - [Technical reference](docs/TECHNICAL.md) — setup, architecture, REST API, database schema and tests.
 - [Backend walkthrough](docs/WALKTHROUGH.md) — design decisions and key implementation details.
+- [Credit API](docs/CREDIT_API.md) — simulated card and loan contracts.
+- [Docker demo deployment](docs/DEPLOYMENT.md) — run an isolated demo.
+- [Security controls](docs/SECURITY.md) — scope, protections and public-demo constraints.

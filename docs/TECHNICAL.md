@@ -2,7 +2,7 @@
 
 [Back to project overview](../README.md) · [Backend walkthrough](WALKTHROUGH.md)
 
-Detailed developer documentation for the local simulator.
+Detailed developer documentation for the educational simulator.
 
 - [Architecture](#how-it-works)
 - [Running locally](#running)
@@ -31,8 +31,10 @@ Nimbo runs as one Spring Boot application with a shared PostgreSQL database. It 
 | --- | --- |
 | `account` | Account lifecycle, balance, ledger, transfers and idempotency |
 | `pix` | Pix key registration, recipient lookup and payment flow |
-| `auth` | Registration, sign-in and session ownership |
+| `auth` | Registration, sign-in, temporary access and session ownership |
 | `security` | PIN, WebAuthn and movement authorization |
+| `credit` | Simulated card, invoice, loan and score policies |
+| `demo` | Public-demo quotas and temporary-account isolation |
 | `web` | HTTP error translation shared by the modules |
 
 Other modules use the operations exposed by `AccountService`. They do not access the internal JPA account entity or repository directly. Account creation returns an immutable `AccountReference` (ID and holder name); the opening balance policy stays inside the account module. Pix key changes take the existing account lock inside the caller's transaction, and Pix description normalization is shared by authorization and execution without calling an HTTP controller.
@@ -80,11 +82,13 @@ Migrations live in [`src/main/resources/db/migration`](../src/main/resources/db/
 
 `V4__movement_idempotency.sql` creates **`movement_idempotency`**, linking each account and request UUID to the committed ledger transaction and its original response.
 
+`V5` establishes simulated opening balances. `V6` through `V9` add the credit engine, card locking, rounded limits and seeded purchase catalog. `V10` adds an account/date index for paginated statements. `V11` adds persistent public-demo quotas; `V12` adds temporary demo accounts and their expiry constraints.
+
 **Not persisted on purpose:** movement authorization tokens, pending WebAuthn challenges, HTTP sessions and login-throttle counters stay in memory. A restart invalidates them, and the user signs in and confirms again.
 
 ## Login, session and authorization
 
-> **Local simulator, not a production auth system.** E-mails are internal identifiers (`…@nimbo.com`, older `…@nimbo.test`), nothing is ever sent (no e-mail, no OTP, no password reset), and passwords are test passwords. The controls below are real Spring Security 6.5 mechanisms, but this is a local security review, not a formal penetration test or production certification. The demo runs locally with test credentials.
+> **Local simulator, not a production auth system.** E-mails are internal identifiers (`…@nimbo.com`, older `…@nimbo.test`), nothing is ever sent (no e-mail, no OTP, no password reset), and passwords are test passwords. The controls below are real Spring Security mechanisms, but this is a local security review, not a formal penetration test or production certification. The demo runs locally with test credentials.
 
 - **Registration** (`POST /auth/register`) creates the account and its login in **one transaction**; a duplicate or racing e-mail leaves no orphan account. The e-mail is trimmed and lower-cased, with a local part of up to 40 characters and the internal `@nimbo.com` or legacy `@nimbo.test` suffix. The UI suggests the first name as the address; the local part is editable. Name: 2–60 letters (space, `'`, `.`, `-`). The **password** (separate from the 6-digit movement PIN) needs 8–16 characters for new registrations (older passwords remain valid for login) and at most **72 UTF-8 bytes** (the bcrypt limit, so nothing is silently truncated), no control characters, not only digits, not equal to the e-mail. The client checks the same rules (`frontend/src/credentials.ts`), but the server decides.
 - **Password storage.** `DelegatingPasswordEncoder` with bcrypt (random salt per hash, cost **12**; `nimbo.auth.bcrypt-strength`, tests use 4). Only `{bcrypt}…` is stored. Passwords travel only in JSON bodies; request records mask them in `toString()` and they are never logged or returned.
@@ -102,7 +106,8 @@ Migrations live in [`src/main/resources/db/migration`](../src/main/resources/db/
 | `GET` | `/auth/csrf` | – | `200`, `{"headerName","token"}` |
 | `POST` | `/auth/register` | `{"email","holderName","password","passwordConfirmation"}` | `201`, session user, new session cookie |
 | `POST` | `/auth/login` | `{"email","password"}` | `200`, session user, new session id |
-| `GET` | `/auth/me` | – | `200`, `{"accountId","email","holderName"}` |
+| `POST` | `/auth/guest` | `{}` | `201`, isolated temporary session, absolute 30-minute expiry |
+| `GET` | `/auth/me` | – | `200`, `{"accountId","email","holderName"}` and `guestExpiresAt` for a guest |
 | `POST` | `/auth/logout` | – | `204`, session invalidated |
 
 ## Web interface
@@ -128,9 +133,9 @@ npm run dev
 Open http://127.0.0.1:5173 and choose **Criar conta de teste** (name, suggested internal address based on the first name ending in `@nimbo.com` and a test password), or **Entrar** with an existing test account. Create a recipient account in the transfer flow to try transfers. All balances and transaction histories are kept by the backend in PostgreSQL and survive restarts; the login session does not survive an API restart (sign in again).
 
 ```bash
-npm test                 # frontend unit and component tests (the 10 integration tests are skipped here)
+npm test                 # frontend unit and component tests (integration tests are skipped here)
 npm run build            # TypeScript check and production build
-npm run test:integration # 10 real API tests; use the isolated instance described below
+npm run test:integration # 13 real API tests; use the isolated instance described below
 ```
 
 **Isolated instance for experiments** (does not touch the default 8080/5173 or `nimbo_demo`): point the API at a separate database and ports. The integration test registers many accounts from one address, so raise the registration limit for that instance only.
@@ -154,7 +159,7 @@ In Node there is no browser cookie store, so `integration.test.ts` keeps one coo
 
 The layout is mobile-first and checked at 320 px and 430–440 px wide (large phones such as the iPhone 16 Pro Max); on a desktop it is shown as a centred column. The visual identity is Nimbo's own: mist white, night-blue text, soft fog blue, green only for success.
 
-- **Home.** A top bar with the Nimbo logo and profile avatar that stays pinned while scrolling (opaque, below the notch safe area). Greeting with the fictitious holder name, a light balance card with a show/hide toggle (remembered in this browser), a refresh button; the account id is in the profile. A fixed bottom navigation links Home, Pix, Statement and Menu, and is hidden during transfers and other focused flows. The hidden balance uses the closed-eye Nimbo cloud mark. Main actions: **Pix** (opens the Pix area), **Transferir** (goes straight to the transfer by key), **Receber**. Then the latest entries and a short list of **upcoming features** (credit card, Nimbo Reserva, loan) marked *Em breve*. They are not implemented: nothing can be contracted and no credit balance is shown. *Meu perfil* stores an optional photo and display nickname only in this browser, per test account. The nickname is not the account holder name. Switch account returns to the entry screen; sign out clears the remembered account ID. Account closure is marked as upcoming.
+- **Home.** A top bar with the Nimbo logo and profile avatar that stays pinned while scrolling (opaque, below the notch safe area). Greeting with the fictitious holder name, a light balance card with a show/hide toggle (remembered in this browser), a refresh button; the account id is in the profile. A fixed bottom navigation links Home, Pix, Credit, Statement and Menu, and is hidden during transfers and other focused flows. The hidden balance uses the closed-eye Nimbo cloud mark. Main actions: **Pix** (opens the Pix area), **Transferir** (goes straight to the transfer by key), **Receber**. Then the latest four entries, with the full paginated statement available separately, and implemented credit products for card limits, simulated purchases/invoices, loans and Nimbo Score. Nimbo Reserva is marked *Em breve*. *Meu perfil* stores an optional photo and display nickname only in this browser, per test account. The nickname is not the account holder name. Switch account returns to the entry screen; sign out clears the remembered account ID. Account closure is marked as upcoming.
 - **Pix area.** Four shortcuts (*Ler QR Code*, *Pix Copia e Cola*, *Minhas chaves*, *Gerar QR Code*), suggestions taken from the fictitious example recipients already saved in this browser, and **Nova transferência**, which opens the usual lookup → amount → review → confirm flow. Back always returns to the screen you came from.
 
 ### Simulated QR Code and Copia e Cola
@@ -173,7 +178,7 @@ NIMBO-PIX|1|EMAIL|lia.cirro.1234@nimbo.test|6f1c…|1250
 
 No backend change was needed for this.
 
-The app is intended for local demonstrations only. Even with login, do not expose the simulator publicly.
+The default local configuration is not safe to expose directly. An authorized public demonstration uses the separate isolated, HTTPS-only configuration described in the [deployment guide](DEPLOYMENT.md) and [security controls](SECURITY.md); never expose the development API or database.
 
 ### Movement confirmation (test PIN and device biometrics)
 
@@ -245,6 +250,13 @@ All amounts are integer cents in JSON numbers (`"amountCents": 1050` means R$ 10
 | `POST` | `/accounts/{id}/withdrawals` | `{"amountCents": 2500}` | `200`, the statement entry |
 | `POST` | `/transfers` | `{"fromAccountId": "…", "toAccountId": "…", "amountCents": 3000}` | `200`, the debit entry on the source account |
 | `GET` | `/accounts/{id}/statement` | – | `200`, balance plus every entry, oldest first |
+| `GET` | `/accounts/{id}/statement/page?limit=50` | – | `200`, balance plus a bounded ledger page and nextCursor |
+
+### Bounded statement reads
+
+The web app retrieves only the four latest entries for the home screen and 50 at a time for the statement. The paginated API accepts `limit` (1–100, default 50), an optional `before` cursor (the oldest transaction UUID in the previous page), `from` (inclusive ISO instant), `until` (exclusive ISO instant), and `q` (up to 200 characters). Date filters use local calendar days in the UI. Search ignores Portuguese accents and case and matches every word against the labels, copied counterparty details, Pix key, or description **before** limiting the result. No full-table count is required to show a page.
+
+Each response returns the account holder, current balance, transactions in chronological order within the page, and `nextCursor` (null at the end). A new transaction cannot shift an existing cursor as it would an OFFSET page. The cursor is resolved only within the authenticated account. The balance and ledger window retain the same REPEATABLE READ snapshot. The original unbounded endpoint remains available for compatibility and reconciliation, but the browser does not call it on ordinary navigation. The ledger's account/entry index supports keyset reads, and V10 adds an account/date index to support date ranges.
 
 ### Example session
 
@@ -356,7 +368,7 @@ A refused request never changes any balance or statement.
 
 GitHub Actions runs the backend suite against an isolated PostgreSQL 16 service, the frontend tests and production build, and full-stack tests through the Vite proxy on every branch push and pull request targeting main.
 
-`mvn test` runs 294 tests against a **real PostgreSQL test database**, with no mocks and no in-memory substitute. Point the same three variables at a database whose name ends in `_test`:
+`mvn test` runs backend tests against a **real PostgreSQL test database**, with no mocks and no in-memory substitute. Point the same three variables at a database whose name ends in `_test`:
 
 ```bash
 export NIMBO_DB_URL=jdbc:postgresql://127.0.0.1:55432/nimbo_test
@@ -395,11 +407,11 @@ Withdrawal, transfer and Pix fixtures go through the real confirmation (`TestAut
 
 ## Project scope
 
-Nimbo is an educational, local financial simulator using fictional accounts and balances, not a production bank or a real Pix integration.
+Nimbo is an educational financial simulator using fictional accounts and balances, not a production bank or a real Pix integration. Public demonstrations must use only synthetic data and the restricted deployment configuration.
 
 ## Tech stack
 
-Java 21, Spring Boot 3.5.16 (Spring Web, Spring Security 6.5, Spring Data JPA/Hibernate), PostgreSQL 16, Flyway, Maven, JUnit 5 + AssertJ + Spring MockMvc + spring-security-test.
+Java 21, Spring Boot 4.2.1 (Spring MVC, Spring Security 7.2, Spring Data JPA/Hibernate), PostgreSQL 16, Flyway, Maven, JUnit 5 + AssertJ + Spring MockMvc + spring-security-test.
 
 Dependency versions are managed through Maven BOM properties and verified in the build. React, TypeScript, Vite and Vitest power the web interface, with Lucide icons, `qrcode` for generating and `jsqr` for reading simulated QR Codes.
 
