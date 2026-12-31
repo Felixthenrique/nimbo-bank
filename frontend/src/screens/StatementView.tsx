@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { ApiError, Statement } from '../api';
 import { Mascot } from '../components/Cloud';
 import { BalanceCard } from '../components/BalanceCard';
@@ -7,7 +7,8 @@ import { balanceHidden, saveBalanceHidden } from '../storage';
 import { Icon } from '../components/Icon';
 import { TransactionList } from '../components/TransactionList';
 import { TransactionReceipt } from '../components/TransactionReceipt';
-import { filterTransactions, periodError, presetLabel, presetRange, type Preset } from '../history';
+import { periodError, presetLabel, presetRange, type Preset } from '../history';
+import { useStatementHistory } from '../useStatementHistory';
 
 interface Props {
   statement: Statement | null;
@@ -15,7 +16,7 @@ interface Props {
   loading: boolean;
   onRefresh: () => void;
   onBack: () => void;
-  accountId?: string;
+  accountId: string;
   onProfile?: () => void;
 }
 
@@ -29,10 +30,19 @@ export function StatementView({ statement, error, loading, onRefresh, onBack, ac
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const all = statement?.transactions ?? [];
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const rangeError = periodError({ start, end });
-  const filtered = useMemo(() => filterTransactions(all, { start, end, query }), [all, start, end, query]);
   const filtering = preset !== 'all' || query.trim() !== '';
+  const history = useStatementHistory(accountId, { start, end, query }, refreshVersion);
+  const page = history.page;
+  const filtered = page?.transactions ?? [];
+  const hasHistory = filtering || (statement?.transactions.length ?? 0) > 0 || filtered.length > 0;
+  const balance = page?.balanceCents ?? statement?.balanceCents;
+
+  function refreshHistory() {
+    onRefresh();
+    setRefreshVersion(v => v + 1);
+  }
 
   function choosePreset(next: Preset) {
     setPreset(next);
@@ -49,7 +59,7 @@ export function StatementView({ statement, error, loading, onRefresh, onBack, ac
     setQuery('');
   }
 
-  const selected = all.find((t) => t.transactionId === selectedId);
+  const selected = selectedId ? filtered.find((t) => t.transactionId === selectedId) : undefined;
   if (selected) return <TransactionReceipt transaction={selected} onBack={() => setSelectedId(null)} />;
 
   return (
@@ -60,18 +70,16 @@ export function StatementView({ statement, error, loading, onRefresh, onBack, ac
           <Icon name="back" />
         </button>
         <h1 className="topbar__title">Extrato</h1>
-        <button className="icon-btn" onClick={onRefresh} disabled={loading} aria-label="Atualizar extrato">
+        <button className="icon-btn" onClick={refreshHistory} disabled={loading || history.busy} aria-label="Atualizar extrato">
           <Icon name="refresh" size={20} />
         </button>
       </header>
 
-      {statement && (
-        <BalanceCard label="Saldo atual" cents={statement.balanceCents} hidden={hidden}
+      {balance !== undefined && (
+        <BalanceCard label="Saldo atual" cents={balance} hidden={hidden}
           onToggle={() => { saveBalanceHidden(!hidden); setHidden(!hidden); }}>
           <span className="hint" aria-live="polite">
-            {filtering
-              ? `${filtered.length} de ${all.length} ${all.length === 1 ? 'lançamento' : 'lançamentos'}`
-              : `${all.length} ${all.length === 1 ? 'lançamento' : 'lançamentos'}`}
+            {page ? `${filtered.length} ${filtered.length === 1 ? 'lançamento' : 'lançamentos'} ${page.nextCursor ? (filtered.length === 1 ? 'carregado' : 'carregados') : filtering ? (filtered.length === 1 ? 'encontrado' : 'encontrados') : ''}`.trim() : rangeError ? 'Período inválido' : history.error ? 'Consulta indisponível' : 'Consultando extrato…'}
           </span>
         </BalanceCard>
       )}
@@ -82,21 +90,25 @@ export function StatementView({ statement, error, loading, onRefresh, onBack, ac
         </p>
       )}
 
-      {!statement && !error && (
+      {history.error && (
+        <p className="alert alert--error" role="alert">Não foi possível consultar o extrato. {history.error.message}</p>
+      )}
+
+      {history.busy && !page && !hasHistory && (
         <div className="empty">
           <Mascot mood="busy" size={72} />
           <p>Carregando extrato…</p>
         </div>
       )}
 
-      {statement && all.length === 0 && (
+      {page && !hasHistory && (
         <div className="empty">
           <Mascot mood="calm" size={80} />
           <p>Seu extrato está vazio. As operações aparecem aqui assim que forem concluídas.</p>
         </div>
       )}
 
-      {statement && all.length > 0 && (
+      {hasHistory && (
         <>
           <section className="filters" aria-label="Filtros do extrato">
             <label className="search">
@@ -104,6 +116,7 @@ export function StatementView({ statement, error, loading, onRefresh, onBack, ac
               <input
                 type="search"
                 value={query}
+                maxLength={200}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Buscar movimentação"
                 aria-label="Buscar no extrato"
@@ -156,9 +169,13 @@ export function StatementView({ statement, error, loading, onRefresh, onBack, ac
           {filtered.length > 0 ? (
             <section className="card">
               <TransactionList items={filtered} onSelect={(t) => setSelectedId(t.transactionId)} />
+              {page?.nextCursor && <button className="btn btn--text" onClick={() => void history.loadMore()} disabled={history.busy}>
+                {history.busy ? 'Carregando…' : 'Carregar mais'}
+              </button>}
             </section>
           ) : (
-            !rangeError && (
+            history.busy ? <div className="empty" role="status"><Mascot mood="busy" size={56} /><p>Carregando extrato…</p></div> :
+            !rangeError && !history.error && page && (
               <div className="empty">
                 <Mascot mood="calm" size={72} />
                 <p>Nenhum lançamento encontrado com esses filtros.</p>

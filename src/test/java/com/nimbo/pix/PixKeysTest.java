@@ -10,10 +10,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import com.nimbo.pix.PixException.Code;
 
-// Todos os valores são sintéticos: e-mails em domínios de teste, CPFs de exemplo e celulares inventados.
+// All values are synthetic: emails in test domains, example CPFs, and invented mobile numbers.
 class PixKeysTest {
 
-    // 11 dígitos que formam um CPF válido e também um celular válido de DDD 11.
+    // Eleven digits that form both a valid CPF and a valid mobile number in area code 11.
     static final String AMBIGUOUS = "11900000083";
 
     @ParameterizedTest
@@ -42,7 +42,7 @@ class PixKeysTest {
                 .extracting(e -> ((PixException) e).getCode())
                 .isEqualTo(Code.AMBIGUOUS_PIX_KEY);
 
-        // Com o tipo confirmado, cada leitura vira uma chave diferente.
+        // Once the type is confirmed, each interpretation yields a different key.
         assertThat(PixKeys.parse(AMBIGUOUS, PixKeyType.CPF).value()).isEqualTo(AMBIGUOUS);
         assertThat(PixKeys.parse(AMBIGUOUS, PixKeyType.PHONE).value()).isEqualTo("+55" + AMBIGUOUS);
     }
@@ -77,16 +77,16 @@ class PixKeysTest {
 
     @ParameterizedTest
     @CsvSource({
-            "ana@gmail.com, EMAIL",            // domínio real: recusado para evitar dados pessoais
+            "ana@gmail.com, EMAIL",            // Real domain: rejected to avoid personal data.
             "ana@empresa.com.br, EMAIL",
             "ana @nimbo.test, EMAIL",
             "@nimbo.test, EMAIL",
             "ana@nimbo, EMAIL",
-            "123.456.789-00, CPF",             // dígito verificador errado
+            "123.456.789-00, CPF",             // Invalid check digit.
             "000.000.000-00, CPF",
             "123.456.78909, CPF",
-            "+55 11 8765-4321, PHONE",         // fixo, não celular
-            "+55 01 98765-4321, PHONE",        // DDD inválido
+            "+55 11 8765-4321, PHONE",         // Landline rather than mobile.
+            "+55 01 98765-4321, PHONE",        // Invalid area code.
             "+1 11 98765-4321, PHONE",
             "+11987654321, PHONE",
             "11987654321, RANDOM"})

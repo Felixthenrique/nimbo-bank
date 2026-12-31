@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 
-// Inicia as tarefas simultaneamente para simular concorrência. O limite de tempo ajuda a detectar deadlocks.
+// Start tasks simultaneously to simulate concurrent requests. The timeout helps detect deadlocks.
 class AccountConcurrencyTest {
 
     private static final int THREADS = 32;
@@ -33,7 +33,7 @@ class AccountConcurrencyTest {
         }
         runConcurrently(tasks);
 
-        // Mesmo número de transferências de 1 centavo em cada sentido: saldos voltam ao início.
+        // Equal numbers of one-cent transfers in both directions restore the original balances.
         assertThat(a.getBalanceCents()).isEqualTo(1_000_000);
         assertThat(b.getBalanceCents()).isEqualTo(1_000_000);
         assertThat(a.statement().transactions()).hasSize(2 * transfersEachWay);
@@ -60,7 +60,7 @@ class AccountConcurrencyTest {
         }
         runConcurrently(tasks);
 
-        // Com saldo de 1000 centavos, apenas 10 saques de 100 podem ser aceitos.
+        // With a balance of 1,000 cents, at most ten withdrawals of 100 cents can succeed.
         assertThat(accepted).hasValue(10);
         assertThat(refused).hasValue(90);
         assertThat(account.getBalanceCents()).isZero();
@@ -98,7 +98,7 @@ class AccountConcurrencyTest {
                 try {
                     from.transferTo(to, 1 + random.nextInt(500));
                 } catch (OperationRejectedException expected) {
-                    // Saldo insuficiente ou mesma conta: resultado válido, desde que sem efeito.
+                    // Insufficient funds or self-transfer are valid rejection outcomes as long as nothing changes.
                 }
             });
         }
@@ -108,7 +108,7 @@ class AccountConcurrencyTest {
         for (Account account : accounts) {
             Statement statement = account.statement();
             assertThat(statement.balanceCents()).isNotNegative();
-            // Confere se a soma dos lançamentos corresponde ao saldo atual.
+            // Verify that summing ledger entries gives the current balance.
             long replayed = initialCents;
             for (Transaction entry : statement.transactions()) {
                 replayed += entry.type() == TransactionType.TRANSFER_IN ? entry.amountCents() : -entry.amountCents();

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { login, register, type SessionUser } from '../api';
+import { login, register, startGuestSession, type SessionUser } from '../api';
 import { Logo, Mascot } from '../components/Cloud';
 import { Icon } from '../components/Icon';
 import { emailFromName, emailProblem, nameProblem, normalizeEmail, normalizeName, passwordProblem } from '../credentials';
@@ -24,6 +24,7 @@ export function Welcome({ notice, onSignedIn }: Props) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [guestBusy, setGuestBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [problems, setProblems] = useState<Partial<Record<Field, string>>>({});
 
@@ -44,9 +45,10 @@ export function Welcome({ notice, onSignedIn }: Props) {
   }
 
   // Bloqueia envios repetidos e mostra o erro da API sem dizer se o e-mail tem cadastro.
-  async function run(action: () => Promise<SessionUser>) {
+  async function run(action: () => Promise<SessionUser>, guest = false) {
     if (busy) return;
     setBusy(true);
+    setGuestBusy(guest);
     setError(null);
     try {
       const user = await action();
@@ -56,6 +58,7 @@ export function Welcome({ notice, onSignedIn }: Props) {
     } catch (e) {
       setError(asApiError(e).message);
       setBusy(false);
+      setGuestBusy(false);
     }
   }
 
@@ -107,6 +110,17 @@ export function Welcome({ notice, onSignedIn }: Props) {
         </p>
       )}
 
+      {!registering && (
+        <section className="guest-entry" aria-label="Acesso temporário">
+          <button className="btn btn--primary guest-entry__button" type="button" disabled={busy}
+            onClick={() => void run(startGuestSession, true)}>
+            {guestBusy ? 'Preparando sua conta…' : 'Experimentar sem cadastro'}
+          </button>
+          <p className="hint center">Conta individual de demonstração · 30 minutos</p>
+          <span className="guest-entry__divider">ou entre com sua conta</span>
+        </section>
+      )}
+
       <div className="auth-switch" role="group" aria-label="Escolha como continuar">
         <button type="button" className={`chip chip--light${registering ? '' : ' is-selected'}`} aria-pressed={!registering} onClick={() => switchTo('login')}>
           Entrar
@@ -120,7 +134,7 @@ export function Welcome({ notice, onSignedIn }: Props) {
         {registering && (
           <>
             <p className="alert alert--info small">
-              E-mail interno <strong>@nimbo.com</strong>, gerado pelo primeiro nome. Nenhuma mensagem é enviada.
+              Use um nome fictício e uma senha exclusiva para esta demonstração. E-mail interno <strong>@nimbo.com</strong>. Nenhuma mensagem é enviada. Não informe dados reais.
             </p>
             <label className="field">
               <span className="field__label">Nome</span>
@@ -218,8 +232,8 @@ export function Welcome({ notice, onSignedIn }: Props) {
           </p>
         )}
 
-        <button className="btn btn--primary" type="submit" disabled={busy}>
-          {busy ? 'Conectando…' : registering ? 'Criar conta e entrar' : 'Entrar'}
+        <button className={`btn ${registering ? 'btn--primary' : 'btn--secondary'}`} type="submit" disabled={busy}>
+          {busy && !guestBusy ? 'Conectando…' : registering ? 'Criar conta e entrar' : 'Entrar'}
         </button>
         {!registering && (
           <p className="hint center">

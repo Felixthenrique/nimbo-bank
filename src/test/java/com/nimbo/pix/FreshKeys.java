@@ -5,8 +5,8 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Valores sintéticos novos para cada teste. Como o banco de teste guarda tudo entre execuções,
- * valores fixos (um CPF, um e-mail) colidiriam na segunda rodada.
+ * Fresh synthetic values for each test. Because the database persists records between runs, fixed values such
+ * as CPFs or emails would collide on the second run.
  */
 final class FreshKeys {
 
@@ -28,7 +28,7 @@ final class FreshKeys {
         }
     }
 
-    /** Celular canônico, já no formato +55DDD9XXXXXXXX. */
+    /** Canonical mobile phone number in +55DDD9XXXXXXXX format. */
     static String phone() {
         while (true) {
             String phone = "119" + String.format("%08d", ThreadLocalRandom.current().nextInt(100_000_000));

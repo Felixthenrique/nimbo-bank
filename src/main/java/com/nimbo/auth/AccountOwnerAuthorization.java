@@ -9,17 +9,17 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 
 /**
- * Regra de toda rota {@code /accounts/{accountId}/**}: só passa quem está logado como dono dessa
- * conta. Conta inexistente, de outra pessoa ou ID malformado recebem a mesma recusa (403), sem
- * revelar se a conta existe. Anônimo cai no 401 do ponto de entrada.
+ * Authorization rule for every {@code /accounts/{accountId}/**} route: only the authenticated owner can access
+ * its account. Unknown accounts, accounts owned by another person, and malformed IDs receive the same 403
+ * response without revealing account existence. Anonymous callers receive 401 from the authentication entry
+ * point.
  */
 final class AccountOwnerAuthorization implements AuthorizationManager<RequestAuthorizationContext> {
 
     static final String VARIABLE = "accountId";
 
     @Override
-    @SuppressWarnings("deprecation") // 6.5 ainda exige check(); authorize() delega para ele.
-    public AuthorizationDecision check(Supplier<Authentication> authentication, RequestAuthorizationContext context) {
+    public AuthorizationDecision authorize(Supplier<? extends Authentication> authentication, RequestAuthorizationContext context) {
         Authentication current = authentication.get();
         if (current == null || !current.isAuthenticated() || !(current.getPrincipal() instanceof NimboUser user)) {
             return new AuthorizationDecision(false);

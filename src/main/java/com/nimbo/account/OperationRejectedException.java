@@ -1,8 +1,8 @@
 package com.nimbo.account;
 
 /**
- * Operação recusada por uma regra de negócio (HTTP 422). O código do erro ajuda o frontend
- * a identificar o motivo sem depender do texto da mensagem.
+ * Operation rejected by a business rule (HTTP 422). The error code lets the frontend distinguish the reason
+ * without relying on message text.
  */
 public class OperationRejectedException extends RuntimeException {
 
@@ -10,7 +10,8 @@ public class OperationRejectedException extends RuntimeException {
         INSUFFICIENT_FUNDS,
         SELF_TRANSFER,
         TEST_CREDIT_DISABLED,
-        BALANCE_LIMIT_EXCEEDED
+        BALANCE_LIMIT_EXCEEDED,
+        TEMPORARY_DEMO_ISOLATION
     }
 
     private final Reason reason;

@@ -2,14 +2,14 @@ package com.nimbo.pix;
 
 import com.nimbo.pix.PixException.Code;
 
-/** Regra compartilhada pela autorização e pela execução do Pix, independente da API HTTP. */
+/** Shared validation rule for Pix authorization and execution, independent of the HTTP API. */
 public final class PixDescription {
     static final int MAX_DESCRIPTION_LENGTH = 140;
 
     private PixDescription() {
     }
 
-    /** Descrição sem espaços nas pontas; vazia vira null. Também usada para montar a autorização. */
+    /** Trims the description and converts blank values to null. Also used when constructing authorization intents. */
     public static String normalize(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;

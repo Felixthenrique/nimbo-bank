@@ -1,0 +1,92 @@
+# An explicit overlay over compose.release.yaml, not a public listener.
+# It creates a DIFFERENT project/database; the connector is deliberately absent.
+# Start this configuration privately first. Do not attach a real tunnel until approved.
+name: nimbo-release-public
+
+services:
+  postgres:
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 128
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=40"]
+    networks: !override
+      - database
+
+  backend:
+    mem_limit: 1536m
+    cpus: 1.5
+    pids_limit: 192
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NIMBO_COOKIE_SECURE: "true"
+      NIMBO_DEMO_PUBLIC_MODE: "true"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=55.0 -XX:InitialRAMPercentage=10.0 -XX:+ExitOnOutOfMemoryError"
+    command: !override
+      # Bind only to the application's private bridge, not the database network.
+      - --server.address=172.30.240.3
+      - --server.servlet.session.cookie.secure=true
+      - --server.forward-headers-strategy=native
+      - --nimbo.demo.public-mode=true
+      # Exactly one trusted TCP source: the Nginx container on the application bridge.
+      - '--server.tomcat.remoteip.internal-proxies=^172[.]30[.]240[.]2\z'
+      - '--server.tomcat.remoteip.trusted-proxies=(?!)'
+      - --server.tomcat.remoteip.remote-ip-header=X-Forwarded-For
+      - --server.tomcat.remoteip.protocol-header=X-Forwarded-Proto
+      - --server.tomcat.remoteip.host-header=X-Forwarded-Host
+      - --server.tomcat.remoteip.port-header=X-Forwarded-Port
+      - --server.tomcat.threads.max=48
+      - --server.tomcat.threads.min-spare=4
+      - --server.tomcat.max-connections=100
+      - --server.tomcat.accept-count=32
+      - --server.tomcat.connection-timeout=10s
+      - --spring.datasource.hikari.maximum-pool-size=8
+      - --spring.datasource.hikari.minimum-idle=2
+      - --spring.datasource.hikari.connection-timeout=5000
+      - --nimbo.security.webauthn.rp-id=${NIMBO_PUBLIC_HOST:?Set the exact public hostname only}
+      - --nimbo.security.webauthn.origins=https://${NIMBO_PUBLIC_HOST:?Set the exact public hostname only}
+    networks: !override
+      database: {}
+      application:
+        ipv4_address: 172.30.240.3
+
+  web:
+    mem_limit: 256m
+    cpus: 0.4
+    pids_limit: 64
+    # Explicitly remove even the private loopback publication from the public project.
+    ports: !reset []
+    environment:
+      NIMBO_PUBLIC_HOST: ${NIMBO_PUBLIC_HOST:?Set the exact public hostname only}
+      NGINX_ENVSUBST_FILTER: '^NIMBO_PUBLIC_HOST$$'
+    volumes:
+      # Official Nginx image renders only the host variable into the default.conf.
+      - type: bind
+        source: ./deploy/nginx.public.conf.template
+        target: /etc/nginx/templates/default.conf.template
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: !override
+      application:
+        ipv4_address: 172.30.240.2
+      ingress:
+        ipv4_address: 172.30.240.18
+
+# Subnets are disjoint from the LAN and Docker routes inspected on the target.
+# Recheck them on the target before starting the public project.
+networks: !override
+  database:
+    internal: true
+  application:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.240.0/28
+  ingress:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.240.16/28

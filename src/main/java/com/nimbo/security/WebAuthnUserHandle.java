@@ -7,7 +7,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** User handle WebAuthn da conta: 32 bytes aleatórios, sem nenhum dado pessoal. */
+/** Account WebAuthn user handle: 32 random bytes without personal data. */
 @Entity
 @Table(name = "webauthn_user_handles")
 class WebAuthnUserHandle {
@@ -20,7 +20,7 @@ class WebAuthnUserHandle {
     private byte[] userHandle;
 
     protected WebAuthnUserHandle() {
-        // Exigido pelo JPA.
+        // Required by JPA.
     }
 
     UUID accountId() {

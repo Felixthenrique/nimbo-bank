@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Uma intenção confirmada pode ser enviada novamente sem movimentar o saldo duas vezes. */
+/** A confirmed operation can be retried without moving the balance twice. */
 @Service
 public class MovementIdempotency {
     public static final String HEADER = "Idempotency-Key";
@@ -48,8 +48,8 @@ public class MovementIdempotency {
         UUID key = parseKey(rawKey);
         String hash = fingerprint(intent);
 
-        // Uma trava transacional por conta/chave impede duas execuções concorrentes, inclusive
-        // entre JVMs. Não travamos contas aqui: AccountService mantém a ordem global de suas travas.
+        // A transaction-scoped lock for each account/key prevents concurrent execution, including
+        // across JVMs. Do not lock accounts here: AccountService preserves their global lock order.
         jdbc.query("select pg_advisory_xact_lock(hashtextextended(?, 0))",
                 rs -> null, accountId + ":" + key);
         List<Saved> rows = jdbc.query("""
@@ -65,8 +65,8 @@ public class MovementIdempotency {
             return decode(saved.response());
         }
 
-        // A autorização é consumida só para uma movimentação nova. O resultado e o extrato
-        // participam da mesma transação; uma falha antes do commit desfaz tudo.
+        // Consume the authorization only for a new movement. The result and ledger entries
+        // share the same transaction, so a failure before commit rolls everything back.
         Transaction result = movement.get();
         jdbc.update("""
                 insert into movement_idempotency
@@ -77,8 +77,8 @@ public class MovementIdempotency {
     }
 
     /**
-     * Consulta apenas o resultado confirmado da própria conta. Ausência de registro não
-     * significa falha definitiva: a requisição original pode estar em andamento.
+     * Retrieves only confirmed results belonging to the account. A missing record does not mean definitive
+     * failure: the original request may still be running.
      */
     @Transactional(readOnly = true)
     public Optional<Transaction> confirmedResult(UUID accountId, UUID key) {
@@ -103,7 +103,7 @@ public class MovementIdempotency {
                 UUID key = UUID.fromString(rawKey);
                 if (key.toString().equalsIgnoreCase(rawKey)) return key;
             } catch (IllegalArgumentException ignored) {
-                // A mesma resposta vale para formato ausente ou inválido.
+                // Use the same response for a missing or malformed key.
             }
         }
         throw new Failure(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED",
@@ -112,7 +112,7 @@ public class MovementIdempotency {
 
     private String fingerprint(Object intent) {
         try {
-            // Inclui o tipo da intenção e os dados normalizados; não inclui o PIN nem o token.
+            // Include the operation type and normalized parameters, but never the PIN or token.
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(encode(intent).getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {

@@ -27,9 +27,9 @@ import com.jayway.jsonpath.JsonPath;
 import com.nimbo.auth.TestUsers;
 import com.nimbo.security.TestAuth;
 
-// Testa o Pix simulado pela API: chaves, consulta do destinatário, transferência e extrato.
-// Cada teste usa valores próprios porque o contexto Spring (e o cadastro em memória) é compartilhado.
-// Cada requisição vai logada como dona da conta do caminho (TestUsers.routedMvc, login real).
+// Exercises simulated Pix through the API: keys, recipient lookup, transfer, and statement.
+// Each test uses distinct values because the Spring context and key registry are shared.
+// Each request uses the real logged-in owner of its path account (TestUsers.routedMvc).
 @SpringBootTest
 class PixApiTest {
 
@@ -43,7 +43,7 @@ class PixApiTest {
         mvc = TestUsers.routedMvc(context);
     }
 
-    // Chaves de cadastro
+    // Key registration.
 
     @Test
     void registersDetectedKeysInCanonicalForm() throws Exception {
@@ -154,14 +154,14 @@ class PixApiTest {
 
     @Test
     void keyEndpointsRequireExistingAccount() throws Exception {
-        // Conta inexistente: mesma recusa (403) de uma conta de outra pessoa.
+        // Unknown accounts receive the same 403 as accounts owned by someone else.
         UUID ghost = UUID.randomUUID();
         mvc.perform(get("/accounts/{id}/pix-keys", ghost)).andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
         registerKey(ghost, "{\"key\": \"x" + tag() + "@nimbo.test\"}").andExpect(status().isForbidden());
         mvc.perform(post("/accounts/{id}/pix-keys/random", ghost)).andExpect(status().isForbidden());
     }
 
-    // Consulta do destinatário
+    // Recipient lookup.
 
     @Test
     void lookupShowsOnlyNameTypeAndTypedKey() throws Exception {
@@ -218,12 +218,12 @@ class PixApiTest {
         mvc.perform(get("/accounts/{id}/pix/recipient", payer).param("key", digits).param("type", "CPF"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.keyType").value("CPF"));
-        // A mesma sequência lida como celular é outra chave, que ninguém cadastrou.
+        // The same digits interpreted as a phone number represent another unregistered key.
         mvc.perform(get("/accounts/{id}/pix/recipient", payer).param("key", digits).param("type", "PHONE"))
                 .andExpect(status().isNotFound());
     }
 
-    // Transferência por chave
+    // Transfer by key.
 
     @Test
     void transfersByEveryKeyTypeAndRecordsBothSides() throws Exception {
@@ -308,7 +308,7 @@ class PixApiTest {
         String ownKeyId = JsonPath.read(registerKey(pair.payer, "{\"key\": \"" + own + "\"}")
                 .andReturn().getResponse().getContentAsString(), "$.keyId");
 
-        // Sem registro para conferir, a chave é tratada como alterada desde a consulta.
+        // Without a registration to compare, the key is treated as changed since lookup.
         pixWithKeyId(pair.payer, "ninguem." + tag() + "@nimbo.test", UUID.randomUUID().toString(), 100)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PIX_KEY_CHANGED"));
@@ -325,7 +325,7 @@ class PixApiTest {
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
         assertBalances(pair, 1_000, 0);
 
-        // Descrição no limite exato é aceita.
+        // A description exactly at the length limit is accepted.
         pix(pair.payer, pair.email, null, 100, "y".repeat(PixDescription.MAX_DESCRIPTION_LENGTH))
                 .andExpect(status().isOk());
     }
@@ -339,7 +339,7 @@ class PixApiTest {
         pixWithKeyId(pair.payer, pair.email, "nao-e-uuid", 100)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
-        // O keyId de outra chave do mesmo titular também não vale.
+        // Another keyId belonging to the same holder is also rejected.
         String otherKeyId = JsonPath.read(mvc.perform(post("/accounts/{id}/pix-keys/random", pair.payee))
                 .andReturn().getResponse().getContentAsString(), "$.keyId");
         pixWithKeyId(pair.payer, pair.email, otherKeyId, 100)
@@ -376,7 +376,7 @@ class PixApiTest {
                 .andExpect(jsonPath("$.balanceCents").value(0))
                 .andExpect(jsonPath("$.transactions", hasSize(0)));
 
-        // A nova consulta mostra o novo titular e devolve outro keyId.
+        // A new lookup returns the new holder and a different keyId.
         mvc.perform(get("/accounts/{id}/pix/recipient", pair.payer).param("key", pair.email))
                 .andExpect(jsonPath("$.holderName").value(holderName(other)))
                 .andExpect(jsonPath("$.keyId").value(org.hamcrest.Matchers.not(lookedUp)));
@@ -423,7 +423,7 @@ class PixApiTest {
 
     @Test
     void createdAccountsGetFictitiousNameAndLegacyResponseStays() throws Exception {
-        // O nome fictício agora vem do cadastro; a rota antiga responde 410 e não cria conta.
+        // The fictitious name now comes from registration; the old route returns 410 without creating an account.
         mvc.perform(post("/accounts"))
                 .andExpect(status().isGone())
                 .andExpect(jsonPath("$.code").value("ACCOUNT_CREATION_MOVED"));
@@ -433,7 +433,7 @@ class PixApiTest {
                 .andExpect(jsonPath("$.holderName", matchesPattern("\\p{L}+ \\p{L}+")));
     }
 
-    // Auxiliares
+    // Test helpers.
 
     private record Pair(UUID payer, UUID payee, String email) {
     }
@@ -451,7 +451,7 @@ class PixApiTest {
         mvc.perform(get("/accounts/{id}", pair.payee)).andExpect(content().string(Integer.toString(payee)));
     }
 
-    // Saldos e extratos intactos: só o crédito inicial de quem paga, nada para quem recebe.
+    // Balances and statements remain unchanged: only the sender's opening credit, nothing for the recipient.
     private void assertUntouched(Pair pair) throws Exception {
         assertBalances(pair, 1_000, 0);
         mvc.perform(get("/accounts/{id}/statement", pair.payer)).andExpect(jsonPath("$.transactions", hasSize(1)));
@@ -477,7 +477,7 @@ class PixApiTest {
                 .andReturn().getResponse().getContentAsString(), "$.keyId");
     }
 
-    // Faz como o app: consulta o destinatário e envia o Pix com o keyId devolvido.
+    // Follow the app's flow: look up the recipient and send Pix with the returned keyId.
     private ResultActions pix(UUID payer, String key, PixKeyType type, int cents, String description) throws Exception {
         return pixWithKeyId(payer, key, type, lookupKeyId(payer, key, type), cents, description);
     }
@@ -514,7 +514,7 @@ class PixApiTest {
         return id;
     }
 
-    // O Pix passa pela confirmação real: PIN de teste e um token pedido para o mesmo conteúdo.
+    // Pix goes through real confirmation with a test PIN and a token bound to the same operation.
     private ResultActions postJson(String path, String json) throws Exception {
         return TestAuth.postAuthorized(mvc, path, json);
     }
@@ -523,7 +523,7 @@ class PixApiTest {
         return UUID.randomUUID().toString().substring(0, 8);
     }
 
-    // Gera valores sintéticos novos a cada teste para não colidir no cadastro compartilhado.
+    // Generate fresh synthetic values for every test to avoid collisions in the shared registry.
 
     private static String freshCpf() {
         while (true) {

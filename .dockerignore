@@ -1,0 +1,21 @@
+# Allow only source needed to build the two release images.
+# In particular, never send environment files, .git, local build data or credentials.
+**
+!pom.xml
+!src/
+!src/main/
+!src/main/**
+!frontend/
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/vite.config.ts
+!frontend/tsconfig*.json
+!frontend/src/
+!frontend/src/**
+!frontend/public/
+!frontend/public/**
+!deploy/
+!deploy/Dockerfile.backend
+!deploy/Dockerfile.web
+!deploy/nginx.conf

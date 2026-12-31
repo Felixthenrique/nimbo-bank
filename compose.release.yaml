@@ -1,0 +1,68 @@
+# Standalone, localhost-only recruiter demo. Not the development Compose project.
+name: nimbo-release-demo
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${NIMBO_RELEASE_DB_USER:-nimbo_demo}
+      POSTGRES_PASSWORD: ${NIMBO_RELEASE_DB_PASSWORD:?Set a fresh demo database password in .env.release}
+      POSTGRES_DB: nimbo_demo
+    volumes:
+      - nimbo-release-data:/var/lib/postgresql/data
+    networks:
+      - application
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+
+  backend:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NIMBO_DB_URL: jdbc:postgresql://postgres:5432/nimbo_demo
+      NIMBO_DB_USER: ${NIMBO_RELEASE_DB_USER:-nimbo_demo}
+      NIMBO_DB_PASSWORD: ${NIMBO_RELEASE_DB_PASSWORD:?Set a fresh demo database password in .env.release}
+      NIMBO_COOKIE_SECURE: ${NIMBO_RELEASE_COOKIE_SECURE:-false}
+      NIMBO_DEMO_PUBLIC_MODE: "false"
+    command:
+      - --server.address=0.0.0.0
+      - --server.forward-headers-strategy=none
+      - --nimbo.demo.public-mode=false
+      - --nimbo.security.webauthn.rp-id=${NIMBO_RELEASE_RP_ID:-localhost}
+      - --nimbo.security.webauthn.origins=${NIMBO_RELEASE_ORIGINS:-http://localhost:8088}
+    networks:
+      - application
+    stop_grace_period: 30s
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_started
+        restart: true
+    ports:
+      - "127.0.0.1:${NIMBO_RELEASE_PORT:-8088}:8080"
+    networks:
+      - application
+      - edge
+
+volumes:
+  nimbo-release-data:
+
+networks:
+  application:
+    internal: true
+  edge:

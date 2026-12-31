@@ -39,7 +39,7 @@ class AccountBoundaryTest {
         assertThatThrownBy(() -> accounts.requireExisting(missing)).isInstanceOf(AccountNotFoundException.class);
         assertThatThrownBy(() -> accounts.holderName(missing)).isInstanceOf(AccountNotFoundException.class);
         UUID id = accounts.open("Titular de teste").accountId();
-        // O contexto transacional do Pix tem que continuar ativo enquanto altera as chaves.
+        // The Pix transaction must remain active while its keys are modified.
         assertThatThrownBy(() -> accounts.lockForRelatedChanges(id))
                 .isInstanceOf(IllegalTransactionStateException.class);
         transaction.executeWithoutResult(status -> accounts.lockForRelatedChanges(id));

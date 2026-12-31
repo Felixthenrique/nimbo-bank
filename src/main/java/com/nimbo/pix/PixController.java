@@ -25,24 +25,26 @@ import com.nimbo.account.Transaction;
 import com.nimbo.account.MovementIdempotency;
 import com.nimbo.account.TransferNote;
 import com.nimbo.auth.CurrentUser;
+import com.nimbo.demo.PublicDemoQuota;
+import com.nimbo.demo.TemporaryDemoAccounts;
 import com.nimbo.pix.PixException.Code;
 import com.nimbo.security.MovementAuthorizations;
 import com.nimbo.security.MovementIntent;
 
 /**
- * Pix simulado: cadastro de chaves por conta, consulta do destinatário e transferência por chave.
+ * Simulated Pix: account key registration, recipient lookup, and key-based transfers.
  *
- * <p>As rotas {@code /accounts/{accountId}/...} só atendem a sessão dona da conta (regra do Spring
- * Security em {@code WebSecurityConfig}): consultar, cadastrar, remover chave e enviar Pix.
+ * <p>Only the session that owns the account can use {@code /accounts/{accountId}/...} routes under the Spring
+ * Security rules in {@code WebSecurityConfig}: lookup, register or remove keys, and send Pix.
  *
- * <p>Nada aqui fala com o Banco Central ou com bancos reais. O ID da conta continua interno:
- * a consulta devolve só o nome fictício do titular, a chave informada e o keyId do registro.
+ * <p>No real bank or Central Bank integration is involved. Account IDs remain private: recipient lookup returns
+ * only the fictitious holder name, submitted key, and its keyId.
  *
- * <p>A transferência exige o keyId consultado. Se a chave foi removida ou recadastrada (mesmo
- * pela mesma conta) depois da consulta, o registro atual tem outro keyId e o Pix é recusado.
+ * <p>Transfers require the looked-up keyId. If the key was removed or registered again after lookup, even by
+ * the same account, the new keyId causes the transfer to be rejected.
  *
- * <p>O envio também exige a autorização da confirmação (PIN ou aparelho) emitida para este Pix:
- * conta de origem, tipo e chave canônica, keyId, valor e descrição normalizada.
+ * <p>Sending also requires a PIN or device authorization issued for that exact Pix operation: source, key type
+ * and canonical value, keyId, amount, and normalized description.
  */
 @RestController
 public class PixController {
@@ -51,13 +53,17 @@ public class PixController {
     private final PixKeyRegistry registry;
     private final MovementAuthorizations authorizations;
     private final MovementIdempotency idempotency;
+    private final PublicDemoQuota publicQuota;
+    private final TemporaryDemoAccounts temporary;
 
     public PixController(AccountService accountService, PixKeyRegistry registry,
-                         MovementAuthorizations authorizations, MovementIdempotency idempotency) {
+                         MovementAuthorizations authorizations, MovementIdempotency idempotency, PublicDemoQuota publicQuota, TemporaryDemoAccounts temporary) {
         this.accountService = accountService;
         this.registry = registry;
         this.authorizations = authorizations;
         this.idempotency = idempotency;
+        this.publicQuota = publicQuota;
+        this.temporary = temporary;
     }
 
     @GetMapping("/accounts/{accountId}/pix-keys")
@@ -70,6 +76,11 @@ public class PixController {
     @ResponseStatus(HttpStatus.CREATED)
     public PixKey registerKey(@PathVariable("accountId") UUID accountId, @RequestBody RegisterKeyRequest request) {
         accountService.requireExisting(accountId);
+        // Temporary visitors cannot permanently reserve arbitrary e-mail/CPF/phone keys.
+        if (CurrentUser.require().guestExpiresAt() != null) {
+            throw new PixException(Code.TEMPORARY_DEMO_RANDOM_KEY_ONLY,
+                    "Temporary demonstrations can generate their own random Pix keys only.");
+        }
         PixKeys.ParsedKey key = PixKeys.parse(request.key(), request.type());
         if (key.type() == PixKeyType.RANDOM) {
             throw new PixException(Code.INVALID_PIX_KEY,
@@ -92,7 +103,7 @@ public class PixController {
         registry.remove(accountId, keyId);
     }
 
-    /** Mostra quem vai receber antes da confirmação, sem revelar a conta nem as outras chaves do titular. */
+    /** Displays the recipient before confirmation without revealing their account ID or other keys. */
     @GetMapping("/accounts/{accountId}/pix/recipient")
     public PixRecipient lookup(@PathVariable("accountId") UUID accountId,
                                @RequestParam("key") String rawKey,
@@ -102,6 +113,7 @@ public class PixController {
         if (key.accountId().equals(accountId)) {
             throw new OperationRejectedException(Reason.SELF_TRANSFER, "This Pix key belongs to your own account.");
         }
+        temporary.requireCompatible(accountId, key.accountId());
         return new PixRecipient(key.keyId(), accountService.holderName(key.accountId()),
                 key.type(), key.value());
     }
@@ -111,39 +123,41 @@ public class PixController {
                                 @RequestHeader(value = MovementAuthorizations.HEADER, required = false) String token,
                                 @RequestHeader(value = MovementIdempotency.HEADER, required = false) String requestKey,
                                 @RequestBody PixTransferRequest request) {
-        // Valida valor, keyId, descrição e formato da chave antes de gastar o token.
+        // Validate amount, keyId, description, and key format before consuming the token.
         MovementIntent intent = MovementIntent.pix(accountId, request.key(), request.keyType(), request.keyId(),
                 request.amountCents(), request.description());
         accountService.requireExisting(accountId);
-        // Consome a autorização antes de executar: se ela não servir, nada muda.
+        // Consume the authorization before execution; an invalid authorization leaves all data unchanged.
         return idempotency.execute(accountId, requestKey, intent, () -> {
             authorizations.consume(token, intent);
             PixKey key = resolveConfirmed(request.key(), request.keyType(), request.keyId());
-            // O destino vem do registro já conferido, mesmo se a chave mudar depois.
+            // Use the already verified recipient record even if the key changes later.
             return accountService.transfer(accountId, key.accountId(), intent.amountCents(),
                     new TransferNote(key.type(), key.value(), intent.description()));
         });
     }
 
     /**
-     * Cria um destinatário de exemplo com nome fictício, e-mail @nimbo.test e chave aleatória.
-     * Conta e chaves são gravadas na mesma transação: ou o destinatário sai completo, ou nada fica.
+     * Creates an example recipient with a fictitious name, @nimbo.test email, and random key. The account and
+     * keys are saved in one transaction, so either the complete recipient is created or nothing is stored.
      *
-     * <p>Exige login, mas a conta criada é só de destino: não ganha login, então ninguém entra nela,
-     * lê o extrato ou movimenta por ela. A resposta não traz o ID da conta.
+     * <p>Requires authentication, but the generated account only receives funds: it has no sign-in, so nobody
+     * can access its statement or move money out. The response excludes the account ID.
      */
     @PostMapping("/pix/demo-recipients")
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional
     public DemoRecipient createDemoRecipient() {
-        CurrentUser.require();
+        var creator = CurrentUser.require();
+        publicQuota.recipient(creator.accountId());
         AccountReference account = accountService.open(FictitiousNames.next());
         UUID id = account.accountId();
+        if (creator.guestExpiresAt() != null) temporary.mark(id, creator.accountId(), creator.guestExpiresAt());
         PixKey email = null;
         while (email == null) {
             String value = FictitiousNames.slug(account.holderName()) + "."
                     + ThreadLocalRandom.current().nextInt(1000, 10000) + "@nimbo.test";
-            // Se o número já estiver em uso, tryRegister devolve vazio sem desfazer a transação.
+            // If the phone number is already registered, tryRegister returns empty without rolling back the transaction.
             email = registry.tryRegister(id, PixKeyType.EMAIL, value).orElse(null);
         }
         return new DemoRecipient(account.holderName(), List.of(email, registry.registerRandom(id)));
@@ -157,7 +171,7 @@ public class PixController {
                         "No account uses this Pix key in the simulator."));
     }
 
-    /** Resolve a chave e exige que o registro atual seja o mesmo devolvido pela consulta. */
+    /** Resolves the key and requires its current registration to match the one returned by recipient lookup. */
     private PixKey resolveConfirmed(String rawKey, PixKeyType type, UUID keyId) {
         PixKeys.ParsedKey parsed = PixKeys.parse(rawKey, type);
         return registry.find(parsed.value())
@@ -174,7 +188,7 @@ public class PixController {
                                      String description) {
     }
 
-    /** O keyId identifica o registro da chave, não a conta; ele muda a cada novo cadastro. */
+    /** The keyId identifies the key registration, not the account; it changes on each registration. */
     public record PixRecipient(UUID keyId, String holderName, PixKeyType keyType, String key) {
     }
 

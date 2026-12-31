@@ -9,11 +9,11 @@ import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
 /**
- * Deriva e confere o PIN de movimentação com PBKDF2-HMAC-SHA256.
+ * Derives and verifies transaction PINs using PBKDF2-HMAC-SHA256.
  *
- * <p>Cada PIN ganha um salt aleatório de 16 bytes do {@link SecureRandom}. O número de iterações
- * fica guardado junto do hash, então mudar a configuração não invalida PINs já cadastrados.
- * O PIN em texto nunca é guardado; o array recebido é apagado pelo chamador.
+ * <p>Each PIN receives a random 16-byte salt from {@link SecureRandom}. Store each hash's iteration count with
+ * it so configuration changes do not invalidate existing PINs. Plaintext PINs are never persisted; callers wipe
+ * the received array after verification.
  */
 final class PinHasher {
 
@@ -37,7 +37,7 @@ final class PinHasher {
         return new PinHash(salt, iterations, derive(pin, salt, iterations));
     }
 
-    /** Comparação em tempo constante: não revela quantos bytes do hash coincidiram. */
+    /** Constant-time comparison avoids revealing how many bytes of the hash matched. */
     static boolean matches(char[] pin, PinHash stored) {
         byte[] candidate = derive(pin, stored.salt(), stored.iterations());
         try {

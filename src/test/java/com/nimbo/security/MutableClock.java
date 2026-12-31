@@ -6,7 +6,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 
-/** Relógio de teste que só anda quando o teste manda. */
+/** Test clock that advances only when the test requests it. */
 public final class MutableClock extends Clock {
 
     private volatile Instant now = Instant.parse("2026-12-23T12:00:00Z");

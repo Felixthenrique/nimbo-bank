@@ -49,18 +49,18 @@ import com.yubico.webauthn.exception.AssertionFailedException;
 import com.yubico.webauthn.exception.RegistrationFailedException;
 
 /**
- * Biometria/bloqueio de tela do aparelho via WebAuthn, verificado no servidor pela biblioteca
- * oficial da Yubico (webauthn-server-core).
+ * Device biometrics or screen-lock authentication via WebAuthn, verified server-side using Yubico's official
+ * webauthn-server-core library.
  *
- * <p>O servidor nunca recebe biometria: o autenticador do aparelho confere a pessoa localmente e
- * assina o desafio com uma chave privada que não sai dele. Aqui conferimos a assinatura com a
- * chave pública registrada, o desafio, a origem, o RP ID, a flag de verificação do usuário (UV)
- * e o contador de assinaturas. Só então emitimos a autorização, presa à movimentação guardada
- * no servidor quando o desafio foi criado — nada que o cliente diga depois muda o que foi autorizado.
+ * <p>The server never receives biometric data: the device authenticator verifies the user locally and signs the
+ * challenge with a private key that stays on the device. The server verifies the signature against the
+ * registered public key, challenge, origin, RP ID, user-verification flag, and signature counter. Only then
+ * does it issue authorization for the movement stored when the challenge was created; subsequent client input
+ * cannot change that intent.
  *
- * <p>Os aparelhos cadastrados (ID da credencial, chave pública e contador) ficam no PostgreSQL e
- * continuam valendo depois de reiniciar. Desafios pendentes são de uso único (removidos do mapa
- * antes da verificação), expiram e ficam só em memória: um reinício os invalida de propósito.
+ * <p>Registered devices (credential ID, public key, and counter) persist in PostgreSQL and survive restarts.
+ * Pending challenges are single-use (removed before verification), expire automatically, and are intentionally
+ * invalidated on restart because they exist only in memory.
  */
 @Service
 public class WebAuthnService {
@@ -96,21 +96,21 @@ public class WebAuthnService {
                 .identity(RelyingPartyIdentity.builder().id(config.rpId()).name(config.rpName()).build())
                 .credentialRepository(credentials)
                 .origins(config.origins())
-                // Origem exata: sem aceitar outra porta nem subdomínios.
+                // Use exact origins: do not accept other ports or subdomains.
                 .allowOriginPort(false)
                 .allowOriginSubdomain(false)
-                // Não pedimos atestado do fabricante; a confiança vem do PIN conferido no cadastro.
+                // Do not request manufacturer attestation; trust comes from the PIN verified during registration.
                 .attestationConveyancePreference(AttestationConveyancePreference.NONE)
                 .allowUntrustedAttestation(true)
                 .validateSignatureCounter(true)
-                // Só algoritmos que a JVM verifica sem provedores extras (ES256, EdDSA, RS256).
+                // Permit only algorithms the JVM can verify without additional providers (ES256, EdDSA, RS256).
                 .preferredPubkeyParams(List.of(PublicKeyCredentialParameters.ES256,
                         PublicKeyCredentialParameters.EdDSA, PublicKeyCredentialParameters.RS256))
                 .build();
     }
 
     public record Options(String requestId, JsonNode publicKey, Instant expiresAt) {
-        // O requestId identifica o desafio pendente; não vai para logs.
+        // The requestId identifies the pending challenge and must not appear in logs.
         @Override
         public String toString() {
             return "Options[requestId=***, expiresAt=" + expiresAt + "]";
@@ -120,7 +120,7 @@ public class WebAuthnService {
     public record DeviceCredential(String credentialId, Instant createdAt) {
     }
 
-    // scope: sessão de login que pediu o desafio; a resposta só vale vinda da mesma sessão.
+    // scope: the login session that requested the challenge; only a response from that session is valid.
     private record PendingRegistration(UUID accountId, PublicKeyCredentialCreationOptions request, Instant expiresAt,
                                        String scope) {
     }
@@ -143,7 +143,7 @@ public class WebAuthnService {
                 .toList();
     }
 
-    /** Início do cadastro do aparelho. Exige PIN já configurado e conferido agora. */
+    /** Starts device registration. Requires a configured PIN verified for this request. */
     public Options startRegistration(UUID accountId, char[] pin) {
         requireEnabled();
         pins.verify(accountId, pin);
@@ -154,7 +154,7 @@ public class WebAuthnService {
                         .id(credentials.userHandleOf(accountId))
                         .build())
                 .authenticatorSelection(AuthenticatorSelectionCriteria.builder()
-                        // Preferimos o autenticador do próprio aparelho (Face ID, digital, Windows Hello).
+                        // Prefer the device's own authenticator (Face ID, fingerprint, or Windows Hello).
                         .authenticatorAttachment(AuthenticatorAttachment.PLATFORM)
                         .residentKey(ResidentKeyRequirement.DISCOURAGED)
                         .userVerification(UserVerificationRequirement.REQUIRED)
@@ -194,7 +194,7 @@ public class WebAuthnService {
         }
     }
 
-    /** Cria o desafio para autorizar uma movimentação específica com o aparelho. */
+    /** Creates a device challenge for authorizing a specific movement. */
     public Options startAssertion(UUID accountId, MovementIntent intent) {
         requireEnabled();
         if (!credentials.hasAny(accountId)) {
@@ -218,16 +218,16 @@ public class WebAuthnService {
     }
 
     /**
-     * Confere a resposta do aparelho e, só se tudo bater, emite o token para a movimentação
-     * guardada no desafio.
+     * Verifies the device response and issues a token for the movement stored in the challenge only after all
+     * checks pass.
      */
     public MovementAuthorizations.Issued finishAssertion(UUID accountId, String requestId, JsonNode credential) {
         requireEnabled();
         PendingAssertion pending = takePending(assertions, requestId, accountId,
                 PendingAssertion::accountId, PendingAssertion::expiresAt, PendingAssertion::scope);
-        // Uma verificação por conta de cada vez, numa transação com a linha do user handle travada:
-        // o contador lido pela biblioteca e o gravado aqui não se cruzam, nem entre instâncias.
-        // Qualquer falha lança dentro da transação, que é desfeita sem gravar nada.
+        // Verify one request per account at a time in a transaction that locks the user-handle row:
+        // the counter read by the library and the counter written here cannot race, even across instances.
+        // Any failure throws within the transaction, rolling it back without persisting changes.
         transaction.executeWithoutResult(status -> {
             if (credentials.lockAccount(accountId).isEmpty()) {
                 throw failed("The device confirmation could not be verified.");
@@ -253,12 +253,12 @@ public class WebAuthnService {
         return authorizations.issue(pending.intent());
     }
 
-    /** Remove um aparelho cadastrado; exige o PIN. */
+    /** Removes a registered device; requires the PIN. */
     public void remove(UUID accountId, String credentialId, char[] pin) {
         pins.verify(accountId, pin);
         String id;
         try {
-            // Normaliza o base64url para a mesma forma gravada no cadastro.
+            // Normalize base64url to the representation stored at registration.
             id = ByteArray.fromBase64Url(credentialId == null ? "" : credentialId).getBase64Url();
         } catch (Exception e) {
             throw notFound();
@@ -278,8 +278,8 @@ public class WebAuthnService {
                               java.util.function.Function<T, UUID> owner,
                               java.util.function.Function<T, Instant> expiry,
                               java.util.function.Function<T, String> scope) {
-        // remove() garante o uso único mesmo com duas respostas simultâneas para o mesmo desafio.
-        // Resposta vinda de outra sessão (ou depois de logout/novo login) também queima o desafio.
+        // remove() enforces single use even when two responses to the same challenge arrive simultaneously.
+        // A response from another session, or after logout and a new login, also consumes the challenge.
         T pending = requestId == null ? null : pendings.remove(requestId);
         if (pending == null || !owner.apply(pending).equals(accountId)
                 || !clock.instant().isBefore(expiry.apply(pending))
@@ -318,8 +318,8 @@ public class WebAuthnService {
     }
 
     /**
-     * Credenciais gravadas no PostgreSQL, no formato que a Yubico consulta. O "username" é o ID da
-     * conta e o user handle é aleatório, sem dados pessoais.
+     * PostgreSQL-backed credentials in the format Yubico expects. The username is the account ID, and the user
+     * handle is random and contains no personal data.
      */
     private final class DatabaseCredentials implements CredentialRepository {
         private final WebAuthnUserHandleRepository handles;
@@ -335,7 +335,7 @@ public class WebAuthnService {
             if (existing.isEmpty()) {
                 byte[] bytes = new byte[32];
                 random.nextBytes(bytes);
-                // Em cadastros simultâneos só um handle é gravado; os dois leem o mesmo em seguida.
+                // During concurrent registrations, only one handle is inserted; both requests then read it.
                 handles.insertIfAbsent(accountId, bytes);
                 existing = handles.findById(accountId);
             }
@@ -361,7 +361,7 @@ public class WebAuthnService {
         DeviceCredential add(UUID accountId, ByteArray credentialId, ByteArray publicKeyCose, long counter,
                              Instant createdAt) {
             userHandleOf(accountId);
-            // Um mesmo ID de credencial nunca troca de dono.
+            // A credential ID never changes ownership.
             if (stored.insertIfAbsent(credentialId.getBase64Url(), accountId, publicKeyCose.getBytes(), counter,
                     createdAt) == 0) {
                 throw failed("This device credential is already registered.");

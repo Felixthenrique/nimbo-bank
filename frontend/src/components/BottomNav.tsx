@@ -1,10 +1,11 @@
 import { Icon, type IconName } from './Icon';
 
-export type MainTab = 'home' | 'pix' | 'statement' | 'menu';
+export type MainTab = 'home' | 'pix' | 'credit' | 'statement' | 'menu';
 
 const tabs: { target: MainTab; label: string; icon: IconName }[] = [
   { target: 'home', label: 'Início', icon: 'home' },
   { target: 'pix', label: 'Pix', icon: 'pix' },
+  { target: 'credit', label: 'Crédito', icon: 'card' },
   { target: 'statement', label: 'Extrato', icon: 'statement' },
   { target: 'menu', label: 'Menu', icon: 'menu' },
 ];

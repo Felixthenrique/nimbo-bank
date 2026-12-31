@@ -3,8 +3,8 @@ package com.nimbo.auth;
 import org.springframework.http.HttpStatus;
 
 /**
- * Erro do cadastro ou do login. As mensagens nunca incluem a senha nem dizem se um e-mail tem
- * conta: no login, e-mail desconhecido e senha errada dão o mesmo INVALID_CREDENTIALS.
+ * Registration or login error. Messages never include passwords or reveal whether an email has an account:
+ * unknown email and incorrect password both return INVALID_CREDENTIALS at login.
  */
 public class LoginException extends RuntimeException {
 
@@ -13,11 +13,13 @@ public class LoginException extends RuntimeException {
         INVALID_NAME(HttpStatus.BAD_REQUEST),
         INVALID_PASSWORD(HttpStatus.BAD_REQUEST),
         PASSWORD_CONFIRMATION_MISMATCH(HttpStatus.BAD_REQUEST),
-        // E-mail já usado. Sem verificação de e-mail, o cadastro não tem como esconder isso.
+        // Email already in use. Registration cannot conceal this without email verification.
         REGISTRATION_REJECTED(HttpStatus.CONFLICT),
         INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED),
         LOGIN_THROTTLED(HttpStatus.TOO_MANY_REQUESTS),
-        REGISTRATION_THROTTLED(HttpStatus.TOO_MANY_REQUESTS);
+        REGISTRATION_THROTTLED(HttpStatus.TOO_MANY_REQUESTS),
+        DEMO_CAPACITY_REACHED(HttpStatus.TOO_MANY_REQUESTS),
+        EXISTING_SESSION(HttpStatus.CONFLICT);
 
         private final HttpStatus status;
 
@@ -47,7 +49,7 @@ public class LoginException extends RuntimeException {
         return code;
     }
 
-    /** Segundos até liberar de novo, quando o erro é de limite de tentativas. */
+    /** Seconds until another attempt is allowed when the rate limit is reached. */
     public Long getRetryAfterSeconds() {
         return retryAfterSeconds;
     }

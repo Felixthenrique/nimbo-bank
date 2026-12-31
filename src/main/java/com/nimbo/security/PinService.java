@@ -15,20 +15,19 @@ import com.nimbo.security.AuthException.Code;
 import com.nimbo.security.PinHasher.PinHash;
 
 /**
- * PIN de movimentação (6 dígitos, fictício) de cada conta, guardado no PostgreSQL só como hash
- * PBKDF2 com salt aleatório, junto do contador de tentativas falhas e do fim do bloqueio.
+ * Six-digit fictitious transaction PINs, persisted in PostgreSQL only as PBKDF2 hashes with random salts,
+ * together with failed-attempt counters and lock expiry.
  *
- * <p>Cada conferência trava a linha do PIN ({@code SELECT ... FOR UPDATE}). Assim, tentativas
- * simultâneas com PIN errado são contadas uma a uma e nunca passam do limite, mesmo com mais de
- * uma instância do servidor. Ao atingir o limite, a conta fica bloqueada por um tempo curto.
+ * <p>Verification locks the PIN row ({@code SELECT ... FOR UPDATE}) so concurrent incorrect attempts are
+ * counted individually and cannot bypass the limit, even across server instances. Reaching the limit
+ * temporarily locks the account.
  *
- * <p>Um PIN errado precisa gravar a tentativa e ainda assim responder com erro. Por isso a
- * conferência roda num {@link TransactionTemplate} que devolve o erro em vez de lançá-lo: a
- * transação é confirmada com o contador novo e só depois o erro é lançado.
+ * <p>An incorrect PIN must persist the failed attempt while returning an error. Verification therefore runs
+ * inside a {@link TransactionTemplate} that returns an error rather than throwing it; the counter commits
+ * before the exception is raised.
  *
- * <p>Não existe "esqueci o PIN": o simulador não tem login, então ninguém consegue provar que é
- * o dono da conta sem o PIN atual. A troca exige o PIN atual. Como o PIN fica gravado, reiniciar o
- * servidor não permite cadastrar outro.
+ * <p>PIN recovery is not supported. Changing an existing PIN requires the current PIN. Persisted credentials
+ * prevent a restart from permitting another registration.
  */
 @Service
 public class PinService {
@@ -68,7 +67,7 @@ public class PinService {
         return pins.existsById(accountId);
     }
 
-    /** Cadastro inicial: só funciona uma vez por conta, mesmo com pedidos simultâneos. */
+    /** Initial registration succeeds only once per account, even with concurrent requests. */
     public void register(UUID accountId, char[] pin, char[] confirmation) {
         try {
             requireNewPin(pin, confirmation);
@@ -84,7 +83,7 @@ public class PinService {
         }
     }
 
-    /** Troca o PIN. O PIN atual é conferido com as mesmas regras de tentativas e bloqueio. */
+    /** Changes the PIN after verifying the current one under the same attempt and lockout rules. */
     public void change(UUID accountId, char[] currentPin, char[] newPin, char[] confirmation) {
         try {
             requireNewPin(newPin, confirmation);
@@ -103,7 +102,7 @@ public class PinService {
         }
     }
 
-    /** Confere o PIN; um erro conta como tentativa falha. O array é apagado ao final. */
+    /** Verifies the PIN; a failure counts toward the attempt limit. Wipes the array afterward. */
     public void verify(UUID accountId, char[] pin) {
         try {
             requireFormat(pin);
@@ -114,8 +113,8 @@ public class PinService {
     }
 
     /**
-     * Confere o PIN com a linha já travada e atualiza o contador. Devolve o erro (para ser lançado
-     * depois do commit) ou null se o PIN estiver certo.
+     * Verifies the PIN while its row is already locked and updates the counter. Returns the error to be thrown
+     * after commit, or null on success.
      */
     private AuthException check(PinCredential stored, char[] pin) {
         if (stored == null) {
@@ -195,7 +194,7 @@ public class PinService {
             up &= step == 1;
             down &= step == -1;
         }
-        // Bloqueia blocos repetidos (121212, 123123) e três pares de dígitos (112233).
+        // Reject repeated blocks (121212, 123123) and three pairs of digits (112233).
         boolean repeatedTwo = true;
         boolean repeatedThree = true;
         for (int i = 2; i < pin.length; i++) {

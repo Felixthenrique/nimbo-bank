@@ -1,1 +1,1 @@
-org.springframework.boot.env.EnvironmentPostProcessor=com.nimbo.TestDatabaseGuard
+org.springframework.boot.EnvironmentPostProcessor=com.nimbo.TestDatabaseGuard

@@ -19,11 +19,10 @@ import com.nimbo.pix.PixKeyType;
 import com.nimbo.security.MovementIntent.Kind;
 
 /**
- * Segurança da conta de teste: PIN de movimentação, aparelho (WebAuthn) e emissão das
- * autorizações de saída.
+ * Test-account security: transaction PIN, WebAuthn devices, and movement authorization issuance.
  *
- * <p>O PIN só trafega no corpo JSON, nunca na URL, e nunca volta em respostas. Os records que o
- * recebem usam {@code char[]}, apagado depois da conferência, e não o imprimem no toString.
+ * <p>PINs travel only in JSON bodies, never in URLs or responses. Receiving records use {@code char[]} arrays
+ * that are wiped after verification, and their toString implementations never print PINs.
  */
 @RestController
 public class SecurityController {
@@ -71,7 +70,7 @@ public class SecurityController {
         pins.verify(accountId, request.pin());
     }
 
-    /** Confere o PIN e devolve um token que vale só para a movimentação descrita. */
+    /** Verifies the PIN and returns a token valid only for the specified movement. */
     @PostMapping("/accounts/{accountId}/security/authorizations")
     @ResponseStatus(HttpStatus.CREATED)
     public AuthorizationResponse authorizeWithPin(@PathVariable("accountId") UUID accountId,
@@ -143,7 +142,7 @@ public class SecurityController {
     public record DeviceStatus(boolean enabled, String rpId, List<WebAuthnService.DeviceCredential> credentials) {
     }
 
-    /** Movimentação a autorizar. Só os campos do tipo informado são usados. */
+    /** Operation to authorize. Only fields relevant to the specified type are used. */
     public record Operation(Kind type, Integer amountCents, UUID toAccountId, String key, PixKeyType keyType,
                             UUID keyId, String description, Integer installments) {
         public Operation(Kind type, Integer amountCents, UUID toAccountId, String key, PixKeyType keyType,

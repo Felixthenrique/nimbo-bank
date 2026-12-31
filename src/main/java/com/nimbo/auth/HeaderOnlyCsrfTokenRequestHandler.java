@@ -10,9 +10,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * O tratamento padrão do Spring Security 6.5 (token mascarado a cada resposta, contra BREACH), mas
- * lendo o token só do cabeçalho. O padrão também aceitaria o parâmetro {@code _csrf}, inclusive na
- * URL; a API JSON não precisa disso e assim o token nunca vai parar em URL ou log de acesso.
+ * Uses Spring Security's default BREACH protection (a fresh masked token per response) but reads tokens
+ * exclusively from the header. The default also accepts the {@code _csrf} parameter in the URL; the JSON API
+ * does not need this, so tokens cannot leak through URLs or access logs.
  */
 final class HeaderOnlyCsrfTokenRequestHandler implements CsrfTokenRequestHandler {
 
@@ -28,7 +28,7 @@ final class HeaderOnlyCsrfTokenRequestHandler implements CsrfTokenRequestHandler
         if (request.getHeader(csrfToken.getHeaderName()) == null) {
             return null;
         }
-        // Com o cabeçalho presente, o padrão lê o cabeçalho (antes do parâmetro) e desfaz a máscara.
+        // When the header is present, the default resolver reads it before the parameter and unmasks the token.
         return delegate.resolveCsrfTokenValue(request, csrfToken);
     }
 }

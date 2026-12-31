@@ -65,6 +65,12 @@ describe('estilos', () => {
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*,\s*\*::before,\s*\*::after\s*\{\s*animation: none !important/);
   });
 
+  it('uses five shrinking bottom navigation items and wrapping score values', () => {
+    const nav = /\.bottom-nav\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(nav).toMatch(/grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
+    expect(css).toMatch(/\.credit-screen \.details > div\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) minmax\(0,1\.15fr\)/);
+    expect(css).toMatch(/\.pix-paste-input\s*\{[^}]*resize:none/);
+  });
   it('grades de atalhos encolhem sem estourar em 320px', () => {
     expect(css).toMatch(/grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
     expect(css).toMatch(/@media \(max-width: 359px\)/);

@@ -13,19 +13,19 @@ import com.nimbo.account.AccountService;
 import com.nimbo.pix.PixException.Code;
 
 /**
- * Cadastro das chaves Pix no PostgreSQL, indexado pelo valor canônico da chave.
+ * Stores Pix keys in PostgreSQL, indexed by their canonical values.
  *
- * <p>A unicidade entre contas é garantida pela restrição {@code UNIQUE} do banco: em cadastros
- * simultâneos do mesmo valor, só um vence. O limite por conta é conferido com a linha da conta
- * travada ({@code FOR UPDATE}), para que dois cadastros paralelos não ultrapassem o máximo.
+ * <p>The database's {@code UNIQUE} constraint guarantees uniqueness across accounts: only one concurrent
+ * registration of the same value succeeds. The account's row is locked ({@code FOR UPDATE}) before checking its
+ * key limit so concurrent requests cannot exceed it.
  *
- * <p>Conflito de valor não lança erro de SQL (ver {@link PixKeyRepository#insertIfValueIsFree}),
- * então quem chama pode tentar outro valor na mesma transação sem que ela seja desfeita.
+ * <p>A duplicate value does not raise a SQL error (see {@link PixKeyRepository#insertIfValueIsFree}), allowing
+ * the caller to try another value within the same transaction without triggering rollback.
  */
 @Component
 public class PixKeyRegistry {
 
-    // Mesmo limite do Pix real para pessoa física.
+    // Same key-count limit as real Pix for individuals.
     public static final int MAX_KEYS_PER_ACCOUNT = 5;
 
     private final PixKeyRepository keys;
@@ -47,8 +47,8 @@ public class PixKeyRegistry {
     }
 
     /**
-     * Igual a {@link #register}, mas devolve vazio quando o valor já está em uso, em vez de lançar.
-     * Ainda lança {@code PIX_KEY_LIMIT_REACHED} se a conta já tiver o máximo de chaves.
+     * Like {@link #register}, but returns empty when the value is already in use instead of throwing. Still
+     * throws {@code PIX_KEY_LIMIT_REACHED} when the account is at its key limit.
      */
     @Transactional
     public Optional<PixKey> tryRegister(UUID accountId, PixKeyType type, String canonicalValue) {
@@ -57,7 +57,7 @@ public class PixKeyRegistry {
         return insert(key) ? Optional.of(key) : Optional.empty();
     }
 
-    /** Gera uma chave aleatória (UUID) no servidor e a registra na conta. */
+    /** Generates a random key (UUID) on the server and registers it for this account. */
     @Transactional
     public PixKey registerRandom(UUID accountId) {
         lockBelowLimit(accountId);
@@ -91,7 +91,7 @@ public class PixKeyRegistry {
         }
     }
 
-    // Trava a conta até o fim da transação e confere o limite com a trava já obtida.
+    // Lock the account until transaction completion and check the limit while holding the lock.
     private void lockBelowLimit(UUID accountId) {
         accounts.lockForRelatedChanges(accountId);
         if (keys.countByAccountId(accountId) >= MAX_KEYS_PER_ACCOUNT) {
@@ -105,7 +105,7 @@ public class PixKeyRegistry {
                 key.createdAt()) == 1;
     }
 
-    // Microssegundos, a precisão do PostgreSQL: a resposta do cadastro e a listagem mostram o mesmo horário.
+    // Use PostgreSQL's microsecond precision to keep registration and listing timestamps identical.
     private static Instant now() {
         return Instant.now().truncatedTo(ChronoUnit.MICROS);
     }

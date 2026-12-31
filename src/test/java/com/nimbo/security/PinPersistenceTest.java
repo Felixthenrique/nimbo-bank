@@ -25,7 +25,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import com.nimbo.account.AccountService;
 import com.nimbo.security.AuthException.Code;
 
-// O que fica gravado do PIN: só salt, iterações e hash, mais o contador e o bloqueio.
+// Persisted PIN data includes only salt, iterations, hash, attempt counter, and lock expiry.
 @SpringBootTest
 class PinPersistenceTest {
 
@@ -63,10 +63,10 @@ class PinPersistenceTest {
         assertThat((byte[]) a.get("salt")).hasSize(16);
         assertThat((byte[]) a.get("pin_hash")).hasSize(32);
         assertThat(a.get("iterations")).isEqualTo(1_000);
-        // Mesmo PIN em contas diferentes: salt e hash diferentes.
+        // The same PIN on different accounts yields different salts and hashes.
         assertThat((byte[]) a.get("salt")).isNotEqualTo(b.get("salt"));
         assertThat((byte[]) a.get("pin_hash")).isNotEqualTo(b.get("pin_hash"));
-        // Nenhuma coluna contém o PIN, nem como texto nem como bytes.
+        // No column contains the PIN as either text or bytes.
         byte[] plain = PIN.getBytes(StandardCharsets.UTF_8);
         for (Object value : a.values()) {
             assertThat(String.valueOf(value)).doesNotContain(PIN);
@@ -87,7 +87,7 @@ class PinPersistenceTest {
         for (int i = 0; i < 2; i++) {
             assertCode(() -> pins.verify(alice, WRONG.toCharArray()), Code.PIN_INCORRECT);
         }
-        // O erro foi lançado, mas a tentativa ficou gravada (a transação não foi desfeita).
+        // The verification threw an error, but the failed attempt persisted rather than rolling back.
         assertThat(row(alice).get("failed_attempts")).isEqualTo(2);
 
         pins.verify(alice, PIN.toCharArray());
@@ -123,7 +123,7 @@ class PinPersistenceTest {
                 .isNotInstanceOf(AuthException.class);
     }
 
-    // Cadastros simultâneos de PINs diferentes: só um vale, e é o único que confere depois.
+    // Concurrent registrations with different PINs: exactly one succeeds, and only that PIN verifies afterward.
     @Test
     void concurrentFirstRegistrationHasOneWinner() throws Exception {
         UUID alice = newAccount();

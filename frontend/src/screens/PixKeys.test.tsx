@@ -57,6 +57,15 @@ afterEach(() => {
 });
 
 describe('Minhas chaves Pix', () => {
+  it('acesso temporário gera chave aleatória sem reservar identificadores arbitrários', async () => {
+    fakeApi();
+    render(<PixKeys accountId={ME} temporaryAccess onBack={vi.fn()} />);
+    expect(screen.queryByLabelText('Nova chave')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Gerar chave aleatória' }));
+    expect(await screen.findByText('Chave aleatória gerada pelo servidor.')).toBeTruthy();
+    expect(posts()[0][0]).toMatch(/pix-keys\/random$/);
+  });
+
   it('avisa para usar só dados fictícios e mostra o estado vazio', async () => {
     fakeApi();
     render(<PixKeys accountId={ME} onBack={vi.fn()} />);

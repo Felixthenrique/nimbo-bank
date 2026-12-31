@@ -10,11 +10,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.nimbo.account.AccountReference;
 import com.nimbo.account.AccountService;
+import com.nimbo.demo.PublicDemoQuota;
 import com.nimbo.auth.LoginException.Code;
 
 /**
- * Cadastro: cria a conta, o lançamento de abertura e o login dono dela na mesma transação. Se o e-mail já
- * existir, inclusive numa corrida entre dois cadastros iguais, nada fica gravado.
+ * Registration creates the account, opening entry, and owning sign-in in one transaction. If the email already
+ * exists, including during concurrent duplicate registrations, nothing is committed.
  */
 @Service
 public class RegistrationService {
@@ -24,14 +25,16 @@ public class RegistrationService {
     private final PasswordEncoder passwordEncoder;
     private final Clock clock;
     private final TransactionTemplate transaction;
+    private final PublicDemoQuota publicQuota;
 
     public RegistrationService(AccountService accounts, UserLoginRepository logins, PasswordEncoder passwordEncoder,
-                               Clock clock, PlatformTransactionManager transactionManager) {
+                               Clock clock, PlatformTransactionManager transactionManager, PublicDemoQuota publicQuota) {
         this.accounts = accounts;
         this.logins = logins;
         this.passwordEncoder = passwordEncoder;
         this.clock = clock;
         this.transaction = new TransactionTemplate(transactionManager);
+        this.publicQuota = publicQuota;
     }
 
     public record NewUser(String email, String holderName, String password, String passwordConfirmation) {
@@ -41,7 +44,7 @@ public class RegistrationService {
         }
     }
 
-    /** Valida, calcula o hash fora da transação (o BCrypt é lento) e grava conta + login juntos. */
+    /** Validates input, computes the expensive BCrypt hash outside the transaction, and persists account and sign-in together. */
     public UserLogin register(NewUser user) {
         String email = Credentials.requireValidEmail(user.email());
         String name = Credentials.requireValidName(user.holderName());
@@ -52,12 +55,13 @@ public class RegistrationService {
                 if (logins.existsByEmail(email)) {
                     throw taken();
                 }
+                publicQuota.registration();
                 AccountReference account = accounts.openRegistered(name);
-                // saveAndFlush: a restrição de e-mail único do banco é conferida ainda nesta transação.
+                // saveAndFlush ensures the database's unique-email constraint is checked inside this transaction.
                 return logins.saveAndFlush(new UserLogin(account.accountId(), email, hash, clock.instant()));
             });
         } catch (DataIntegrityViolationException race) {
-            // Outro cadastro com o mesmo e-mail chegou antes; a transação inteira (conta inclusive) foi desfeita.
+            // Another registration for this email won the race; the entire transaction, including account creation, was rolled back.
             throw taken();
         }
     }

@@ -10,7 +10,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-/** O Spring Security exige uma sessão dona de cada conta; não há endpoints de crédito externo. */
+/** Spring Security requires a session that owns the path account; there are no external credit endpoints. */
 @RestController
 @RequestMapping("/accounts/{accountId}/credit")
 class CreditController {
@@ -34,17 +34,26 @@ class CreditController {
               @RequestHeader(value=MovementAuthorizations.HEADER,required=false) String token) {
         return credits.lockCard(accountId,request.locked(),key,token);
     }
+    @GetMapping("/card/access")
+    ResponseEntity<CardAccessStatus> access(@PathVariable UUID accountId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(credits.cardAccess(accountId));
+    }
     @PostMapping("/card/details")
     ResponseEntity<CardDetails> details(@PathVariable UUID accountId,
                @RequestHeader(value=MovementAuthorizations.HEADER,required=false) String token) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(credits.details(accountId,token));
     }
-    record PurchaseRequest(Integer amountCents,String merchant,Integer installments) {}
+    @GetMapping("/card/catalog")
+    ResponseEntity<CatalogItem> randomCatalogItem(@PathVariable UUID accountId,
+               @RequestParam(value="exclude",required=false) UUID exclude) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(credits.randomCatalogItem(accountId,exclude));
+    }
+    record PurchaseRequest(Integer amountCents,String merchant,Integer installments,UUID catalogId) {}
     @PostMapping("/card/purchases")
     CardPurchase purchase(@PathVariable UUID accountId,@RequestBody PurchaseRequest request,
                @RequestHeader(value=MovementIdempotency.HEADER,required=false) String key,
                @RequestHeader(value=MovementAuthorizations.HEADER,required=false) String token) {
-        return credits.purchase(accountId,key,token,request.amountCents(),request.merchant(),request.installments());
+        return credits.purchase(accountId,key,token,request.amountCents(),request.merchant(),request.installments(),request.catalogId());
     }
     @GetMapping("/card/invoices")
     List<Invoice> invoices(@PathVariable UUID accountId) { return credits.invoices(accountId); }

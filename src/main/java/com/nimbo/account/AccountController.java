@@ -17,20 +17,21 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.security.access.AccessDeniedException;
 
 import com.nimbo.auth.CurrentUser;
+import com.nimbo.demo.PublicDemoQuota;
 import com.nimbo.security.MovementAuthorizations;
 import com.nimbo.security.MovementIntent;
 
 /**
- * Rotas da conta. Todas exigem login: o Spring Security só deixa chegar aqui a sessão dona da conta
- * do caminho ({@code /accounts/{accountId}/**}); em {@code POST /transfers}, a conta de origem do
- * corpo precisa ser a da sessão. O destino da transferência pode ser outra conta qualquer.
+ * Account routes. Spring Security permits only the session that owns the path account ({@code
+ * /accounts/{accountId}/**}); {@code POST /transfers} also requires the source in the request body to belong to
+ * the session. The destination may be any other account.
  *
- * <p>Saque e transferência tiram dinheiro da conta e exigem a autorização emitida
- * pela confirmação (PIN ou aparelho), presa ao conteúdo exato da operação. Crédito de teste,
- * saldo e extrato continuam sem confirmação.
+ * <p>Withdrawals and transfers debit the account and require authorization from a PIN or device confirmation
+ * bound to the exact operation. Test credits, balances, and statements remain available without that
+ * confirmation.
  *
- * <p>O controller valida a entrada, confere se as contas existem e gasta o token; a movimentação
- * em si é uma transação do {@link AccountService}.
+ * <p>The controller validates the input, checks account existence, and consumes the token. {@link
+ * AccountService} executes the movement transactionally.
  */
 @RestController
 public class AccountController {
@@ -38,18 +39,20 @@ public class AccountController {
     private final MovementAuthorizations authorizations;
     private final MovementIdempotency idempotency;
     private final SimulationFunds funds;
+    private final PublicDemoQuota publicQuota;
 
     public AccountController(AccountService accountService,
-                             MovementAuthorizations authorizations, MovementIdempotency idempotency, SimulationFunds funds) {
+                             MovementAuthorizations authorizations, MovementIdempotency idempotency, SimulationFunds funds, PublicDemoQuota publicQuota) {
         this.accountService = accountService;
         this.authorizations = authorizations;
         this.idempotency = idempotency;
         this.funds = funds;
+        this.publicQuota = publicQuota;
     }
 
     /**
-     * Rota antiga, sem login, que abria uma conta solta. Agora conta nova só nasce pelo cadastro
-     * ({@code POST /auth/register}), já ligada a um login; aqui nada é criado.
+     * Legacy unauthenticated route for creating standalone accounts. New accounts can only be created through
+     * registration ({@code POST /auth/register}), together with a sign-in; this endpoint creates nothing.
      */
     @PostMapping("/accounts")
     public ResponseEntity<ProblemDetail> createAccount() {
@@ -70,14 +73,14 @@ public class AccountController {
     public Transaction deposit(@PathVariable("accountId") UUID accountId,
                                @RequestHeader(value = MovementIdempotency.HEADER, required = false) String key,
                                @RequestBody DepositRequest request) {
-        // A interface não oferece mais créditos manuais, e a API também os recusa.
-        // Apenas a suíte de integração, num banco _test, pode preparar cenários determinísticos.
+        // Manual credits are no longer offered in the UI and are also rejected by the API.
+        // Only integration tests using a local _test database may prepare deterministic scenarios.
         if (!funds.allowsManualCredit()) {
             throw new OperationRejectedException(OperationRejectedException.Reason.TEST_CREDIT_DISABLED,
                     "Manual test credit is disabled. The initial balance is assigned at registration.");
         }
         if (request.amountCents() == null) {
-            // Mantém a ordem antiga dos erros: conta inexistente (404) vem antes de valor ausente (400).
+            // Preserve the existing error precedence: an unknown account (404) takes priority over a missing amount (400).
             requireExists(accountId);
         }
         int amount = requireAmount(request.amountCents());
@@ -90,7 +93,7 @@ public class AccountController {
                                 @RequestHeader(value = MovementAuthorizations.HEADER, required = false) String token,
                                 @RequestHeader(value = MovementIdempotency.HEADER, required = false) String key,
                                 @RequestBody WithdrawalRequest request) {
-        // Dados inválidos são recusados antes; o token só é gasto numa operação bem formada.
+        // Reject invalid data first; consume the token only for a well-formed operation.
         MovementIntent intent = MovementIntent.withdrawal(accountId, request.amountCents());
         requireExists(accountId);
         return idempotency.execute(accountId, key, intent, () -> {
@@ -107,16 +110,16 @@ public class AccountController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "fromAccountId and toAccountId are required.");
         }
-        // Só se transfere da própria conta. Mesma recusa (403) para conta de outra pessoa ou inexistente.
+        // Transfers may originate only from the caller's account. Another person's account and an unknown account both receive 403.
         if (!request.fromAccountId().equals(CurrentUser.require().accountId())) {
             throw new AccessDeniedException("You cannot access this account.");
         }
         MovementIntent intent = MovementIntent.transfer(request.fromAccountId(), request.toAccountId(),
                 request.amountCents());
-        // Verifica se as duas contas existem antes de gastar o token.
+        // Verify both accounts exist before consuming the token.
         requireExists(request.fromAccountId());
         requireExists(request.toAccountId());
-        // O token precisa ter sido emitido para esta conta de origem, este destino e este valor.
+        // The token must have been issued for this source account, destination, and amount.
         return idempotency.execute(request.fromAccountId(), key, intent, () -> {
             authorizations.consume(token, intent);
             return accountService.transfer(request.fromAccountId(), request.toAccountId(), intent.amountCents(),
@@ -125,8 +128,8 @@ public class AccountController {
     }
 
     /**
-     * Consulta segura do resultado de uma movimentação pelo identificador original.
-     * Não solicita outra confirmação e nunca movimenta saldo.
+     * Securely retrieves a confirmed movement by its original identifier without requiring another confirmation
+     * or moving money again.
      */
     @GetMapping("/accounts/{accountId}/movements/{requestId}")
     public MovementStatus movementStatus(@PathVariable("accountId") UUID accountId,
@@ -141,7 +144,21 @@ public class AccountController {
 
     @GetMapping("/accounts/{accountId}/statement")
     public Statement statement(@PathVariable("accountId") UUID accountId) {
+        if (publicQuota.enabled()) {
+            throw new ResponseStatusException(HttpStatus.GONE, "Use the paginated statement endpoint in the public demo.");
+        }
         return accountService.statement(accountId);
+    }
+
+    @GetMapping("/accounts/{accountId}/statement/page")
+    public StatementPage statementPage(
+            @PathVariable("accountId") UUID accountId,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue="50") int limit,
+            @org.springframework.web.bind.annotation.RequestParam(required=false) UUID before,
+            @org.springframework.web.bind.annotation.RequestParam(required=false) java.time.Instant from,
+            @org.springframework.web.bind.annotation.RequestParam(required=false) java.time.Instant until,
+            @org.springframework.web.bind.annotation.RequestParam(required=false) String q) {
+        return accountService.statementPage(accountId,before,from,until,q,limit);
     }
 
     private void requireExists(UUID accountId) {
@@ -155,7 +172,7 @@ public class AccountController {
         return amountCents;
     }
 
-    // Integer permite identificar quando o valor não foi informado.
+    // Use Integer to distinguish a missing value from zero.
     public record DepositRequest(Integer amountCents) {
     }
 

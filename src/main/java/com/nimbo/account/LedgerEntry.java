@@ -15,11 +15,11 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 /**
- * Linha da tabela {@code ledger_entries}: um {@link Transaction} gravado para uma conta.
+ * Maps a row in {@code ledger_entries}: a {@link Transaction} persisted for an account.
  *
- * <p>Os dados da outra parte (nome, chave Pix e descrição) são copiados no momento da operação.
- * O ID da conta da outra parte é guardado sempre nas transferências, mas só aparece na API quando
- * não houve chave Pix, como antes.
+ * <p>Counterparty details (name, Pix key, and description) are copied at execution time. The counterparty
+ * account ID is retained for all transfers but is included in the API only for transfers without a Pix key, as
+ * before.
  */
 @Entity
 @Table(name = "ledger_entries")
@@ -66,10 +66,10 @@ class LedgerEntry {
     private Instant occurredAt;
 
     protected LedgerEntry() {
-        // Exigido pelo JPA.
+        // Required by JPA.
     }
 
-    /** Lançamento da conta {@code accountId}; {@code counterpartyAccountId} é nulo fora das transferências. */
+    /** Entry for {@code accountId}; {@code counterpartyAccountId} is null outside transfers. */
     LedgerEntry(UUID accountId, UUID counterpartyAccountId, Transaction entry) {
         this.accountId = accountId;
         this.counterpartyAccountId = counterpartyAccountId;

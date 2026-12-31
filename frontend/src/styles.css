@@ -1414,7 +1414,7 @@ button.icon-btn:hover:not(:disabled) {
   transform: translateX(-50%);
   width: min(100%, 460px);
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 2px;
   padding: 9px 14px max(12px, env(safe-area-inset-bottom));
   background: #f8fbfd;
@@ -1690,3 +1690,144 @@ body { background: linear-gradient(160deg, #edf5fa, #dceefa); }
 .balance__value--long { font-size: clamp(1.35rem, 6.4vw, 1.95rem); }
 .pix-hub > .topbar:not(.home__bar), .statement-screen > .topbar:not(.home__bar), .menu-screen > .topbar:not(.home__bar) { min-height: 38px; }
 .pix-hub > .topbar:not(.home__bar) .topbar__title, .statement-screen > .topbar:not(.home__bar) .topbar__title, .menu-screen > .topbar:not(.home__bar) .topbar__title { text-align: left; font-size: 1.5rem; }
+
+/* Credit products share Nimbo's cool blue palette and mobile-first spacing. */
+.credit-screen { gap: 16px; }
+.credit-screen h2 { font-size: 1.08rem; line-height: 1.3; }
+.credit-screen h3 { font-size: .96rem; }
+.credit-value { font-size: clamp(1.55rem, 7vw, 2.05rem); color: var(--night); letter-spacing: -.035em; line-height: 1.15; overflow-wrap:anywhere; }
+.credit-presentation { display: grid; gap: 10px; }
+.credit-card-scene { perspective: 1000px; width:100%; aspect-ratio: 1.62; }
+.credit-card-flipper { position:relative; width:100%; height:100%; transform-style:preserve-3d; transition:transform .6s cubic-bezier(.3,.8,.4,1); }
+.credit-card-flipper.is-flipped { transform:rotateY(180deg); }
+.credit-card-face { position:absolute; inset:0; overflow:hidden; border:1px solid #6a8ba2; padding:clamp(14px,5vw,24px); border-radius:22px; box-shadow:0 12px 26px rgb(38 54 74 / 18%); color:#f4faff; background:linear-gradient(145deg,#26364a 6%,#3d6382 48%,#6599bc 100%); backface-visibility:hidden; }
+.credit-card-front::before { content:""; position:absolute; pointer-events:none; width:78%; height:150%; border: 1px solid rgb(232 246 255 / 16%); border-radius:42%; right:-38%; top:-28%; transform:rotate(28deg); box-shadow:0 0 0 17px rgb(232 246 255 / 4%),0 0 0 34px rgb(232 246 255 / 4%),0 0 0 51px rgb(232 246 255 / 3%); }
+.credit-card-brand { position:absolute; top:clamp(14px,5vw,24px); left:clamp(14px,5vw,24px); display:flex; align-items:center; gap:6px; font-size:1.22rem; font-weight:730; letter-spacing:-.045em; }
+.credit-card-brand .logo { color:currentColor; }
+.credit-card-holder { position:absolute; bottom:clamp(16px,5vw,25px); left:clamp(14px,5vw,24px); right:clamp(14px,5vw,24px); font-weight:650; font-size:clamp(.86rem,3.8vw,1rem); overflow-wrap:anywhere; }
+.credit-card-limit { position:absolute; right:clamp(14px,5vw,24px); top:clamp(14px,5vw,24px); display:grid; text-align:right; gap:3px; max-width:58%; }
+.credit-card-face small { display:block; font-size:.73rem; color:#deebf5; font-weight:500; }
+.credit-card-limit strong { font-size:clamp(.92rem,4.1vw,1.21rem); line-height:1.15; letter-spacing:-.025em; }
+.credit-card-back { transform:rotateY(180deg); background:linear-gradient(135deg,#26364a,#395a75 60%,#537e9a); display:flex; flex-direction:column; gap:12px; justify-content:space-between; }
+.credit-card-demo { align-self:flex-end; font-size:.69rem; padding:3px 8px; border-radius:99px; background:rgb(234 248 255 / 14%); }
+.credit-card-back-data { display:grid; gap:16px; }
+.credit-card-back-data strong { font-weight:650; font-size:clamp(.9rem,4vw,1.15rem); overflow-wrap:anywhere; }
+.credit-card-back-row { display:flex; gap:22px; }
+.credit-eye { width:100%; border-color:#cbdde9; }
+.credit-two-col { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.credit-two-col > div { display:grid; gap:3px; min-width:0; }
+.credit-two-col small { color:var(--ink-muted); font-size:.78rem; }
+.credit-two-col strong { color:var(--night); font-size:.98rem; overflow-wrap:anywhere; }
+.credit-progress { height:8px; border-radius:99px; background:var(--fog); overflow:hidden; }
+.credit-progress > span { height:100%; background:linear-gradient(90deg,#304d68,#629fcb); display:block; border-radius:99px; }
+.credit-limit-panel .section-head .icon-btn { width:36px; height:36px; min-height:36px; }
+.credit-offer,.credit-success { text-align:center; align-items:center; padding:25px 20px; }
+.credit-offer .btn,.credit-success .btn,.credit-success dl { width:100%; }
+.credit-success dl { text-align:left; }
+.credit-screen .field select,.credit-screen .field > input { width:100%; padding:11px 12px; border:1px solid #b9cedd; background:#f9fbfd; color:var(--ink); border-radius:12px; min-height:46px; font:inherit; }
+.credit-screen .field select { appearance:auto; }
+.credit-screen .credit-form { border-top:1px solid var(--line); padding-top:16px; }
+.credit-feedback { display:flex; align-items:center; padding:12px; gap:10px; color:var(--green); background:var(--green-soft); border-radius:14px; font-weight:650; font-size:.88rem; }
+.credit-purchases,.credit-installments ul { border-top:1px solid var(--line); }
+.credit-purchases li,.credit-installments li { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:11px 0; border-bottom:1px solid var(--line); font-size:.88rem; }
+.credit-purchases li span,.credit-installments li span { display:grid; gap:2px; }
+.credit-purchases li small,.credit-installments li small { font-size:.78rem; color:var(--ink-muted); }
+.credit-purchases li > strong,.credit-installments li > span:last-child { text-align:right; white-space:nowrap; }
+.credit-invoice-status { font-size:.75rem; font-weight:700; color:var(--night); padding:4px 9px; background:var(--fog-soft); border-radius:99px; width:max-content; }
+.credit-invoice-status.status-paid { background:var(--green-soft); color:var(--green); }
+.credit-invoice-status.status-overdue { background:var(--red-soft); color:var(--red); }
+.credit-loan-hero { display:flex; gap:6px; align-items:center; background:linear-gradient(145deg,#e3f2fb,#c4dfee); border:1px solid #b2d0e4; border-radius:20px; padding:18px; }
+.credit-loan-hero > div:first-child { display:grid; gap:7px; min-width:0; flex:1; }
+.credit-loan-hero strong { color:var(--night); font-size:clamp(1.45rem,6.2vw,2rem); line-height:1.1; overflow-wrap:anywhere; letter-spacing:-.03em; }
+.credit-loan-hero small { font-size:.78rem; color:#485e73; }
+.credit-loan-hero .mascot { flex-shrink:0; }
+.credit-quote { background:var(--fog-soft); border:1px solid #c8dce9; border-radius:15px; padding:14px; }
+.credit-loan-item { display:grid; gap:10px; border-top:1px solid var(--line); padding:14px 0 2px; }
+.credit-installments summary { color:var(--night); font-size:.89rem; font-weight:650; cursor:pointer; padding:7px 0; }
+.credit-installments ul { margin-top:8px; }
+.credit-installments .installment-paid { color:var(--green); }
+.credit-installments .installment-overdue { color:var(--red); }
+.credit-score-hero { display:grid; justify-items:center; gap:13px; text-align:center; --score-tone:var(--night); }
+.credit-score-hero.score-low { --score-tone:var(--red); }
+.credit-score-hero.score-high { --score-tone:var(--green); }
+.credit-score-value { font-size:3.3rem; line-height:1; font-weight:760; color:var(--score-tone); letter-spacing:-.06em; }
+.credit-score-value small { font-size:.9rem; font-weight:500; letter-spacing:0; color:var(--ink-muted); }
+.score-tag { background:color-mix(in srgb,var(--score-tone) 12%,white); color:var(--score-tone); font-size:.8rem; font-weight:720; padding:5px 10px; border-radius:99px; }
+.credit-score-meter { position:relative; width:100%; height:12px; display:flex; margin-top:10px; }
+.risk-segment { height:12px; display:block; }
+.risk-low { width:55%; background:#c87878; border-radius:99px 0 0 99px; }
+.risk-medium { width:20%; background:#6486a3; }
+.risk-high { width:25%; background:#4d987c; border-radius:0 99px 99px 0; }
+.credit-score-meter i { position:absolute; top:-6px; width:4px; height:24px; transform:translateX(-50%); border:1px solid white; background:var(--night); border-radius:4px; box-shadow:0 0 0 1px var(--night); }
+.credit-score-axis { display:flex; justify-content:space-between; width:100%; font-size:.7rem; margin-top:-7px; color:var(--ink-muted); }
+.credit-score-axis span:nth-child(2) { margin-left:32%; }
+.credit-score-axis span:nth-child(3) { margin-left:3%; }
+.credit-factor { display:grid; grid-template-columns:39px 1fr auto; align-items:center; gap:9px; padding:10px 0; border-top:1px solid var(--line); }
+.credit-factor > span:nth-child(2) { display:grid; gap:3px; min-width:0; }
+.credit-factor strong { font-size:.83rem; overflow-wrap:anywhere; }
+.credit-factor small { color:var(--ink-muted); font-size:.73rem; line-height:1.3; }
+.credit-factor > strong { text-align:right; }
+.factor-positive { color:var(--green); }
+.factor-negative { color:var(--red); }
+.credit-tips { display:grid; gap:12px; }
+.credit-tips li { display:flex; align-items:flex-start; gap:9px; color:var(--ink-muted); font-size:.88rem; }
+.credit-tips svg { flex-shrink:0; color:var(--green); }
+@media (prefers-reduced-motion:reduce) { .credit-card-flipper { transition:none; } }
+
+
+/* Five compact navigation items and wrapping credit details fit even narrow phones. */
+.bottom-nav__item { min-width:0; font-size:clamp(.67rem,2.6vw,.75rem); white-space:nowrap; }
+.bottom-nav__icon { width:min(48px,100%); }
+.credit-screen .details > div { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); gap:8px; align-items:start; }
+.credit-screen .details dt { min-width:0; overflow-wrap:anywhere; }
+.credit-screen .details dd { min-width:0; text-align:right; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.credit-factor { grid-template-columns:39px minmax(0,1fr) minmax(0,max-content); }
+.credit-factor > strong { min-width:0; overflow-wrap:anywhere; }
+.credit-hub-value { color:var(--night) !important; font-weight:650; }
+.card-access-timer { display:flex; align-items:center; justify-content:center; gap:6px; font-size:.78rem; color:var(--ink-muted); font-variant-numeric:tabular-nums; }
+.card-access-timer.is-active { color:var(--green); }
+
+/* Score-specific mascot and progress treatment follow the approved illustration. */
+.score-mascot { max-width:100%; display:grid; place-items:center; margin:4px auto 0; }
+.score-mascot svg { display:block; max-width:100%; height:auto; overflow:visible; }
+.score-subtitle { color:var(--night-soft); font-size:.93rem; }
+.score-tag { display:inline-flex; align-items:center; gap:6px; font-size:.86rem; }
+.credit-score-hero .credit-score-meter { background:#c1dfef; border-radius:99px; overflow:hidden; height:13px; margin-top:3px; }
+.score-progress-fill { display:block; height:100%; border-radius:99px; background:var(--score-tone); }
+.credit-score-axis.score-axis-simple { margin-top:-7px; }
+.credit-score-axis.score-axis-simple span:nth-child(2) { margin-left:0; }
+
+/* Copy-and-paste Pix is a focused, welcoming input and verification step. */
+.pix-paste { gap:18px; }
+.pix-paste-intro { display:grid; justify-items:center; gap:9px; text-align:center; padding:4px 14px 0; }
+.pix-paste-intro h2 { font-size:1.3rem; letter-spacing:-.025em; color:var(--night); }
+.pix-paste-intro p { font-size:.94rem; line-height:1.5; max-width:330px; }
+.pix-paste-illustration { width:142px; height:105px; position:relative; display:grid; place-items:center; }
+.pix-paste-illustration > span { position:absolute; right:4px; bottom:4px; width:45px; height:45px; background:#f7fbff; color:#345b78; border:1px solid #b9d4e5; border-radius:15px; display:grid; place-items:center; box-shadow:0 3px 10px rgb(38 54 74 / 8%); }
+.pix-paste-card { padding:18px; gap:16px; background:#fbfdff; }
+.pix-paste-card .field { gap:10px; }
+.pix-paste-card .field__row { gap:8px; align-items:center; }
+.pix-paste-input { width:100%; min-width:0; min-height:110px; font-family:inherit; font-size:.93rem; line-height:1.5; resize:none; overflow-wrap:anywhere; background:#f3f8fc; border-color:#c4d9e7; border-radius:13px; }
+.pix-paste-clipboard { width:100%; background:#e7f2fb; border-color:#bcd4e5; }
+.pix-paste-next { display:flex; align-items:flex-start; gap:11px; padding:15px; border-radius:15px; background:#dcecf6; color:var(--night); }
+.pix-paste-next > span { flex:0 0 auto; }
+.pix-paste-next > div { min-width:0; display:grid; gap:4px; }
+.pix-paste-next p { font-size:.83rem; color:var(--ink-muted); }
+
+/* A drawn catalog scenario is a readable story with a fixed merchant, price and payment options. */
+.catalog-story { border:1px solid #bfd7e8; background:linear-gradient(150deg,#e6f3fc,#f6faff); border-radius:16px; padding:15px; display:grid; gap:10px; }
+.catalog-story h3 { font-size:1.13rem; color:var(--night); }
+.catalog-story p { font-size:.92rem; color:var(--ink); line-height:1.5; }
+.catalog-story > div { display:flex; flex-direction:column; gap:4px; padding-top:9px; border-top:1px solid #ccdeeb; }
+.catalog-story small { color:var(--ink-muted); font-size:.79rem; }
+.catalog-tag { display:inline-flex; gap:6px; align-items:center; width:max-content; color:#325675; background:#d3e7f5; border-radius:99px; padding:4px 9px; font-size:.74rem; font-weight:700; }
+.catalog-installment-note { display:flex; align-items:center; gap:8px; padding:11px; border-radius:12px; color:var(--night); background:var(--fog-soft); }
+.catalog-installment-note > span { display:grid; gap:3px; }
+.catalog-installment-note strong { font-size:.9rem; }
+.catalog-installment-note small { font-size:.78rem; color:var(--ink-muted); }
+
+/* One-click guest access leads the sign-in screen without adding another form. */
+.guest-entry { display: grid; gap: 8px; width: 100%; }
+.guest-entry__button { width: 100%; min-height: 48px; }
+.guest-entry__divider { display: flex; align-items: center; gap: 10px; color: var(--muted, #526b7c); font-size: .78rem; justify-content: center; }
+.guest-entry__divider::before, .guest-entry__divider::after { content: ''; flex: 1; height: 1px; background: #bcd5e7; }

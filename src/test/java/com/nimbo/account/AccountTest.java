@@ -77,7 +77,7 @@ class AccountTest {
     void depositRejectsOverflow() {
         Account account = new Account(Integer.MAX_VALUE - 10);
 
-        account.deposit(10); // chegar exatamente ao limite é permitido
+        account.deposit(10); // Reaching the exact limit is allowed.
         assertThatThrownBy(() -> account.deposit(1))
                 .isInstanceOf(OperationRejectedException.class)
                 .extracting(e -> ((OperationRejectedException) e).getReason())
@@ -138,7 +138,7 @@ class AccountTest {
                 .extracting(e -> ((OperationRejectedException) e).getReason())
                 .isEqualTo(Reason.BALANCE_LIMIT_EXCEEDED);
 
-        // A origem não pode ter sido debitada.
+        // The source account must not have been debited.
         assertThat(alice.getBalanceCents()).isEqualTo(1_000);
         assertThat(nearLimit.getBalanceCents()).isEqualTo(Integer.MAX_VALUE - 1);
         assertThat(alice.statement().transactions()).isEmpty();
@@ -189,7 +189,7 @@ class AccountTest {
                         tuple(TransactionType.WITHDRAWAL, 300, 700),
                         tuple(TransactionType.TRANSFER_OUT, 200, 500),
                         tuple(TransactionType.TRANSFER_IN, 50, 550));
-        // Quem recebe o extrato não pode alterar o histórico da conta.
+        // Statement consumers must not be able to modify the account's history.
         assertThatThrownBy(() -> statement.transactions().clear())
                 .isInstanceOf(UnsupportedOperationException.class);
     }

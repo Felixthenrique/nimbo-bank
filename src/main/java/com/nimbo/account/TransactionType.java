@@ -1,6 +1,6 @@
 package com.nimbo.account;
 
-/** Tipo de lançamento em relação à conta consultada. */
+/** Entry type relative to the account being queried. */
 public enum TransactionType {
     INITIAL_BALANCE,
     DEPOSIT,

@@ -25,8 +25,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.nimbo.pix.PixKeyType;
 
-// Saldo e extrato no PostgreSQL de teste: concorrência real entre conexões, rollback e as
-// restrições do banco que repetem as regras de Account. Cada teste usa contas novas.
+// Balances and statements in the PostgreSQL test database: concurrency across actual connections, rollback, and
+// database constraints mirroring Account rules. Each test creates fresh accounts.
 @SpringBootTest
 class PersistentLedgerTest {
 
@@ -49,7 +49,7 @@ class PersistentLedgerTest {
         return id;
     }
 
-    // Ordem e transações
+    // Ordering and transactions.
 
     @Test
     void statementKeepsOrderAndBothSidesShareTheTransactionId() {
@@ -69,7 +69,7 @@ class PersistentLedgerTest {
                         tuple(TransactionType.WITHDRAWAL, 300, 700),
                         tuple(TransactionType.TRANSFER_OUT, 200, 500),
                         tuple(TransactionType.TRANSFER_IN, 50, 550));
-        // A resposta da operação é exatamente o que o extrato mostra depois.
+        // The operation response exactly matches the subsequent statement.
         assertThat(statement.transactions().get(2)).isEqualTo(debit);
         Transaction credit = service.statement(bob).transactions().getFirst();
         assertThat(credit.transactionId()).isEqualTo(debit.transactionId());
@@ -107,7 +107,7 @@ class PersistentLedgerTest {
         assertUnchanged(alice, 1_000, 1);
     }
 
-    // Rollback
+    // Rollback.
 
     @Test
     void failureAfterTheTransferUndoesBalancesAndBothEntries() {
@@ -127,7 +127,7 @@ class PersistentLedgerTest {
     void databaseErrorInTheMiddleOfATransferLeavesNoPartialWrite() {
         UUID alice = accountWith(1_000);
         UUID bob = accountWith(0);
-        // Descrição maior que a coluna: o banco recusa o lançamento depois de os saldos já terem mudado em memória.
+        // An oversized description causes the database to reject the entry after in-memory balances have already changed.
         TransferNote tooLong = new TransferNote(null, null, "x".repeat(141));
 
         assertThatThrownBy(() -> service.transfer(alice, bob, 400, tooLong))
@@ -135,7 +135,7 @@ class PersistentLedgerTest {
 
         assertUnchanged(alice, 1_000, 1);
         assertUnchanged(bob, 0, 0);
-        // A conexão volta ao pool saudável: a próxima operação funciona.
+        // The connection returns to the pool in a healthy state, and the next operation succeeds.
         service.transfer(alice, bob, 400, TransferNote.NONE);
         assertUnchanged(alice, 600, 2);
     }
@@ -152,7 +152,7 @@ class PersistentLedgerTest {
                 + "amount_cents, balance_after_cents, occurred_at) values (?, ?, 'DEPOSIT', 0, 100, now())",
                 alice, UUID.randomUUID()))
                 .isInstanceOf(DataIntegrityViolationException.class);
-        // Transferência sem a outra parte também é recusada.
+        // A transfer without a counterparty is also rejected.
         assertThatThrownBy(() -> jdbc.update("insert into ledger_entries (account_id, transaction_id, type, "
                 + "amount_cents, balance_after_cents, occurred_at) values (?, ?, 'TRANSFER_OUT', 1, 99, now())",
                 alice, UUID.randomUUID()))
@@ -160,7 +160,7 @@ class PersistentLedgerTest {
         assertUnchanged(alice, 100, 1);
     }
 
-    // Concorrência entre conexões diferentes
+    // Concurrency across different connections.
 
     @RepeatedTest(3)
     void oppositeTransfersNeitherDeadlockNorLoseUpdates() throws Exception {
@@ -227,7 +227,7 @@ class PersistentLedgerTest {
                 try {
                     service.transfer(from, to, 1 + random.nextInt(500), TransferNote.NONE);
                 } catch (OperationRejectedException expected) {
-                    // Saldo insuficiente ou mesma conta: válido, desde que sem efeito.
+                    // Insufficient funds and self-transfer are valid rejections as long as no changes occur.
                 }
             });
         }
@@ -236,7 +236,7 @@ class PersistentLedgerTest {
         long total = 0;
         for (UUID id : accounts) {
             Statement statement = service.statement(id);
-            // Refaz o saldo seguindo a ordem do extrato: cada balanceAfterCents precisa bater.
+            // Recalculate the balance in ledger order: every balanceAfterCents must match.
             long replayed = 0;
             for (Transaction entry : statement.transactions()) {
                 boolean credit = entry.type() == TransactionType.DEPOSIT || entry.type() == TransactionType.TRANSFER_IN;
@@ -248,7 +248,7 @@ class PersistentLedgerTest {
         }
         assertThat(total).as("dinheiro não é criado nem destruído").isEqualTo((long) initialCents * accountCount);
 
-        // Toda transferência tem exatamente dois lados, de mesmo valor, em contas diferentes.
+        // Each transfer has exactly two sides, of equal amounts, in different accounts.
         Integer unpaired = jdbc.queryForObject("""
                 select count(*) from (
                     select transaction_id from ledger_entries
@@ -290,7 +290,7 @@ class PersistentLedgerTest {
         } finally {
             pool.shutdownNow();
         }
-        // Um deadlock detectado pelo PostgreSQL apareceria aqui como exceção.
+        // A deadlock detected by PostgreSQL would surface here as an exception.
         assertThat(failures).isEmpty();
     }
 }

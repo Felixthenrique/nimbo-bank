@@ -27,9 +27,9 @@ import com.jayway.jsonpath.JsonPath;
 import com.nimbo.auth.TestUsers;
 import com.nimbo.security.TestAuth;
 
-// Testa as rotas, a leitura do JSON e as respostas de erro da API.
-// Cada requisição vai logada como dona da conta envolvida (TestUsers.routedMvc, login real).
-// Conta inexistente agora recebe 403, igual à conta de outra pessoa: a API não revela quais contas existem.
+// Exercises routes, JSON parsing, and API error responses.
+// Each request uses the real login session of the account owner (TestUsers.routedMvc).
+// An unknown account returns 403, just like another person's account; the API does not reveal account existence.
 @SpringBootTest
 class AccountApiTest {
 
@@ -43,11 +43,11 @@ class AccountApiTest {
         mvc = TestUsers.routedMvc(context);
     }
 
-    // Confere o formato de resposta dos endpoints originais.
+    // Verify response formats of the original endpoints.
 
     @Test
     void createsAccount() throws Exception {
-        // A conta nasce no cadastro, já com login; a rota antiga sem login não cria nada.
+        // Accounts are created during registration, together with login; the legacy unauthenticated route creates nothing.
         TestUsers.Owner owner = TestUsers.register(mvc);
         assertThat(owner.accountId().toString()).matches("[0-9a-f-]{36}");
         mvc.perform(post("/accounts"))
@@ -75,7 +75,7 @@ class AccountApiTest {
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }
 
-    // Depósitos e saques
+    // Deposits and withdrawals.
 
     @Test
     void depositThenWithdraw() throws Exception {
@@ -144,9 +144,9 @@ class AccountApiTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "{\"amountCents\": 10.5}",        // centavo fracionado não pode ser truncado
-            "{\"amountCents\": \"100\"}",     // texto não pode virar número
-            "{\"amountCents\": 2147483648}",  // não cabe em int
+            "{\"amountCents\": 10.5}",        // Fractional cents must not be truncated.
+            "{\"amountCents\": \"100\"}",     // A string must not be coerced into a number.
+            "{\"amountCents\": 2147483648}",  // Value exceeds the int range.
             "{\"amountCents\": 99999999999999999999}",
             "{\"amountCents\": true}",
             "not json",
@@ -180,7 +180,7 @@ class AccountApiTest {
         assertBalance(id, 0);
     }
 
-    // Transferências
+    // Transfers.
 
     @Test
     void transferMovesMoney() throws Exception {
@@ -231,7 +231,7 @@ class AccountApiTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
 
-        // Confere se a transferência recusada não gerou um débito.
+        // Verify that a rejected transfer did not debit the account.
         assertBalance(alice, 1000);
         mvc.perform(get("/accounts/{id}/statement", alice)).andExpect(jsonPath("$.transactions", hasSize(1)));
     }
@@ -285,7 +285,7 @@ class AccountApiTest {
         assertBalance(alice, 1000);
     }
 
-    // Extrato
+    // Statement.
 
     @Test
     void statementListsOperations() throws Exception {
@@ -294,7 +294,7 @@ class AccountApiTest {
         postJson("/accounts/" + alice + "/deposits", "{\"amountCents\": 5000}");
         postJson("/accounts/" + alice + "/withdrawals", "{\"amountCents\": 1000}");
         postJson("/transfers", transfer(alice, bob, "1500"));
-        postJson("/accounts/" + alice + "/withdrawals", "{\"amountCents\": 999999}"); // recusado: não entra no extrato
+        postJson("/accounts/" + alice + "/withdrawals", "{\"amountCents\": 999999}"); // Rejected operations do not appear in the statement.
 
         mvc.perform(get("/accounts/{id}/statement", alice))
                 .andExpect(status().isOk())
@@ -313,7 +313,7 @@ class AccountApiTest {
                 mvc.perform(get("/accounts/{id}/statement", alice)).andReturn().getResponse().getContentAsString(),
                 "$.transactions[2].transactionId");
 
-        // O crédito no destino tem o mesmo id do débito na origem.
+        // The destination credit shares the source debit's transaction ID.
         mvc.perform(get("/accounts/{id}/statement", bob))
                 .andExpect(jsonPath("$.balanceCents").value(1500))
                 .andExpect(jsonPath("$.transactions", hasSize(1)))
@@ -329,12 +329,12 @@ class AccountApiTest {
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }
 
-    // Cadastro real (e-mail fictício + senha de teste); a sessão fica com TestUsers.
+    // Register through the real API with fictitious email and test password; TestUsers keeps the session.
     private UUID createAccount() throws Exception {
         return TestUsers.register(mvc).accountId();
     }
 
-    // Abre a conta e deposita pela própria API.
+    // Open the account and deposit through the API itself.
     private UUID createAccountWith(int cents) throws Exception {
         UUID id = createAccount();
         if (cents > 0) {
@@ -344,8 +344,8 @@ class AccountApiTest {
         return id;
     }
 
-    // Saques e transferências passam pela confirmação real (PIN de teste + token por operação).
-    // Os casos sem autorização ficam em SecurityApiTest.
+    // Withdrawals and transfers use real confirmation with a test PIN and a token per operation.
+    // Missing-authorization scenarios are covered by SecurityApiTest.
     private ResultActions postJson(String path, String json) throws Exception {
         return TestAuth.postAuthorized(mvc, path, json);
     }

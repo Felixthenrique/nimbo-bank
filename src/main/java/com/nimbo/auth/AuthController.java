@@ -1,6 +1,8 @@
 package com.nimbo.auth;
 
 import java.util.UUID;
+import java.time.Instant;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.nimbo.account.AccountService;
+import com.nimbo.demo.PublicDemoQuota;
 import com.nimbo.auth.LoginException.Code;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -30,11 +33,11 @@ import jakarta.servlet.http.HttpSession;
 import com.nimbo.security.SessionScope;
 
 /**
- * Cadastro, login e sessão atual. O logout ({@code POST /auth/logout}) é do próprio Spring
- * Security: invalida a sessão, apaga o cookie e responde 204.
+ * Registration, sign-in, and current session. Spring Security handles logout ({@code POST /auth/logout}),
+ * invalidates the session, clears the cookie, and returns 204.
  *
- * <p>Não há recuperação de senha: sem e-mail real, qualquer "esqueci a senha" seria inseguro ou de
- * mentira. Quem esquecer a senha cria outra conta de teste.
+ * <p>Password recovery is not supported: without a real email address it cannot be implemented securely. Users
+ * who forget their password can register another test account.
  */
 @RestController
 @RequestMapping("/auth")
@@ -47,11 +50,13 @@ public class AuthController {
     private final SecurityContextRepository contexts;
     private final AccountService accounts;
     private final AuthProperties properties;
+    private final PublicDemoQuota publicQuota;
+    private final GuestAccountService guests;
     private final SecurityContextHolderStrategy holder = SecurityContextHolder.getContextHolderStrategy();
 
     public AuthController(AuthenticationManager authenticationManager, RegistrationService registration,
                           LoginThrottle throttle, SessionAuthenticationStrategy sessionStrategy,
-                          SecurityContextRepository contexts, AccountService accounts, AuthProperties properties) {
+                          SecurityContextRepository contexts, AccountService accounts, AuthProperties properties, PublicDemoQuota publicQuota, GuestAccountService guests) {
         this.authenticationManager = authenticationManager;
         this.registration = registration;
         this.throttle = throttle;
@@ -59,12 +64,26 @@ public class AuthController {
         this.contexts = contexts;
         this.accounts = accounts;
         this.properties = properties;
+        this.publicQuota = publicQuota;
+        this.guests = guests;
     }
 
-    /** Token CSRF da sessão atual (cria a sessão anônima se preciso). Vai no cabeçalho das mutações. */
+    /**
+     * CSRF token for the current session, creating an anonymous session if needed. Send it in the header for
+     * state-changing requests.
+     */
     @GetMapping("/csrf")
-    public CsrfResponse csrf(CsrfToken token) {
-        return new CsrfResponse(token.getHeaderName(), token.getToken());
+    public CsrfResponse csrf(CsrfToken token, HttpServletRequest request) {
+        CsrfResponse response = new CsrfResponse(token.getHeaderName(), token.getToken());
+        // Unauthenticated CSRF sessions should not occupy memory for the full signed-in lifetime.
+        if (publicQuota.enabled()) {
+            Authentication authentication = holder.getContext().getAuthentication();
+            if (authentication == null || !(authentication.getPrincipal() instanceof NimboUser)) {
+                HttpSession session = request.getSession(false);
+                if (session != null) session.setMaxInactiveInterval(300);
+            }
+        }
+        return response;
     }
 
     @PostMapping("/register")
@@ -76,9 +95,25 @@ public class AuthController {
                 body.password(), body.passwordConfirmation()));
         NimboUser user = NimboUser.of(login);
         user.eraseCredentials();
-        // Já entra logado: mesma troca de sessão e de token CSRF do login.
+        // Sign the user in immediately, rotating the session ID and CSRF token as in normal login.
         establish(UsernamePasswordAuthenticationToken.authenticated(user, null, user.getAuthorities()),
                 request, response);
+        return describe(user);
+    }
+
+    /** Create an isolated guest account; no password or reusable credential is created. */
+    @PostMapping("/guest")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SessionUser guest(HttpServletRequest request, HttpServletResponse response) {
+        Authentication existing = holder.getContext().getAuthentication();
+        if (existing != null && existing.getPrincipal() instanceof NimboUser user) {
+            // Do not silently replace an existing session, or allocate another account on a repeated click.
+            if (user.guestExpiresAt() != null) return describe(user);
+            throw new LoginException(Code.EXISTING_SESSION, "Sign out before starting a temporary demonstration.");
+        }
+        throttle.registrationAttempt(request.getRemoteAddr());
+        NimboUser user = guests.create();
+        establish(UsernamePasswordAuthenticationToken.authenticated(user, null, user.getAuthorities()), request, response);
         return describe(user);
     }
 
@@ -86,10 +121,10 @@ public class AuthController {
     public SessionUser login(@RequestBody LoginRequest body, HttpServletRequest request, HttpServletResponse response) {
         String email = Credentials.normalizeEmail(body.email());
         String client = request.getRemoteAddr();
-        // Reserva a tentativa (já contada como erro) antes de qualquer conferência.
+        // Reserve the attempt and count it as a failure before verifying credentials.
         throttle.beginLogin(email, client);
         String password = body.password();
-        // Aceita também senhas antigas maiores, sem exceder o limite de 72 bytes do BCrypt.
+        // Accept older, longer passwords without exceeding BCrypt's 72-byte limit.
         if (password == null || !Credentials.fitsLoginBounds(password)) {
             throw invalidCredentials();
         }
@@ -98,7 +133,7 @@ public class AuthController {
             authentication = authenticationManager.authenticate(
                     UsernamePasswordAuthenticationToken.unauthenticated(email, password));
         } catch (AuthenticationException e) {
-            // E-mail desconhecido e senha errada dão a mesma resposta (sem enumerar usuários).
+            // Unknown email and incorrect password return the same response to prevent user enumeration.
             throw invalidCredentials();
         }
         throttle.loginSucceeded(email, client);
@@ -106,15 +141,15 @@ public class AuthController {
         return describe((NimboUser) authentication.getPrincipal());
     }
 
-    /** Sessão atual. Sem login (ou com a sessão expirada), o Spring Security responde 401. */
+    /** Current session. Spring Security returns 401 for unauthenticated or expired sessions. */
     @GetMapping("/me")
     public SessionUser me() {
         return describe(CurrentUser.require());
     }
 
     /**
-     * Login JSON personalizado, como na documentação do Spring Security 6.5 (session-management):
-     * aplica a estratégia de sessão (novo ID + novo token CSRF) e salva o contexto explicitamente.
+     * Custom JSON login following Spring Security session-management documentation: apply the session
+     * strategy (new ID and CSRF token) and explicitly save the security context.
      */
     private void establish(Authentication authentication, HttpServletRequest request, HttpServletResponse response) {
         sessionStrategy.onAuthentication(authentication, request, response);
@@ -124,12 +159,12 @@ public class AuthController {
         contexts.saveContext(context, request, response);
         HttpSession session = request.getSession();
         session.setMaxInactiveInterval((int) properties.sessionTimeout().toSeconds());
-        // Tokens de movimentação e desafios WebAuthn pedidos antes deste login não valem mais.
+        // Movement authorization tokens and WebAuthn challenges issued before login are no longer valid.
         SessionScope.renew(session);
     }
 
     private SessionUser describe(NimboUser user) {
-        return new SessionUser(user.accountId(), user.email(), accounts.holderName(user.accountId()));
+        return new SessionUser(user.accountId(), user.email(), accounts.holderName(user.accountId()), user.guestExpiresAt());
     }
 
     private static LoginException invalidCredentials() {
@@ -143,8 +178,9 @@ public class AuthController {
         }
     }
 
-    /** O ID da conta aparece como referência para o próprio dono; não serve para entrar. */
-    public record SessionUser(UUID accountId, String email, String holderName) {
+    /** The account ID is exposed only as a reference for its owner; it is not a login credential. */
+    public record SessionUser(UUID accountId, String email, String holderName,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) Instant guestExpiresAt) {
     }
 
     public record RegisterRequest(String email, String holderName, String password, String passwordConfirmation) {

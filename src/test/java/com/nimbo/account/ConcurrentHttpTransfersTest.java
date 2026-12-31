@@ -25,8 +25,8 @@ import com.nimbo.LiveApi;
 import com.nimbo.security.MovementAuthorizations;
 import com.nimbo.security.TestAuth;
 
-// Testa transferências simultâneas usando requisições HTTP a um servidor real.
-// Cada conta é cadastrada pela API e cada requisição leva o cookie de sessão do dono e o token CSRF.
+// Tests concurrent transfers using HTTP requests to a real server.
+// Each account is registered through the API and each request carries the owner's session cookie and CSRF token.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ConcurrentHttpTransfersTest {
 
@@ -48,7 +48,7 @@ class ConcurrentHttpTransfersTest {
         createPin(b);
         assertThat(post("/accounts/" + a + "/deposits", "{\"amountCents\": 1000}").statusCode()).isEqualTo(200);
 
-        // Envia transferências nos dois sentidos, incluindo tentativas acima do saldo disponível.
+        // Send transfers in both directions, including attempts exceeding the available balance.
         ExecutorService pool = Executors.newFixedThreadPool(32);
         List<CompletableFuture<Integer>> aToB = new ArrayList<>();
         List<CompletableFuture<Integer>> bToA = new ArrayList<>();
@@ -75,14 +75,14 @@ class ConcurrentHttpTransfersTest {
         assertThat(balanceA).isNotNegative();
         assertThat(balanceB).isNotNegative();
 
-        // Cada transferência aceita deixa um lançamento em cada lado; as recusadas, nenhum.
+        // Every accepted transfer leaves one entry on each side; rejected transfers leave none.
         long entriesA = countOccurrences(get("/accounts/" + a + "/statement").body(), "\"transactionId\"");
         long entriesB = countOccurrences(get("/accounts/" + b + "/statement").body(), "\"transactionId\"");
-        assertThat(entriesA).isEqualTo(1 + acceptedAToB + acceptedBToA); // + depósito inicial
+        assertThat(entriesA).isEqualTo(1 + acceptedAToB + acceptedBToA); // Plus the opening test deposit.
         assertThat(entriesB).isEqualTo(acceptedAToB + acceptedBToA);
     }
 
-    // Mesmo token enviado em paralelo: só uma requisição pode gastar a autorização.
+    // Only one concurrent request may consume the same authorization token.
     @Test
     void sameTokenInParallelMovesMoneyOnce() throws Exception {
         UUID a = createAccount();
@@ -114,7 +114,7 @@ class ConcurrentHttpTransfersTest {
         assertThat(countOccurrences(get("/accounts/" + a + "/statement").body(), "\"transactionId\"")).isEqualTo(2);
     }
 
-    // Tentativas erradas simultâneas são contadas uma a uma: nunca passam do limite de 5.
+    // Concurrent incorrect attempts are counted individually and never exceed the five-attempt limit.
     @Test
     void parallelWrongPinsLockTheAccountExactlyOnce() throws Exception {
         UUID a = createAccount();
@@ -135,7 +135,7 @@ class ConcurrentHttpTransfersTest {
         List<HttpResponse<String>> responses = attempts.stream().map(CompletableFuture::join).toList();
         assertThat(responses).filteredOn(r -> r.body().contains("PIN_INCORRECT")).hasSize(4);
         assertThat(responses).filteredOn(r -> r.statusCode() == 429 && r.body().contains("PIN_LOCKED")).hasSize(36);
-        // Bloqueada, nem o PIN certo passa.
+        // Even the correct PIN is rejected while locked.
         assertThat(post("/accounts/" + a + "/security/pin/verification", "{\"pin\": \"" + TestAuth.PIN + "\"}")
                 .statusCode()).isEqualTo(429);
     }
@@ -150,7 +150,7 @@ class ConcurrentHttpTransfersTest {
                 .header(MovementAuthorizations.HEADER, token)).build();
     }
 
-    // Pede a autorização pela API com o PIN de teste, uma por transferência.
+    // Request authorization through the API with the test PIN, once for each transfer.
     private String authorize(UUID from, UUID to, int cents) {
         HttpResponse<String> response = post("/accounts/" + from + "/security/authorizations",
                 "{\"pin\":\"" + TestAuth.PIN + "\",\"operation\":" + TestAuth.transfer(to, cents) + "}");
@@ -172,7 +172,7 @@ class ConcurrentHttpTransfersTest {
         }
     }
 
-    // Cadastro real pela API; o cliente guarda a sessão do dono.
+    // Register through the real API; the client retains the owner's session.
     private UUID createAccount() {
         return api.register();
     }

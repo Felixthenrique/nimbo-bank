@@ -11,9 +11,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 /**
- * Linha da tabela {@code pin_credentials}: salt, iterações e hash PBKDF2 do PIN, mais o contador de
- * tentativas falhas e o fim do bloqueio. Tudo gravado, para que reiniciar o servidor não libere um
- * PIN novo nem zere o bloqueio.
+ * Maps a {@code pin_credentials} row: PBKDF2 salt, iteration count, hash, failed-attempt counter, and lock
+ * expiry. Persisting these fields prevents a server restart from allowing a new PIN or clearing a lockout.
  */
 @Entity
 @Table(name = "pin_credentials")
@@ -39,7 +38,7 @@ class PinCredential {
     private Instant lockedUntil;
 
     protected PinCredential() {
-        // Exigido pelo JPA.
+        // Required by JPA.
     }
 
     PinHash pin() {
@@ -70,7 +69,7 @@ class PinCredential {
 
     @Override
     public String toString() {
-        // Nem o hash nem o salt aparecem em logs.
+        // Neither the salt nor hash appears in logs.
         return "PinCredential[accountId=" + accountId + ", failedAttempts=" + failedAttempts
                 + ", lockedUntil=" + lockedUntil + "]";
     }

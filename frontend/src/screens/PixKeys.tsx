@@ -10,11 +10,12 @@ export const MAX_KEYS = 5;
 
 interface Props {
   accountId: string;
+  temporaryAccess?: boolean;
   onBack: () => void;
 }
 
 /** Cadastro das chaves Pix fictícias da conta de teste. */
-export function PixKeys({ accountId, onBack }: Props) {
+export function PixKeys({ accountId, temporaryAccess, onBack }: Props) {
   const [keys, setKeys] = useState<PixKey[] | null>(null);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [text, setText] = useState('');
@@ -97,8 +98,7 @@ export function PixKeys({ accountId, onBack }: Props) {
       </header>
 
       <p className="alert alert--info">
-        Pix simulado: use apenas dados fictícios. E-mails só em domínios de teste (como nome@nimbo.test), CPF e
-        celular inventados. Nunca informe dados reais; o simulador confere apenas o formato.
+        {temporaryAccess ? 'No acesso temporário, use uma chave aleatória. Para testar envios, gere destinatários de exemplo dentro do seu acesso.' : 'Pix simulado: use apenas dados fictícios. E-mails só em domínios de teste (como nome@nimbo.test), CPF e celular inventados. Nunca informe dados reais; o simulador confere apenas o formato.'}
       </p>
 
       <section className="card">
@@ -119,7 +119,7 @@ export function PixKeys({ accountId, onBack }: Props) {
         {keys?.length === 0 && (
           <div className="empty">
             <Mascot mood="calm" size={72} />
-            <p>Nenhuma chave cadastrada. Cadastre uma chave fictícia ou gere uma aleatória para receber Pix.</p>
+            <p>{temporaryAccess ? 'Nenhuma chave cadastrada. Gere uma chave aleatória para testar.' : 'Nenhuma chave cadastrada. Cadastre uma chave fictícia ou gere uma aleatória para receber Pix.'}</p>
           </div>
         )}
         {keys && keys.length > 0 && (
@@ -139,6 +139,7 @@ export function PixKeys({ accountId, onBack }: Props) {
 
       <form className="card stack" onSubmit={register} noValidate>
         <h2 className="card__title">Cadastrar chave</h2>
+        {!temporaryAccess && <>
         <KeyInput
           label="Nova chave"
           value={text}
@@ -154,7 +155,9 @@ export function PixKeys({ accountId, onBack }: Props) {
         <button className="btn btn--primary" type="submit" disabled={busy || full}>
           Cadastrar chave
         </button>
-        <button className="btn btn--secondary" type="button" onClick={generate} disabled={busy || full}>
+        </>}
+        {temporaryAccess && formError && <p className="alert alert--error" role="alert">{formError}</p>}
+        <button className={`btn ${temporaryAccess ? 'btn--primary' : 'btn--secondary'}`} type="button" onClick={generate} disabled={busy || full}>
           <Icon name="shuffle" size={18} />
           Gerar chave aleatória
         </button>

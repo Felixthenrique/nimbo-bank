@@ -6,15 +6,15 @@ import java.util.UUID;
 import com.nimbo.pix.PixKeyType;
 
 /**
- * Cada lançamento registra uma operação que já ocorreu e não pode ser alterada.
+ * Each entry records an operation that has already taken place and cannot be changed.
  *
- * <p>{@code amountCents} é sempre positivo; o {@code type} diz se o dinheiro entrou ou saiu.
- * Os dois lados de uma transferência compartilham o mesmo {@code transactionId}, e
- * {@code balanceAfterCents} registra o saldo após cada operação, facilitando a conferência do extrato.
+ * <p>{@code amountCents} is always positive; {@code type} indicates whether funds entered or left the account.
+ * Both sides of a transfer share the same {@code transactionId}, and {@code balanceAfterCents} records the
+ * post-operation balance to support statement reconciliation.
  *
- * <p>Os campos {@code counterparty*}, {@code pixKey*} e {@code description} só são preenchidos em
- * transferências. O nome é fictício; a chave é a usada para enviar o Pix e aparece nos dois lados.
- * Em transferências por chave, {@code counterpartyAccountId} fica nulo para não expor o ID da conta.
+ * <p>Counterparty and Pix details describe transfers; the name is fictitious and the Pix key appears on both
+ * sides. {@code counterpartyAccountId} is null for key-based transfers to keep that account ID private.
+ * Descriptions may also identify credit-module entries.
  */
 public record Transaction(
         UUID transactionId,
@@ -28,7 +28,7 @@ public record Transaction(
         String pixKey,
         String description) {
 
-    /** Lançamento sem dados de transferência (crédito de teste e saque). */
+    /** Entry without transfer details, such as a test credit or withdrawal. */
     public Transaction(UUID transactionId, TransactionType type, int amountCents, int balanceAfterCents,
                        UUID counterpartyAccountId, Instant timestamp) {
         this(transactionId, type, amountCents, balanceAfterCents, counterpartyAccountId, timestamp,

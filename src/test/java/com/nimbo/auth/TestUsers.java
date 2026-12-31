@@ -24,17 +24,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nimbo.account.FictitiousNames;
 
 /**
- * Usuários de teste criados pela API de verdade: {@code GET /auth/csrf}, {@code POST /auth/register}
- * (com o token CSRF real no cabeçalho) e de novo {@code GET /auth/csrf}, porque o token muda no login.
- * Nada aqui desliga a segurança: cada requisição leva a sessão e o token de um dono real.
+ * Test users created through the real API: {@code GET /auth/csrf}, {@code POST /auth/register} with the real
+ * CSRF header, then {@code GET /auth/csrf} again because the token rotates on login. Nothing bypasses security:
+ * every request carries an actual owner's session and token.
  *
- * <p>{@link #routedMvc} serve aos testes antigos, escritos antes do login: cada requisição vai com a
- * sessão do dono da conta do caminho ({@code /accounts/{id}/...}) ou da origem de {@code POST /transfers}.
- * Conta sem dono conhecido (ID inventado) vai com a sessão de um terceiro, e a API responde 403.
+ * <p>{@link #routedMvc} supports older tests written before login was added. Each request uses the session
+ * owning the path account ({@code /accounts/{id}/...}) or the source of {@code POST /transfers}. A fabricated
+ * ID with no known owner is requested using a third party's session and receives 403.
  */
 public final class TestUsers {
 
-    // Senha fictícia usada só nos testes automatizados.
+    // Fictitious password used only by automated tests.
     public static final String PASSWORD = "NuvemTeste42!";
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -44,10 +44,10 @@ public final class TestUsers {
     private TestUsers() {
     }
 
-    /** Sessão logada do dono de uma conta, com o token CSRF atual dessa sessão. */
+    /** Authenticated account owner's session and its current CSRF token. */
     public record Owner(UUID accountId, String email, String holderName, MockHttpSession session, String csrfHeader,
                         String csrfToken) {
-        /** Envia a requisição como este usuário: cookie de sessão + token CSRF. */
+        /** Send the request as this user with a session cookie and CSRF token. */
         public RequestPostProcessor auth() {
             return request -> {
                 request.setSession(session);
@@ -87,7 +87,7 @@ public final class TestUsers {
         return remember(mvc, session, me);
     }
 
-    /** Login com e-mail e senha; devolve a sessão nova (o ID da sessão muda no login). */
+    /** Signs in with email and password and returns the new session (the session ID rotates on login). */
     public static Owner login(MockMvc mvc, String email, String password) throws Exception {
         MockHttpSession session = new MockHttpSession();
         Csrf csrf = csrf(mvc, session);
@@ -127,8 +127,8 @@ public final class TestUsers {
     }
 
     /**
-     * MockMvc com o Spring Security de verdade em que cada requisição sem sessão explícita sai com a
-     * sessão do dono da conta envolvida (veja a descrição da classe).
+     * MockMvc using real Spring Security. Requests without an explicit session use the owner of the involved
+     * account (see class documentation).
      */
     public static MockMvc routedMvc(WebApplicationContext context) throws Exception {
         AtomicReference<Owner> bystander = new AtomicReference<>();

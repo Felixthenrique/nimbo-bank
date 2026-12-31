@@ -40,6 +40,7 @@ class CreditApiTest {
     @Autowired WebApplicationContext context;
     @Autowired ObjectMapper json;
     @Autowired TestClock clock;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     MockMvc mvc;
     Owner owner;
     String base;
@@ -54,6 +55,7 @@ class CreditApiTest {
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(time,zone); }
         @Override public Instant instant() { return time; }
         void advance(long days) { time=time.plus(Duration.ofDays(days)); }
+        void advanceSeconds(long seconds) { time=time.plusSeconds(seconds); }
         void reset() { time=Instant.parse("2026-12-10T16:00:00Z"); }
     }
 
@@ -110,7 +112,8 @@ class CreditApiTest {
         issue();
         String number=getJson(base+"/card").path("maskedNumber").asText();
         assertThat(number).contains("NIMBO");
-        mvc.perform(post(base+"/card/details").with(owner.auth())).andExpect(status().isUnauthorized());
+        mvc.perform(post(base+"/card/details").with(owner.auth())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessRemainingSeconds").value(300));
         String details=auth(payload("type","CARD_DETAILS"));
         JsonNode full=ok(base+"/card/details","{}",null,details);
         assertThat(full.path("simulated").asBoolean()).isTrue();
@@ -136,6 +139,55 @@ class CreditApiTest {
         assertThat(getJson(base+"/card").path("blocked").asBoolean()).isTrue();
         assertThat(getJson(base).path("installmentBudgetCents").asInt()).isZero();
         assertThat(getJson(base).path("score").asInt()).isLessThan(600);
+    }
+
+    @Test void bulkReadsKeepQueryCountConstantAsInvoicesAndLoansGrow() throws Exception {
+        issue();
+        // Use real persisted data and the actual JDBC queries, not an in-memory database.
+        String purchaseToken=auth(payload("type","CARD_PURCHASE","amountCents",12000,"description","Store","installments",12));
+        ok(base+"/card/purchases",payload("amountCents",12000,"merchant","Store","installments",12),
+                UUID.randomUUID().toString(),purchaseToken);
+        for(int i=0;i<2;i++) {
+            JsonNode quote=quote(10_000,3);
+            String id=quote.path("quoteId").asText();
+            String token=auth(payload("type","LOAN_CONTRACT","toAccountId",id,"amountCents",10000));
+            ok(base+"/loans",payload("quoteId",id,"principalCents",10000),UUID.randomUUID().toString(),token);
+        }
+        org.springframework.jdbc.core.JdbcTemplate counted=org.mockito.Mockito.spy(jdbc);
+        com.nimbo.account.AccountService accountService=org.mockito.Mockito.mock(com.nimbo.account.AccountService.class);
+        org.mockito.Mockito.when(accountService.openingBalanceCents(owner.accountId())).thenReturn(50_000);
+        CreditService service=new CreditService(accountService,new CreditStore(counted),null,json,clock,null);
+
+        org.mockito.Mockito.clearInvocations(counted);
+        var invoices=service.invoices(owner.accountId());
+        assertThat(invoices).hasSize(12);
+        assertThat(invoices).allSatisfy(invoice->{
+            assertThat(invoice.purchases()).hasSize(1);
+            assertThat(invoice.totalCents()).isEqualTo(1000);
+        });
+        assertThat(json.readTree(json.writeValueAsString(invoices))).isEqualTo(getJson(base+"/card/invoices"));
+        assertThat(countCreditSelects(counted)).isEqualTo(2);
+
+        org.mockito.Mockito.clearInvocations(counted);
+        var loans=service.loans(owner.accountId());
+        assertThat(loans).hasSize(2);
+        assertThat(loans).allSatisfy(loan->assertThat(loan.installments()).hasSize(3));
+        assertThat(json.readTree(json.writeValueAsString(loans))).isEqualTo(getJson(base+"/loans"));
+        assertThat(countCreditSelects(counted)).isEqualTo(2);
+
+        org.mockito.Mockito.clearInvocations(counted);
+        var profile=service.profile(owner.accountId());
+        assertThat(json.readTree(json.writeValueAsString(profile))).isEqualTo(getJson(base));
+        assertThat(countCreditSelects(counted)).isEqualTo(2);
+    }
+
+    private static long countCreditSelects(org.springframework.jdbc.core.JdbcTemplate counted) {
+        return org.mockito.Mockito.mockingDetails(counted).getInvocations().stream()
+                .filter(call->call.getMethod().getName().equals("query")
+                        && call.getMethod().getParameterCount()==3
+                        && call.getMethod().getParameterTypes()[0]==String.class
+                        && call.getMethod().getParameterTypes()[2]==Object[].class)
+                .count();
     }
 
     @Test void rejectsCrossAccountRequestsAndMismatchedAuthorization() throws Exception {
@@ -239,6 +291,124 @@ class CreditApiTest {
                 .content(payload("quoteId",quoteId,"principalCents",10000)).header(KEY,UUID.randomUUID().toString())
                 .header(AUTH,otherToken)).andExpect(status().isNotFound());
         assertThat(getJson(base+"/loans").size()).isZero();
+    }
+
+    @Test void recentCardAccessExpiresWithoutSlidingAndNeverAuthorizesMoneyMovement() throws Exception {
+        issue();
+        assertThat(getJson(base+"/card/access").path("remainingSeconds").asInt()).isEqualTo(300);
+        clock.advanceSeconds(60);
+        mvc.perform(post(base+"/card/details").with(owner.auth())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessRemainingSeconds").value(240));
+        assertThat(getJson(base+"/card/access").path("remainingSeconds").asInt()).isEqualTo(240);
+        String purchase=payload("amountCents",2000,"merchant","Loja","installments",1);
+        mvc.perform(request(base+"/card/purchases",purchase,UUID.randomUUID().toString(),null))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(request(base+"/card/lock",payload("locked",true),UUID.randomUUID().toString(),null))
+                .andExpect(status().isUnauthorized());
+        String token=auth(payload("type","CARD_PURCHASE","amountCents",2000,"description","Loja","installments",1));
+        ok(base+"/card/purchases",purchase,UUID.randomUUID().toString(),token);
+        clock.advanceSeconds(240);
+        assertThat(getJson(base+"/card/access").path("remainingSeconds").asInt()).isZero();
+        mvc.perform(post(base+"/card/details").with(owner.auth())).andExpect(status().isUnauthorized());
+        String details=auth(payload("type","CARD_DETAILS"));
+        ok(base+"/card/details","{}",null,details);
+        assertThat(getJson(base+"/card/access").path("remainingSeconds").asInt()).isEqualTo(300);
+    }
+
+    @Test void recentCardAccessIsBoundToTheAccountAndLoginSession() throws Exception {
+        issue();
+        Owner sameAccountNewLogin=TestUsers.login(mvc,owner.email(),TestUsers.PASSWORD);
+        mvc.perform(get(base+"/card/access").with(sameAccountNewLogin.auth())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.remainingSeconds").value(0));
+        mvc.perform(post(base+"/card/details").with(sameAccountNewLogin.auth())).andExpect(status().isUnauthorized());
+        Owner other=TestUsers.register(mvc);
+        mvc.perform(get(base+"/card/access").with(other.auth())).andExpect(status().isForbidden());
+        mvc.perform(post(base+"/card/details").with(other.auth())).andExpect(status().isForbidden());
+        mvc.perform(post("/auth/logout").with(owner.auth())).andExpect(status().isNoContent());
+        Owner afterLogout=TestUsers.login(mvc,owner.email(),TestUsers.PASSWORD);
+        mvc.perform(get(base+"/card/access").with(afterLogout.auth())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.remainingSeconds").value(0));
+        mvc.perform(post(base+"/card/details").with(afterLogout.auth())).andExpect(status().isUnauthorized());
+    }
+
+    @Test void loanOfferRoundsDownWithoutChangingExactRepayments() throws Exception {
+        assertThat(getJson(base).path("maximumLoan12MonthsCents").asInt()).isEqualTo(70_000);
+        assertThat(quote(70_000,12).path("principalCents").asInt()).isEqualTo(70_000);
+        mvc.perform(request(base+"/loans/quote",payload("principalCents",70001,"months",12),UUID.randomUUID().toString(),null))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test void legacyCardLimitRoundsOnlyAfterOutstandingDebtFits() throws Exception {
+        issue();
+        jdbc.update("update credit_cards set limit_cents=? where account_id=?",21_999,owner.accountId());
+        String buy=auth(payload("type","CARD_PURCHASE","amountCents",21000,"description","Loja","installments",1));
+        ok(base+"/card/purchases",payload("amountCents",21000,"merchant","Loja","installments",1),
+                UUID.randomUUID().toString(),buy);
+        JsonNode before=getJson(base+"/card");
+        assertThat(before.path("totalLimitCents").asInt()).isEqualTo(21_999);
+        assertThat(before.path("usedLimitCents").asInt()).isEqualTo(21_000);
+        String firstPay=auth(payload("type","CARD_PAYMENT","amountCents",999,"description","2027-01"));
+        ok(base+"/card/invoices/2027-01/payments",payload("amountCents",999),UUID.randomUUID().toString(),firstPay);
+        assertThat(getJson(base+"/card").path("totalLimitCents").asInt()).isEqualTo(21_999);
+        String secondPay=auth(payload("type","CARD_PAYMENT","amountCents",1,"description","2027-01"));
+        ok(base+"/card/invoices/2027-01/payments",payload("amountCents",1),UUID.randomUUID().toString(),secondPay);
+        JsonNode after=getJson(base+"/card");
+        assertThat(after.path("totalLimitCents").asInt()).isEqualTo(20_000);
+        assertThat(after.path("usedLimitCents").asInt()).isEqualTo(20_000);
+        assertThat(after.path("availableLimitCents").asInt()).isZero();
+        assertThat(getJson(base+"/card/invoices").get(0).path("remainingCents").asInt()).isEqualTo(20_000);
+        assertThat(getJson("/accounts/"+owner.accountId()).asInt()).isEqualTo(299_000);
+    }
+
+    @Test void catalogHasDiversePricesAndRandomReadDoesNotMoveMoney() throws Exception {
+        issue();
+        assertThat(jdbc.queryForObject("select count(*) from credit_purchase_catalog",Integer.class)).isEqualTo(42);
+        assertThat(jdbc.queryForObject("select min(amount_cents) from credit_purchase_catalog",Integer.class)).isLessThan(1000);
+        assertThat(jdbc.queryForObject("select max(amount_cents) from credit_purchase_catalog",Integer.class)).isGreaterThan(500000);
+        assertThat(jdbc.queryForObject("select count(*) from credit_purchase_catalog where max_installments=1",Integer.class)).isGreaterThan(10);
+        assertThat(jdbc.queryForObject("select count(*) from credit_purchase_catalog where max_installments=12",Integer.class)).isGreaterThan(0);
+        JsonNode before=getJson("/accounts/"+owner.accountId()+"/statement");
+        JsonNode first=getJson(base+"/card/catalog");
+        assertThat(first.path("story").asText()).isNotBlank();
+        assertThat(first.path("catalogId").asText()).isNotBlank();
+        JsonNode second=getJson(base+"/card/catalog?exclude="+first.path("catalogId").asText());
+        assertThat(second.path("catalogId").asText()).isNotEqualTo(first.path("catalogId").asText());
+        assertThat(getJson("/accounts/"+owner.accountId()+"/statement")).isEqualTo(before);
+        assertThat(getJson(base+"/card").path("usedLimitCents").asInt()).isZero();
+        Owner other=TestUsers.register(mvc);
+        mvc.perform(get(base+"/card/catalog").with(other.auth())).andExpect(status().isForbidden());
+    }
+
+    @Test void catalogAuthorizationBindsIdAndServerEnforcesPriceMerchantAndInstallmentCap() throws Exception {
+        issue();
+        String id=jdbc.queryForObject("select catalog_id::text from credit_purchase_catalog where item_name=?",
+                String.class,"Café com uma amiga");
+        int amount=4790;
+        String merchant="Cafeteria do Bairro";
+        String badInstallments=auth(payload("type","CARD_PURCHASE","amountCents",amount,"description",merchant,"installments",2,"toAccountId",id));
+        mvc.perform(request(base+"/card/purchases",payload("amountCents",amount,"merchant",merchant,"installments",2,"catalogId",id),
+                UUID.randomUUID().toString(),badInstallments)).andExpect(status().isBadRequest());
+        String badAmount=auth(payload("type","CARD_PURCHASE","amountCents",amount-1,"description",merchant,"installments",1,"toAccountId",id));
+        mvc.perform(request(base+"/card/purchases",payload("amountCents",amount-1,"merchant",merchant,"installments",1,"catalogId",id),
+                UUID.randomUUID().toString(),badAmount)).andExpect(status().isBadRequest());
+        String badMerchant=auth(payload("type","CARD_PURCHASE","amountCents",amount,"description","Outra loja","installments",1,"toAccountId",id));
+        mvc.perform(request(base+"/card/purchases",payload("amountCents",amount,"merchant","Outra loja","installments",1,"catalogId",id),
+                UUID.randomUUID().toString(),badMerchant)).andExpect(status().isBadRequest());
+        String goodIntent=payload("type","CARD_PURCHASE","amountCents",amount,"description",merchant,"installments",1,"toAccountId",id);
+        String wrongId=auth(goodIntent);
+        mvc.perform(request(base+"/card/purchases",payload("amountCents",amount,"merchant",merchant,"installments",1),
+                UUID.randomUUID().toString(),wrongId)).andExpect(status().isForbidden());
+        assertThat(getJson(base+"/card").path("usedLimitCents").asInt()).isZero();
+        String good=auth(goodIntent);
+        String body=payload("amountCents",amount,"merchant",merchant,"installments",1,"catalogId",id);
+        String key=UUID.randomUUID().toString();
+        JsonNode purchase=ok(base+"/card/purchases",body,key,good);
+        assertThat(purchase.path("catalogId").asText()).isEqualTo(id);
+        assertThat(purchase.path("itemName").asText()).isEqualTo("Café com uma amiga");
+        assertThat(ok(base+"/card/purchases",body,key,null)).isEqualTo(purchase);
+        assertThat(getJson(base+"/card").path("usedLimitCents").asInt()).isEqualTo(amount);
+        assertThat(getJson(base+"/card/invoices").get(0).path("purchases").get(0).path("itemName").asText())
+                .isEqualTo("Café com uma amiga");
     }
 
     void issue() throws Exception {

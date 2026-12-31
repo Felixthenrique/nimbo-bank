@@ -19,24 +19,23 @@ import org.springframework.stereotype.Component;
 import com.nimbo.security.AuthException.Code;
 
 /**
- * Tokens de autorização de movimentação: aleatórios, de uso único, com validade curta e presos
- * a um {@link MovementIntent}.
+ * Random, single-use, short-lived movement authorization tokens bound to a {@link MovementIntent}.
  *
- * <p>Guardamos só o SHA-256 do token. O consumo marca o token como usado com um
- * {@code compareAndSet} antes de qualquer outra conferência: entre requisições simultâneas com o
- * mesmo token, só uma passa, e um token apresentado para outra operação também é queimado.
+ * <p>Only the SHA-256 token hash is retained. Consumption marks the token as used via {@code compareAndSet}
+ * before any further checks: only one concurrent request with the same token can succeed, and presenting it for
+ * another operation invalidates it.
  *
- * <p>Os tokens ficam só em memória, de propósito: valem dois minutos e um reinício do servidor
- * os invalida. Quem estava confirmando só precisa confirmar de novo.
+ * <p>Tokens are intentionally kept in memory, expire after two minutes by default, and are invalidated by a
+ * server restart. The user can simply confirm again.
  */
 @Component
 public class MovementAuthorizations {
 
-    // Header que leva o token nas rotas que tiram dinheiro da conta.
+    // Header carrying the token on routes that require movement confirmation.
     public static final String HEADER = "X-Nimbo-Authorization";
 
     private static final int TOKEN_BYTES = 32;
-    // Depois de vencido, o registro fica mais um pouco para responder "já usado" ou "expirado".
+    // Retain expired records briefly so requests can distinguish used from expired tokens.
     private static final Duration RETENTION = Duration.ofMinutes(10);
 
     private final SecureRandom random = new SecureRandom();
@@ -46,7 +45,7 @@ public class MovementAuthorizations {
 
     private final SessionScope sessionScope;
 
-    // Testes de unidade (fora de requisição): escopo fixo de SessionScope.
+    // Unit tests outside an HTTP request use a fixed SessionScope value.
     public MovementAuthorizations(Clock clock, SecurityProperties properties) {
         this(clock, properties, new SessionScope());
     }
@@ -59,14 +58,14 @@ public class MovementAuthorizations {
     }
 
     public record Issued(String token, Instant expiresAt) {
-        // O token não aparece em logs nem em mensagens de erro.
+        // The token stays out of logs and error messages.
         @Override
         public String toString() {
             return "Issued[token=***, expiresAt=" + expiresAt + "]";
         }
     }
 
-    // scope: sessão de login que confirmou; o token só é aceito na mesma sessão.
+    // scope: the login session that confirmed the operation; only that session can use the token.
     private record Grant(MovementIntent intent, Instant expiresAt, AtomicBoolean used, String scope) {
     }
 
@@ -81,10 +80,10 @@ public class MovementAuthorizations {
     }
 
     /**
-     * Consome o token para esta movimentação ou lança {@link AuthException}. Deve ser chamado
-     * antes de mexer no saldo; se lançar, nada foi executado.
+     * Consumes the token for this movement or throws {@link AuthException}. Call before modifying the balance;
+     * an exception means the movement was not executed.
      */
-    public void consume(String token, MovementIntent intent) {
+    public String consume(String token, MovementIntent intent) {
         if (token == null || token.isBlank()) {
             throw new AuthException(Code.AUTHORIZATION_REQUIRED,
                     "This operation moves money out of the account and needs a confirmation. "
@@ -107,11 +106,12 @@ public class MovementAuthorizations {
                     "The confirmation was issued for a different operation (account, recipient, amount or "
                             + "description). Nothing was sent. Confirm the operation again.");
         }
-        // Por último (as recusas acima mantêm os códigos de antes): token de outra sessão, ou de antes
-        // de um logout/novo login, já foi queimado e é recusado como desconhecido.
+        // Check the session last to preserve existing error codes. A token from another session or before
+        // logout or a new login is already consumed and rejected as invalid.
         if (!grant.scope().equals(sessionScope.current())) {
             throw new AuthException(Code.AUTHORIZATION_INVALID, "The confirmation token is not valid.");
         }
+        return grant.scope();
     }
 
     private void purgeOld() {

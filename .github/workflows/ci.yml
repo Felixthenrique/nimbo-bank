@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
-    # Credenciais descartáveis do container de testes deste runner; não são dados do app.
+    # Disposable runner test-container credentials; not application credentials.
     env:
       NIMBO_DB_USER: nimbo_ci
       NIMBO_DB_PASSWORD: ci-only-password
@@ -37,7 +37,7 @@ jobs:
           --health-retries 15
 
     steps:
-      # Actions oficiais fixadas por SHA para manter a execução reproduzível.
+      # Pin official actions by SHA for reproducible runs.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,7 +62,7 @@ jobs:
           DB_PORT: ${{ job.services.postgres.ports[5432] }}
         shell: bash
         run: |
-          # O TestDatabaseGuard também valida host local e sufixo _test.
+          # TestDatabaseGuard also validates the local host and _test suffix.
           printf 'NIMBO_DB_URL=jdbc:postgresql://127.0.0.1:%s/nimbo_ci_test\n' "$DB_PORT" >> "$GITHUB_ENV"
 
       - name: Backend tests and package
@@ -86,8 +86,8 @@ jobs:
           set -euo pipefail
           jars=(target/nimbo-bank-*.jar)
           [[ ${#jars[@]} -eq 1 && -f "${jars[0]}" ]]
-          # A mesma API e o mesmo proxy usados pelo app, com dados fictícios no banco do runner.
-          # Menor custo de hash só no ambiente de integração, como nos testes Java.
+          # The same API and proxy used by the app, with fictitious data in the runner database.
+          # Reduce password-hash cost only in integration testing, as in the Java tests.
           java -jar "${jars[0]}" \
             --server.port=8080 \
             --nimbo.auth.bcrypt-strength=4 \

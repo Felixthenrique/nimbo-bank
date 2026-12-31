@@ -15,8 +15,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 /**
- * Limites por cliente com valores pequenos (só neste contexto): cadastros por janela e erros de
- * login somados entre e-mails diferentes, para quem testa muitos e-mails de uma vez.
+ * Per-client limits with small values in this test context: registrations per window and total login failures
+ * across different emails, including attacks that rotate email addresses.
  */
 @SpringBootTest(properties = {
         "nimbo.auth.max-registrations-per-client=3",
@@ -31,7 +31,7 @@ class AuthLimitsTest {
         MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
         TestUsers.Owner owner = TestUsers.register(mvc);
 
-        // Seis erros com e-mails diferentes (nenhum passa do limite por e-mail) esgotam o limite do cliente.
+        // Six failures across different emails reach the client limit without exceeding any individual email limit.
         for (int i = 0; i < 6; i++) {
             assertThat(login(mvc, TestUsers.freshEmail("varredura"), "senha-errada-1").getStatus()).isEqualTo(401);
         }
@@ -40,7 +40,7 @@ class AuthLimitsTest {
         assertThat(blocked.getContentAsString()).contains("LOGIN_THROTTLED");
         assertThat(blocked.getHeader("Retry-After")).isNotBlank();
 
-        // Cadastro: três por janela (o primeiro foi o do owner); o quarto é recusado sem criar nada.
+        // Registration: three per window including the first owner registration; the fourth is rejected without creating anything.
         TestUsers.register(mvc);
         TestUsers.register(mvc);
         MockHttpSession session = new MockHttpSession();

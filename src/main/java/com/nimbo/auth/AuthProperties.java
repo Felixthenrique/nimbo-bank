@@ -5,11 +5,11 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Parâmetros do login (prefixo {@code nimbo.auth}). Os padrões valem para a demonstração local;
- * nada aqui é configuração de produção.
+ * Login settings with the {@code nimbo.auth} prefix. Defaults are intended for the local demonstration, not
+ * production.
  *
- * <p>Os testes baixam só o custo do BCrypt e afrouxam o limite de cadastros por cliente (a suíte
- * cria centenas de contas a partir de 127.0.0.1); as regras são as mesmas.
+ * <p>Tests reduce only BCrypt cost and relax the per-client registration limit because the suite creates
+ * hundreds of accounts from 127.0.0.1. The underlying rules remain the same.
  */
 @ConfigurationProperties(prefix = "nimbo.auth")
 public record AuthProperties(
@@ -22,7 +22,7 @@ public record AuthProperties(
         Duration registrationWindow,
         Integer maxTrackedKeys) {
 
-    // Custo 12 do BCrypt: 2^12 rodadas, algumas centenas de ms por hash numa máquina comum.
+    // BCrypt cost 12 means 2^12 rounds, taking a few hundred milliseconds per hash on a typical machine.
     public static final int DEFAULT_BCRYPT_STRENGTH = 12;
 
     public AuthProperties {

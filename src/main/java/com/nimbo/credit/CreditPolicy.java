@@ -3,14 +3,16 @@ package com.nimbo.credit;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 
-/** Parâmetros didáticos do Nimbo, não são critérios ou taxas de um banco real. */
+/** Nimbo's educational parameters, not a real bank's eligibility criteria or interest rates. */
 final class CreditPolicy {
     private static final int[] BALANCE = {50_000, 500_000, 1_500_000, 3_000_000};
     private static final int[] INCOME = {150_000, 300_000, 600_000, 1_000_000};
     private static final int[] LIMIT = {20_000, 150_000, 300_000, 500_000};
 
     static int income(int balance) { return interpolate(balance, INCOME); }
-    static int starterLimit(int balance) { return interpolate(balance, LIMIT); }
+    static int starterLimit(int balance) { return roundedLimit(interpolate(balance, LIMIT)); }
+    /** Advertise whole BRL 100 increments without exceeding the calculated eligibility. */
+    static int roundedLimit(int cents) { return Math.max(0, cents) / 10_000 * 10_000; }
     static int referenceBalance(int amount) { return Math.clamp(amount, BALANCE[0], BALANCE[3]); }
 
     private static int interpolate(int raw, int[] values) {
@@ -31,7 +33,7 @@ final class CreditPolicy {
     static String tier(int score) { return score >= 750 ? "LOW" : score >= 550 ? "MEDIUM" : "HIGH"; }
     static int rateBps(int score) { return score >= 750 ? 200 : score >= 550 ? 300 : 500; }
 
-    /** Price: todas as parcelas têm o mesmo valor em centavos; o custo total é transparente. */
+    /** Price amortization: each installment has the same amount in cents, with the total cost disclosed. */
     static int installment(int principal, int months, int rateBps) {
         BigDecimal rate = BigDecimal.valueOf(rateBps, 4);
         BigDecimal factor = BigDecimal.ONE.add(rate).pow(months);

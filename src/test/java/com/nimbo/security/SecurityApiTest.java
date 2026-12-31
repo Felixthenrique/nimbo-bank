@@ -36,8 +36,8 @@ import org.springframework.web.context.WebApplicationContext;
 import com.jayway.jsonpath.JsonPath;
 import com.nimbo.auth.TestUsers;
 
-// Confirmação de movimentações pela API: PIN, bloqueio, tokens e as rotas de saída protegidas.
-// O relógio é controlado pelo teste para conferir expiração e fim do bloqueio sem esperar.
+// Movement confirmation through the API: PIN, lockout, authorization tokens, and protected outgoing routes.
+// The test controls the clock to check expiry and lockout duration without waiting.
 @SpringBootTest
 @Import(SecurityApiTest.ClockConfig.class)
 @ExtendWith(OutputCaptureExtension.class)
@@ -58,7 +58,7 @@ class SecurityApiTest {
     @Autowired
     WebApplicationContext context;
 
-    // Cada requisição vai logada como dona da conta do caminho (TestUsers.routedMvc, login real).
+    // Each request uses the real logged-in owner of the path account (TestUsers.routedMvc).
     MockMvc mvc;
 
     @Autowired
@@ -69,7 +69,7 @@ class SecurityApiTest {
         mvc = TestUsers.routedMvc(context);
     }
 
-    // Situação e cadastro do PIN
+    // PIN status and registration.
 
     @Test
     void newAccountHasNoPinAndStatusNeverShowsSecrets() throws Exception {
@@ -87,7 +87,7 @@ class SecurityApiTest {
                 .andExpect(jsonPath("$.pinConfigured").value(true))
                 .andExpect(content().string(not(containsString(PIN))));
 
-        // Conta inexistente: mesma recusa (403) de uma conta de outra pessoa.
+        // An unknown account receives the same 403 as another person's account.
         mvc.perform(get("/accounts/{id}/security", UUID.randomUUID()))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
@@ -100,7 +100,7 @@ class SecurityApiTest {
         postJson("/accounts/" + id + "/security/pin", "{\"pin\": \"135792\", \"pinConfirmation\": \"135792\"}")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PIN_ALREADY_CONFIGURED"));
-        // O PIN original continua valendo.
+        // The original PIN remains valid.
         verify(id, PIN).andExpect(status().isNoContent());
         verify(id, "135792").andExpect(jsonPath("$.code").value("PIN_INCORRECT"));
     }
@@ -155,7 +155,7 @@ class SecurityApiTest {
                 .andExpect(jsonPath("$.code").value("PIN_NOT_CONFIGURED"));
     }
 
-    // Tentativas e bloqueio
+    // Attempts and lockout.
 
     @Test
     void fiveWrongPinsLockTheAccountForAShortTime() throws Exception {
@@ -174,12 +174,12 @@ class SecurityApiTest {
                 .andExpect(jsonPath("$.retryAfterSeconds").value(300))
                 .andExpect(header().string("Retry-After", "300"));
 
-        // Durante o bloqueio, nem o PIN certo libera autorização.
+        // Even the correct PIN cannot obtain authorization during lockout.
         verify(id, PIN).andExpect(jsonPath("$.code").value("PIN_LOCKED"));
         authorize(id, TestAuth.withdrawal(100), PIN).andExpect(jsonPath("$.code").value("PIN_LOCKED"));
         securityOf(id).andExpect(jsonPath("$.pinLocked").value(true))
                 .andExpect(jsonPath("$.remainingAttempts").value(0));
-        // O bloqueio é por conta.
+        // Lockouts are scoped to individual accounts.
         verify(other, PIN).andExpect(status().isNoContent());
 
         clock.advance(Duration.ofMinutes(5));
@@ -220,7 +220,7 @@ class SecurityApiTest {
         securityOf(id).andExpect(jsonPath("$.remainingAttempts").value(5));
     }
 
-    // Rotas de saída sem autorização (casos propositais)
+    // Outgoing routes without authorization, intentionally exercised.
 
     @Test
     void outgoingRoutesRequireAuthorization() throws Exception {
@@ -258,7 +258,7 @@ class SecurityApiTest {
         mvc.perform(get("/accounts/{id}/statement", id)).andExpect(jsonPath("$.balanceCents").value(500));
     }
 
-    // Token de uso único, preso ao conteúdo
+    // Single-use token bound to operation contents.
 
     @Test
     void tokenIsSingleUse() throws Exception {
@@ -285,13 +285,13 @@ class SecurityApiTest {
         withToken("/transfers", transferJson(alice, bob, 101), token)
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("AUTHORIZATION_MISMATCH"));
-        // O token foi gasto na tentativa adulterada; nem o conteúdo certo passa mais.
+        // The tampered attempt consumed the token, so even the original operation is now rejected.
         withToken("/transfers", transferJson(alice, bob, 100), token)
                 .andExpect(jsonPath("$.code").value("AUTHORIZATION_ALREADY_USED"));
 
         withToken("/transfers", transferJson(alice, carol, 100), token(alice, TestAuth.transfer(bob, 100)))
                 .andExpect(jsonPath("$.code").value("AUTHORIZATION_MISMATCH"));
-        // Autorização de transferência não serve para saque, e vice-versa.
+        // Transfer authorization cannot authorize a withdrawal, and vice versa.
         withToken("/accounts/" + alice + "/withdrawals", "{\"amountCents\": 100}",
                 token(alice, TestAuth.transfer(bob, 100)))
                 .andExpect(jsonPath("$.code").value("AUTHORIZATION_MISMATCH"));
@@ -309,11 +309,11 @@ class SecurityApiTest {
         UUID mallory = createAccountWith(1_000);
         createPin(alice);
         createPin(mallory);
-        // Mallory confirma com o próprio PIN e tenta usar o token para sacar da conta de Alice.
+        // Mallory confirms with their own PIN and attempts to withdraw from Alice's account using that token.
         String token = token(mallory, TestAuth.withdrawal(100));
         withToken("/accounts/" + alice + "/withdrawals", "{\"amountCents\": 100}", token)
                 .andExpect(jsonPath("$.code").value("AUTHORIZATION_MISMATCH"));
-        // E pedir autorização na conta de Alice exige o PIN de Alice.
+        // Requested authorization on Alice's account requires Alice's PIN.
         authorize(alice, TestAuth.withdrawal(100), "135792").andExpect(jsonPath("$.code").value("PIN_INCORRECT"));
         assertUntouched(alice, 1_000, 1);
     }
@@ -338,7 +338,7 @@ class SecurityApiTest {
                 .andExpect(jsonPath("$.code").value("AUTHORIZATION_MISMATCH"));
         assertUntouched(alice, 10_000, 1);
 
-        // A normalização é a mesma dos dois lados: maiúsculas na chave e espaços na descrição.
+        // Normalization is identical on both sides: uppercase key input and spaces in the description.
         withToken(path, pixJson(email.toUpperCase(), keyId, 500, "  Almoço "),
                 token(alice, TestAuth.pix(email, "EMAIL", keyId, 500, "Almoço")))
                 .andExpect(status().isOk())
@@ -396,7 +396,7 @@ class SecurityApiTest {
         assertThat(new SecurityController.PinRequest(pin.toCharArray()).toString()).doesNotContain(pin);
     }
 
-    // Auxiliares
+    // Test helpers.
 
     private ResultActions createPin(UUID id) throws Exception {
         return postJson("/accounts/" + id + "/security/pin",

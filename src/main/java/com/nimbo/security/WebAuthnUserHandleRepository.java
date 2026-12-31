@@ -16,12 +16,12 @@ interface WebAuthnUserHandleRepository extends JpaRepository<WebAuthnUserHandle,
 
     Optional<WebAuthnUserHandle> findByUserHandle(byte[] userHandle);
 
-    /** Serve de trava por conta durante a conferência de uma assinatura e a gravação do contador. */
+    /** Provides a per-account lock while verifying signatures and updating counters. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select h from WebAuthnUserHandle h where h.accountId = :accountId")
     Optional<WebAuthnUserHandle> findForUpdate(@Param("accountId") UUID accountId);
 
-    /** Cria o handle se a conta ainda não tiver um; em pedidos simultâneos, o primeiro vale. */
+    /** Creates the handle if the account does not have one; the first concurrent request wins. */
     @Transactional
     @Modifying
     @Query(value = """

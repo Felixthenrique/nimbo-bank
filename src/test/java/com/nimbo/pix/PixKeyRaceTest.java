@@ -31,8 +31,8 @@ import com.nimbo.security.SecurityController.Operation;
 import com.nimbo.security.SecurityController.PinAuthorizationRequest;
 import com.nimbo.security.TestAuth;
 
-// A chave troca de dono sem parar enquanto Pix são confirmados: cada centavo precisa chegar
-// exatamente ao titular mostrado na consulta que gerou o keyId.
+// The key continuously changes owners while Pix payments are confirmed; every cent must reach
+// the exact holder displayed by the lookup that supplied the keyId.
 @SpringBootTest
 class PixKeyRaceTest {
 
@@ -53,7 +53,7 @@ class PixKeyRaceTest {
 
     @Test
     void concurrentRemovalNeverSendsMoneyToAnotherHolder() throws Exception {
-        // Contas gravadas no banco; o saldo inicial entra por um crédito, como no app.
+        // Accounts persist in the database; starting funds are added through a test credit, as in the test app.
         AccountReference payer = accountService.open("Pagador Teste");
         AccountReference bruna = accountService.open("Bruna Teste");
         AccountReference caio = accountService.open("Caio Teste");
@@ -66,7 +66,7 @@ class PixKeyRaceTest {
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(9);
 
-        // Remove e recadastra a chave alternando o dono entre Bruna e Caio.
+        // Remove and register the key repeatedly, alternating ownership between Bruna and Caio.
         Future<Integer> swapper = pool.submit(() -> {
             start.await();
             int swaps = 0;
@@ -93,10 +93,10 @@ class PixKeyRaceTest {
                     try {
                         recipient = pix.lookup(payer.accountId(), email, null);
                     } catch (PixException gone) {
-                        continue; // Chave no intervalo entre remoção e recadastro.
+                        continue; // The key is between removal and re-registration.
                     }
                     try {
-                        // Cada Pix pede sua própria autorização com o PIN de teste, como o app.
+                        // Each Pix payment requests its own authorization using the test PIN, just like the app.
                         String token = security.authorizeWithPin(payer.accountId(), new PinAuthorizationRequest(
                                 TestAuth.PIN.toCharArray(), new Operation(Kind.PIX, 1, null, email, null,
                                         recipient.keyId(), null))).token();
@@ -122,7 +122,7 @@ class PixKeyRaceTest {
             running.set(false);
             assertThat(swapper.get(10, TimeUnit.SECONDS)).isPositive();
         } finally {
-            // Encerra as threads mesmo se alguma verificação falhar.
+            // Shut down threads even when an assertion fails.
             running.set(false);
             pool.shutdownNow();
         }
@@ -132,7 +132,7 @@ class PixKeyRaceTest {
         assertThat(accountService.balance(bruna.accountId())).contains(toBruna);
         assertThat(accountService.balance(caio.accountId())).contains(toCaio);
         assertThat(accountService.balance(payer.accountId())).contains(1_000_000 - toBruna - toCaio);
-        // Recusas não deixam rastro: o extrato de quem paga tem só o crédito inicial e os Pix aceitos.
+        // Rejected requests leave no trace: the sender's statement contains only the starting credit and accepted Pix payments.
         assertThat(accountService.statement(payer.accountId()).transactions()).hasSize(1 + toBruna + toCaio);
         assertThat(accountService.statement(bruna.accountId()).transactions()).hasSize(toBruna);
         assertThat(accountService.statement(caio.accountId()).transactions()).hasSize(toCaio);

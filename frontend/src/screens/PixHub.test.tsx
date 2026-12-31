@@ -127,16 +127,20 @@ describe('Pix Copia e Cola', () => {
     return { onCode, submit, field };
   }
 
-  it('campo simples, sem espaço de erro vazio, e botão compacto de colar', async () => {
+  it('shows a guided paste card without advancing before confirmation', async () => {
     const readText = vi.fn().mockResolvedValue(`NIMBO-PIX|1|CPF|12345678909|${KEY_ID}|`);
     Object.defineProperty(navigator, 'clipboard', { value: { readText }, configurable: true });
     const { field, onCode } = setupPaste();
     expect(field.getAttribute('placeholder')).toBe('Cole o código aqui');
+    expect(field.classList.contains('pix-paste-input')).toBe(true);
+    expect(field.classList.contains('mono')).toBe(false);
+    expect(screen.getByRole('heading', { name: 'Já tem um código Pix?' })).toBeTruthy();
+    expect(screen.getByText('Você está no controle')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(document.querySelector('.field__error')).toBeNull();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Colar' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Colar código' }));
     });
     expect((field as HTMLTextAreaElement).value).toBe(`NIMBO-PIX|1|CPF|12345678909|${KEY_ID}|`);
     // Colar não avança sozinho: é preciso tocar em Continuar.

@@ -29,9 +29,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.nimbo.auth.TestUsers;
 
-// WebAuthn de ponta a ponta pela API, com um autenticador de software que assina de verdade.
-// Prova a verificação do servidor (Yubico): desafio, origem, RP ID, UV, assinatura, contador,
-// dono da credencial e vínculo com a movimentação. Não prova biometria física.
+// End-to-end WebAuthn through the API with a software authenticator that creates actual signatures.
+// Verifies the server's Yubico checks: challenge, origin, RP ID, UV, signature, counter,
+// credential owner, and movement binding. Does not test physical biometrics.
 @SpringBootTest
 @Import(WebAuthnApiTest.ClockConfig.class)
 class WebAuthnApiTest {
@@ -51,7 +51,7 @@ class WebAuthnApiTest {
     @Autowired
     WebApplicationContext context;
 
-    // Cada requisição vai logada como dona da conta do caminho (TestUsers.routedMvc, login real).
+    // Each request uses the real logged-in owner of the path account (TestUsers.routedMvc).
     MockMvc mvc;
 
     @Autowired
@@ -62,7 +62,7 @@ class WebAuthnApiTest {
         mvc = TestUsers.routedMvc(context);
     }
 
-    // Cadastro do aparelho
+    // Device registration.
 
     @Test
     void registrationNeedsAConfiguredAndCorrectPin() throws Exception {
@@ -113,7 +113,7 @@ class WebAuthnApiTest {
                 .andReturn().getResponse().getContentAsString();
         String token = JSON.readTree(body).get("token").asText();
 
-        // O token vale só para o saque de R$ 1,00 pedido nas opções, não para outro valor.
+        // The token authorizes only the BRL 1.00 withdrawal requested in the options, not another amount.
         TestAuth.postWithToken(mvc, "/accounts/" + id + "/withdrawals", "{\"amountCents\": 900}", token)
                 .andExpect(jsonPath("$.code").value("AUTHORIZATION_MISMATCH"));
         assertBalance(id, 1_000);
@@ -152,7 +152,7 @@ class WebAuthnApiTest {
         finishRegistration(alice, options, response)
                 .andExpect(jsonPath("$.code").value("WEBAUTHN_CHALLENGE_INVALID"));
 
-        // O mesmo ID de credencial não pode ser cadastrado em outra conta.
+        // The same credential ID cannot be registered by another account.
         JsonNode bobOptions = registrationOptions(bob);
         finishRegistration(bob, bobOptions, device.register(bobOptions.get("publicKey")))
                 .andExpect(status().isForbidden())
@@ -207,7 +207,7 @@ class WebAuthnApiTest {
         createPin(id);
         SoftwareAuthenticator device = register(id);
 
-        // Mesmo ID de credencial, chave privada diferente.
+        // Same credential ID, different private key.
         SoftwareAuthenticator impostor = new SoftwareAuthenticator();
         System.arraycopy(device.credentialId, 0, impostor.credentialId, 0, device.credentialId.length);
         impostor.userHandle = device.userHandle;
@@ -215,7 +215,7 @@ class WebAuthnApiTest {
         finishAssertion(id, options, impostor.assertWithCounter(options.get("publicKey"), 50))
                 .andExpect(jsonPath("$.code").value("WEBAUTHN_FAILED"));
 
-        // Assinatura válida para um desafio, enviada para outro.
+        // Valid signature for one challenge submitted for another.
         JsonNode first = assertionOptions(id, TestAuth.withdrawal(100));
         JsonNode second = assertionOptions(id, TestAuth.withdrawal(100));
         finishAssertion(id, second, device.assert_(first.get("publicKey")))
@@ -250,7 +250,7 @@ class WebAuthnApiTest {
         JsonNode options = assertionOptions(alice, TestAuth.withdrawal(100));
         finishAssertion(alice, options, bobsDevice.assert_(options.get("publicKey")))
                 .andExpect(jsonPath("$.code").value("WEBAUTHN_FAILED"));
-        // Nem respondendo ao desafio de Alice pela rota de Bob.
+        // Even responding to Alice's challenge through Bob's route must fail.
         finishAssertion(bob, options, bobsDevice.assert_(options.get("publicKey")))
                 .andExpect(jsonPath("$.code").value("WEBAUTHN_CHALLENGE_INVALID"));
         assertBalance(alice, 1_000);
@@ -301,7 +301,7 @@ class WebAuthnApiTest {
                 .andExpect(jsonPath("$.code").value("WEBAUTHN_NOT_REGISTERED"));
     }
 
-    // Auxiliares
+    // Test helpers.
 
     private void expectFailure(UUID id, SoftwareAuthenticator device) throws Exception {
         JsonNode options = assertionOptions(id, TestAuth.withdrawal(100));

@@ -31,7 +31,7 @@ import com.nimbo.security.MovementIntent.Kind;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Crédito fictício: todas as operações de uma conta compartilham a mesma trava e transação do extrato. */
+/** Simulated credit: all operations on an account share its row lock and statement transaction. */
 @Service
 public class CreditService {
     private final AccountService accounts;
@@ -39,12 +39,13 @@ public class CreditService {
     private final MovementAuthorizations authorizations;
     private final ObjectMapper json;
     private final Clock clock;
+    private final RecentCardAccess cardAccess;
     private static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
 
     CreditService(AccountService accounts, CreditStore store, MovementAuthorizations authorizations,
-                  ObjectMapper json, Clock clock) {
+                  ObjectMapper json, Clock clock, RecentCardAccess cardAccess) {
         this.accounts = accounts; this.store = store; this.authorizations = authorizations;
-        this.json = json; this.clock = clock;
+        this.json = json; this.clock = clock; this.cardAccess = cardAccess;
     }
 
     @Transactional
@@ -53,15 +54,19 @@ public class CreditService {
         return assess(account);
     }
 
-    /** O saldo usado na origem é histórico e não muda com Pix, depósitos ou empréstimos. */
+    /** The reference balance comes from opening history and never changes with Pix transfers, deposits, or loans. */
     private Profile assess(UUID account) {
+        return assess(account,store.invoices(account));
+    }
+
+    private Profile assess(UUID account,List<InvoiceTotals> invoices) {
         int basis = CreditPolicy.referenceBalance(accounts.openingBalanceCents(account));
         int income = CreditPolicy.income(basis);
         long outstanding=0, onTime=0, late=0;
         boolean overdue=false;
         LocalDate day=today();
         Map<YearMonth,Long> commitment = new HashMap<>();
-        for (InvoiceTotals invoice : store.invoices(account)) {
+        for (InvoiceTotals invoice : invoices) {
             long remaining = invoice.total()-invoice.paid();
             if (remaining > 0) {
                 outstanding += remaining;
@@ -71,8 +76,8 @@ public class CreditService {
                 if (invoice.lastPaid().isAfter(due(invoice.month()))) late++; else onTime++;
             }
         }
-        for (StoredLoan loan : store.loans(account)) {
-            for (StoredInstallment row : store.installments(loan.id())) {
+        for (List<StoredInstallment> installments : store.installmentsByLoan(account).values()) {
+            for (StoredInstallment row : installments) {
                 if (row.paidOn()==null) {
                     outstanding += row.amount();
                     if (day.isAfter(row.due())) overdue=true;
@@ -82,17 +87,17 @@ public class CreditService {
                 }
             }
         }
-        // Usamos o pior mês em aberto para não conceder crédito que sobrecarregue uma fatura futura.
+        // Use the largest monthly outstanding commitment to avoid granting credit that overloads a future invoice.
         long monthly = commitment.values().stream().mapToLong(Long::longValue).max().orElse(0L);
         int capacity=income/4;
         int budget=overdue?0:(int)Math.max(0,capacity-monthly);
         int rawScore=CreditPolicy.score(onTime,late,overdue);
-        // Penaliza comprometimento, sem usar saldo atual ou transferências como receita.
+        // Penalize payment burden without treating the current balance or transfers as income.
         int utilizationPenalty=(int)Math.min(100L,Math.max(0L,monthly-capacity/2) * 100 / Math.max(1,capacity));
         int score=Math.max(0,rawScore-utilizationPenalty);
         int rate=CreditPolicy.rateBps(score);
         int principalCap = (int)Math.max(0, (long)basis * 3 / 2 - outstanding);
-        int max=CreditPolicy.maxPrincipal(budget,12,rate,principalCap);
+        int max=CreditPolicy.roundedLimit(CreditPolicy.maxPrincipal(budget,12,rate,principalCap));
         return new Profile(score,CreditPolicy.tier(score),income,basis,CreditPolicy.starterLimit(basis),
                 outstanding,monthly,capacity,budget,rate,max,overdue,onTime,late);
     }
@@ -108,11 +113,13 @@ public class CreditService {
         accounts.lockForRelatedChanges(account);
         MovementIntent intent=MovementIntent.credit(account,Kind.CARD_ISSUE,null,null,null,null);
         return once(account,key,intent,Card.class,()->{
-            authorizations.consume(token,intent);
+            String verifiedScope=authorizations.consume(token,intent);
             if(store.card(account)!=null) throw CreditException.conflict("Card already issued.");
             Profile profile=assess(account);
             if(profile.overdue()) throw CreditException.denied("Settle overdue debts first.");
             store.issue(account,UUID.randomUUID(),now(),profile.starterLimitCents());
+            // Only a newly executed, verified issuance grants recent access; an idempotent replay does not.
+            cardAccess.grant(account,verifiedScope);
             return cardView(account);
         });
     }
@@ -120,10 +127,10 @@ public class CreditService {
     private Card cardView(UUID account) {
         StoredCard card=store.card(account);
         LocalDate month=purchaseMonth(today());
-        Profile profile=assess(account);
+        List<InvoiceTotals> invoices=store.invoices(account);
+        Profile profile=assess(account,invoices);
         if(card==null) return new Card(false,accounts.holderName(account),profile.starterLimitCents(),
                 null,null,null,profile.overdue(),false,closing(month),due(month),0);
-        List<InvoiceTotals> invoices=store.invoices(account);
         int used=Math.toIntExact(invoices.stream().mapToLong(i->i.total()-i.paid()).sum());
         int current=Math.toIntExact(invoices.stream().filter(i->i.month().equals(month))
                 .mapToLong(i->i.total()-i.paid()).sum());
@@ -145,21 +152,44 @@ public class CreditService {
         });
     }
 
+    public CardAccessStatus cardAccess(UUID account) {
+        return cardAccess.status(account);
+    }
+
     @Transactional
     public CardDetails details(UUID account, String token) {
         accounts.lockForRelatedChanges(account);
         StoredCard card=requireCard(account);
-        authorizations.consume(token,MovementIntent.credit(account,Kind.CARD_DETAILS,null,null,null,null));
-        // O identificador não é PAN, e o código de segurança é explicitamente fictício. Nada reutilizável
-        // em uma rede comercial. O endpoint usa confirmação única e não guarda esses campos em logs/tabelas.
+        CardAccessStatus access=cardAccess.status(account);
+        if (token!=null && !token.isBlank()) {
+            // A supplied token is always validated; an invalid token cannot fall back to recent access.
+            String verifiedScope=authorizations.consume(token,MovementIntent.credit(account,Kind.CARD_DETAILS,null,null,null,null));
+            access=cardAccess.grant(account,verifiedScope);
+        } else if (access.remainingSeconds()==0) {
+            authorizations.consume(null,MovementIntent.credit(account,Kind.CARD_DETAILS,null,null,null,null));
+        }
+        if(access.remainingSeconds()==0) {
+            authorizations.consume(null,MovementIntent.credit(account,Kind.CARD_DETAILS,null,null,null,null));
+        }
+        // The identifier and security code are fictional, not usable on a commercial payment network.
+        // A PIN/device confirmation opens a fixed five-minute viewing window, never a movement permission.
         String expiry=YearMonth.from(LocalDate.ofInstant(card.issuedAt(),ZONE)).plusYears(5).toString();
-        return new CardDetails(accounts.holderName(account),"NIMBO-DEMO-"+lastFour(card.id()),"SIM",expiry,true);
+        return new CardDetails(accounts.holderName(account),"NIMBO-DEMO-"+lastFour(card.id()),"SIM",expiry,true,
+                access.expiresAt(),access.remainingSeconds());
+    }
+
+    @Transactional(readOnly=true)
+    public CatalogItem randomCatalogItem(UUID account, UUID exclude) {
+        requireCard(account);
+        CatalogItem item=store.randomCatalogItem(exclude);
+        if(item==null) throw CreditException.missing("No simulated purchase available.");
+        return item;
     }
 
     @Transactional
-    public CardPurchase purchase(UUID account,String key,String token,Integer amount,String merchant,Integer installments) {
+    public CardPurchase purchase(UUID account,String key,String token,Integer amount,String merchant,Integer installments,UUID catalogId) {
         accounts.lockForRelatedChanges(account);
-        MovementIntent intent=MovementIntent.credit(account,Kind.CARD_PURCHASE,amount,null,merchant,installments);
+        MovementIntent intent=MovementIntent.credit(account,Kind.CARD_PURCHASE,amount,catalogId,merchant,installments);
         if(intent.amountCents()<installments) throw CreditException.invalid("Each installment must be at least one cent.");
         return once(account,key,intent,CardPurchase.class,()->{
             authorizations.consume(token,intent);
@@ -167,7 +197,13 @@ public class CreditService {
             requireCard(account);
             if(card.blocked()) throw CreditException.denied("Card is locked or there is overdue debt.");
             if(intent.amountCents()>card.availableLimitCents()) throw CreditException.denied("Insufficient card limit.");
-            CardPurchase purchase=new CardPurchase(UUID.randomUUID(),merchant.strip(),intent.amountCents(),installments,now());
+            CatalogItem item=catalogId==null?null:store.catalogItem(catalogId);
+            if(catalogId!=null && (item==null || item.amountCents()!=intent.amountCents()
+                    || !item.merchant().equals(merchant.strip()) || installments>item.maxInstallments())) {
+                throw CreditException.invalid("Catalog purchase amount, merchant or installment count does not match.");
+            }
+            CardPurchase purchase=new CardPurchase(UUID.randomUUID(),merchant.strip(),intent.amountCents(),installments,now(),
+                    catalogId,item==null?null:item.itemName());
             store.addPurchase(account,purchase,purchaseMonth(today()));
             return purchase;
         });
@@ -176,17 +212,20 @@ public class CreditService {
     @Transactional
     public List<Invoice> invoices(UUID account) {
         accounts.lockForRelatedChanges(account);
-        return store.invoices(account).stream().map(i->invoice(account,i)).toList();
+        List<InvoiceTotals> totals=store.invoices(account);
+        if(totals.isEmpty()) return List.of();
+        Map<LocalDate,List<PurchaseLine>> purchases=store.purchasesByMonth(account);
+        return totals.stream().map(i->invoice(i,purchases.getOrDefault(i.month(),List.of()))).toList();
     }
 
-    private Invoice invoice(UUID account,InvoiceTotals row) {
+    private Invoice invoice(InvoiceTotals row,List<PurchaseLine> purchases) {
         long remaining=row.total()-row.paid();
         LocalDate day=today();
         LocalDate close=closing(row.month()), due=due(row.month());
-        // Pagamento antecipado durante o ciclo não encerra a fatura: futuras compras podem entrar nela.
+        // Early payments during an open billing cycle do not prevent subsequent purchases from entering the same invoice.
         String status=remaining==0?"PAID":day.isAfter(due)?"OVERDUE":day.isBefore(close)?"OPEN":"CLOSED";
         return new Invoice(YearMonth.from(row.month()).toString(),close,due,row.total(),row.paid(),
-                remaining,status,store.purchases(account,row.month()));
+                remaining,status,List.copyOf(purchases));
     }
 
     @Transactional
@@ -202,6 +241,12 @@ public class CreditService {
             if(intent.amountCents()>invoice.total()-invoice.paid()) throw CreditException.denied("Payment exceeds invoice balance.");
             Transaction payment=accounts.creditMovement(account,TransactionType.CARD_PAYMENT,intent.amountCents(),"Fatura Nimbo "+month);
             store.invoicePayment(account,wanted,intent.amountCents(),today(),payment.transactionId());
+            // A legacy limit that could not be rounded because of outstanding debt can be rounded after repayment.
+            StoredCard old=requireCard(account);
+            int rounded=CreditPolicy.roundedLimit(old.limit());
+            if(rounded>0 && rounded<old.limit() && store.invoices(account).stream().mapToLong(i->i.total()-i.paid()).sum()<=rounded) {
+                store.updateLimit(account,rounded);
+            }
             return new InvoicePayment(month,intent.amountCents(),payment);
         });
     }
@@ -217,7 +262,7 @@ public class CreditService {
         return once(account,key,new QuoteRequest("LOAN_QUOTE",principal,months),Quote.class,()->{
             Profile profile=assess(account);
             int installment=CreditPolicy.installment(principal,months,profile.loanRateBps());
-            checkLoan(profile,principal,installment);
+            checkLoan(profile,principal,installment,months);
             int total=Math.multiplyExact(installment,months);
             Quote quote=new Quote(UUID.randomUUID(),principal,months,profile.loanRateBps(),installment,total,
                     total-principal,now().plusSeconds(600),true);
@@ -236,24 +281,27 @@ public class CreditService {
             if(quote==null) throw CreditException.missing("Quote not found.");
             if(!now().isBefore(quote.expiresAt())) throw CreditException.conflict("Quote expired. Simulate again.");
             if(intent.amountCents()!=quote.principalCents()) throw CreditException.conflict("Quote amount changed.");
-            if(store.loans(account).stream().anyMatch(l->l.quoteId().equals(quoteId))) {
+            if(store.contractedQuote(account,quoteId)) {
                 throw CreditException.conflict("Quote already contracted.");
             }
             Profile profile=assess(account);
             if(profile.loanRateBps()!=quote.rateBps()) throw CreditException.conflict("Credit conditions changed. Simulate again.");
-            checkLoan(profile,quote.principalCents(),quote.installmentCents());
+            checkLoan(profile,quote.principalCents(),quote.installmentCents(),quote.months());
             UUID loanId=UUID.randomUUID();
             Transaction disbursement=accounts.creditMovement(account,TransactionType.LOAN_DISBURSEMENT,
                     quote.principalCents(),"Emprestimo Nimbo");
             store.contract(account,loanId,quote,now(),today(),disbursement.transactionId());
-            return loanView(requireLoan(account,loanId));
+            return loanView(requireLoan(account,loanId),store.installments(loanId));
         });
     }
 
     @Transactional
     public List<Loan> loans(UUID account) {
         accounts.lockForRelatedChanges(account);
-        return store.loans(account).stream().map(this::loanView).toList();
+        List<StoredLoan> loans=store.loans(account);
+        if(loans.isEmpty()) return List.of();
+        Map<UUID,List<StoredInstallment>> installments=store.installmentsByLoan(account);
+        return loans.stream().map(l->loanView(l,installments.getOrDefault(l.id(),List.of()))).toList();
     }
 
     @Transactional
@@ -274,18 +322,20 @@ public class CreditService {
         });
     }
 
-    private void checkLoan(Profile profile,int principal,int installment) {
-        long principalCap = (long)profile.referenceBalanceCents()*3/2 - profile.outstandingDebtCents();
-        if(profile.overdue() || principal>principalCap || installment>profile.installmentBudgetCents()) {
+    private void checkLoan(Profile profile,int principal,int installment,int months) {
+        int principalCap = (int)Math.max(0L,(long)profile.referenceBalanceCents()*3/2 - profile.outstandingDebtCents());
+        int eligible=CreditPolicy.roundedLimit(CreditPolicy.maxPrincipal(profile.installmentBudgetCents(),months,
+                profile.loanRateBps(),principalCap));
+        if(profile.overdue() || principal>eligible || installment>profile.installmentBudgetCents()) {
             throw CreditException.denied("Loan exceeds available credit capacity or has overdue obligations.");
         }
     }
-    private Loan loanView(StoredLoan row) {
+    private Loan loanView(StoredLoan row,List<StoredInstallment> installments) {
         LocalDate day=today();
         List<Installment> items=new ArrayList<>();
         long remaining=0;
         boolean overdue=false;
-        for(StoredInstallment item:store.installments(row.id())) {
+        for(StoredInstallment item:installments) {
             String status="PAID";
             if(item.paidOn()==null) {
                 remaining+=item.amount();
@@ -298,8 +348,9 @@ public class CreditService {
                 remaining,remaining==0?"PAID":overdue?"OVERDUE":"ACTIVE",row.contractedAt(),List.copyOf(items));
     }
     private StoredLoan requireLoan(UUID account,UUID loan) {
-        return store.loans(account).stream().filter(row->row.id().equals(loan)).findFirst()
-                .orElseThrow(()->CreditException.missing("Loan not found."));
+        StoredLoan row=store.loan(account,loan);
+        if(row==null) throw CreditException.missing("Loan not found.");
+        return row;
     }
     private StoredCard requireCard(UUID account) {
         StoredCard card=store.card(account);
@@ -321,7 +372,7 @@ public class CreditService {
         } catch (RuntimeException bad) { throw CreditException.invalid("Invoice month must be YYYY-MM."); }
     }
 
-    /** A trava de conta foi tomada antes desta função; repetir uma intenção nunca consome o token novamente. */
+    /** The account lock is already held. Retrying the same operation never consumes another authorization token. */
     private <T> T once(UUID account,String rawKey,Object intent,Class<T> resultClass,Supplier<T> execute) {
         UUID key;
         try {

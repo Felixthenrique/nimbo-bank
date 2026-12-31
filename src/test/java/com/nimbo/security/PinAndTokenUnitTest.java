@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 import com.nimbo.security.AuthException.Code;
 import com.nimbo.security.PinHasher.PinHash;
 
-// Regras puras do hash do PIN e dos tokens, sem Spring.
+// Pure PIN hashing and authorization token rules without Spring.
 class PinAndTokenUnitTest {
 
     @Test
@@ -49,7 +49,7 @@ class PinAndTokenUnitTest {
     @Test
     void storedIterationsWinOverCurrentConfiguration() {
         PinHash old = new PinHasher(2_000).hash("135792".toCharArray());
-        // Um hasher novo, com outra configuração, ainda confere o PIN antigo.
+        // A new hasher with different settings still verifies the existing PIN.
         new PinHasher(5_000);
         assertThat(PinHasher.matches("135792".toCharArray(), old)).isTrue();
     }

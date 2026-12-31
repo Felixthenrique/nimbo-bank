@@ -1,0 +1,39 @@
+# OPTIONAL. Do not include this file or enable this profile without authorization
+# to connect the approved tunnel. The public overlay alone never connects outside.
+# No route, DNS record, or Cloudflare account is created by this configuration.
+services:
+  tunnel:
+    profiles: ["tunnel"]
+    image: ${NIMBO_CLOUDFLARED_IMAGE:?Set an approved cloudflare/cloudflared digest in the private env file}
+    command: ["tunnel", "--no-autoupdate", "run", "--token-file", "/run/secrets/nimbo_tunnel_token"]
+    restart: unless-stopped
+    mem_limit: 192m
+    cpus: 0.4
+    pids_limit: 64
+    depends_on:
+      web:
+        condition: service_started
+    secrets:
+      - nimbo_tunnel_token
+    # The target operator owns the 0600 token file (uid/gid 1000). Do not widen it.
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      ingress:
+        ipv4_address: 172.30.240.19
+      tunnel_egress:
+        gw_priority: 1
+
+secrets:
+  nimbo_tunnel_token:
+    file: ${NIMBO_TUNNEL_TOKEN_FILE:?Set a private token file outside the repository}
+
+networks:
+  # Only the connector can use this egress network; it cannot join application/database.
+  tunnel_egress:

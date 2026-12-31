@@ -41,8 +41,8 @@ import com.nimbo.security.SoftwareAuthenticator;
 import com.nimbo.security.TestAuth;
 
 /**
- * Revisão de segurança do login: rotas fora da lista, caminhos malformados, tentativas de login em
- * paralelo e tokens/desafios de movimentação usados em outra sessão ou depois do logout.
+ * Login security review: unlisted routes, malformed paths, concurrent sign-in attempts, and movement tokens or
+ * challenges used in a different session or after logout.
  */
 @SpringBootTest
 @ExtendWith(OutputCaptureExtension.class)
@@ -61,7 +61,7 @@ class AuthHardeningTest {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     }
 
-    // Rotas
+    // Routes.
 
     @Test
     void onlyListedRoutesAndMethodsAreReachable() throws Exception {
@@ -70,7 +70,7 @@ class AuthHardeningTest {
         String own = "/accounts/" + owner.accountId();
         MockHttpSession anonymous = new MockHttpSession();
 
-        // Rota inexistente: anônimo 401, logado 403, sem cair no tratamento do MVC.
+        // Unknown route: 401 for anonymous callers and 403 for authenticated callers, before MVC handling.
         mvc.perform(get("/nada").session(anonymous)).andExpect(status().isUnauthorized());
         mvc.perform(get("/nada").with(owner.auth())).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
@@ -78,7 +78,7 @@ class AuthHardeningTest {
         mvc.perform(get("/transfers").with(owner.auth())).andExpect(status().isForbidden());
         mvc.perform(get("/auth/register").with(owner.auth())).andExpect(status().isForbidden());
 
-        // Na própria conta: barra no final, método não previsto e sub-rota desconhecida também são negados.
+        // Even on an owned account, trailing slashes, unsupported methods, and unknown subroutes are denied.
         for (var attempt : List.of(
                 request(HttpMethod.GET, URI.create(own + "/")),
                 request(HttpMethod.GET, URI.create(own + "/statement/")),
@@ -92,7 +92,7 @@ class AuthHardeningTest {
                     .andReturn().getResponse().getContentAsString();
             assertThat(body).doesNotContain("4242");
         }
-        // As rotas listadas continuam funcionando.
+        // Allowlisted routes continue to work.
         mvc.perform(get(own).with(owner.auth())).andExpect(content().string("4242"));
     }
 
@@ -104,7 +104,7 @@ class AuthHardeningTest {
         String own = "/accounts/" + owner.accountId();
         String victimPath = "/accounts/" + victim.accountId();
 
-        // Barras codificadas, ponto-ponto, barra dupla e ;jsessionid: o firewall do Spring Security recusa (400).
+        // Encoded slashes, dot-dot, duplicate slashes, and ;jsessionid are rejected by the Spring Security firewall (400).
         for (String path : List.of(
                 own + "/..%2F" + victim.accountId() + "/statement",
                 own + "/../" + victim.accountId() + "/statement",
@@ -119,7 +119,7 @@ class AuthHardeningTest {
         }
     }
 
-    // Login em paralelo
+    // Concurrent login attempts.
 
     @Test
     void parallelWrongPasswordsNeverExceedTheLimit() throws Exception {
@@ -151,7 +151,7 @@ class AuthHardeningTest {
         }
         pool.shutdown();
 
-        // Só 5 tentativas chegam ao BCrypt; as demais são barradas mesmo chegando juntas.
+        // Only five attempts reach BCrypt; all remaining attempts are blocked even when they arrive together.
         assertThat(statuses).filteredOn(s -> s == 401).hasSize(5);
         assertThat(statuses).filteredOn(s -> s == 429).hasSize(attempts - 5);
         MockHttpSession session = new MockHttpSession();
@@ -159,7 +159,7 @@ class AuthHardeningTest {
                 .getStatus()).isEqualTo(429);
     }
 
-    // Tokens de movimentação presos à sessão
+    // Movement authorization tokens bound to the session.
 
     @Test
     void movementTokenOnlyWorksInTheSessionThatConfirmedIt(CapturedOutput output) throws Exception {
@@ -168,16 +168,16 @@ class AuthHardeningTest {
         createPin(first);
         String token = authorize(first, TestAuth.withdrawal(100));
 
-        // Mesmo dono, outra sessão (outro navegador): recusado e queimado.
+        // The same owner in another session (another browser) is rejected and the token is consumed.
         TestUsers.Owner second = TestUsers.login(mvc, first.email(), TestUsers.PASSWORD);
         withdraw(second, token).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("AUTHORIZATION_INVALID"));
         withdraw(first, token).andExpect(jsonPath("$.code").value("AUTHORIZATION_ALREADY_USED"));
 
-        // Token pedido antes do logout não serve na sessão nova.
+        // A token requested before logout is invalid in a new session.
         String beforeLogout = authorize(first, TestAuth.withdrawal(100));
         mvc.perform(post("/auth/logout").with(first.auth())).andExpect(status().isNoContent());
-        // Sessão encerrada: o token CSRF velho cai primeiro (403); com um token novo, falta o login (401).
+        // After session termination, the old CSRF token fails first (403); with a fresh token, authentication is missing (401).
         withdraw(first, beforeLogout).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("CSRF_INVALID"));
         MockHttpSession anonymous = new MockHttpSession();
@@ -190,7 +190,7 @@ class AuthHardeningTest {
         TestUsers.Owner third = TestUsers.login(mvc, first.email(), TestUsers.PASSWORD);
         withdraw(third, beforeLogout).andExpect(jsonPath("$.code").value("AUTHORIZATION_INVALID"));
 
-        // Novo login na mesma sessão do navegador também invalida o que foi pedido antes.
+        // Signing in again within the same browser session also invalidates earlier requests.
         String beforeRelogin = authorize(third, TestAuth.withdrawal(100));
         TestUsers.Csrf csrf = TestUsers.csrf(mvc, third.session());
         login(third.session(), csrf, first.email(), TestUsers.PASSWORD).andExpect(status().isOk());
@@ -201,10 +201,10 @@ class AuthHardeningTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"amountCents\": 100}"))
                 .andExpect(jsonPath("$.code").value("AUTHORIZATION_INVALID"));
 
-        // Na sessão certa, o fluxo de sempre funciona.
+        // The normal flow works in the correct session.
         withdraw(second, authorize(second, TestAuth.withdrawal(100))).andExpect(status().isOk());
         mvc.perform(get("/accounts/{id}", first.accountId()).with(second.auth())).andExpect(content().string("900"));
-        // Nenhum token, senha ou token CSRF nos logs.
+        // Tokens, passwords, and CSRF tokens do not appear in logs.
         assertThat(output.getAll()).doesNotContain(token).doesNotContain(beforeLogout).doesNotContain(beforeRelogin)
                 .doesNotContain(TestUsers.PASSWORD).doesNotContain(first.csrfToken());
     }
@@ -218,7 +218,7 @@ class AuthHardeningTest {
         String base = "/accounts/" + first.accountId() + "/security/webauthn";
         SoftwareAuthenticator device = new SoftwareAuthenticator();
 
-        // Cadastro iniciado numa sessão e concluído em outra: desafio inválido (e gasto).
+        // Registration started in one session and completed in another: the challenge is invalid and consumed.
         JsonNode registration = json(postJson(first, base + "/registration-options", "{\"pin\": \"" + PIN + "\"}"));
         ObjectNode attestation = device.register(registration.get("publicKey"));
         postJson(second, base + "/registrations", credentialBody(registration, attestation))
@@ -226,12 +226,12 @@ class AuthHardeningTest {
         postJson(first, base + "/registrations", credentialBody(registration, attestation))
                 .andExpect(jsonPath("$.code").value("WEBAUTHN_CHALLENGE_INVALID"));
 
-        // Na mesma sessão, o cadastro funciona como antes.
+        // Registration works normally in the same session.
         JsonNode again = json(postJson(first, base + "/registration-options", "{\"pin\": \"" + PIN + "\"}"));
         postJson(first, base + "/registrations", credentialBody(again, device.register(again.get("publicKey"))))
                 .andExpect(status().isCreated());
 
-        // Confirmação de saque: desafio de uma sessão, resposta enviada por outra.
+        // Withdrawal confirmation: challenge from one session, response sent from another.
         String operation = "{\"operation\": " + TestAuth.withdrawal(100) + "}";
         JsonNode assertion = json(postJson(first, base + "/authentication-options", operation));
         postJson(second, base + "/authorizations", credentialBody(assertion, device.assert_(assertion.get("publicKey"))))
@@ -241,12 +241,12 @@ class AuthHardeningTest {
         String deviceToken = JSON.readTree(postJson(second, base + "/authorizations",
                         credentialBody(good, device.assert_(good.get("publicKey"))))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("token").asText();
-        // O token do aparelho também fica preso à sessão que confirmou.
+        // The device-issued authorization is also bound to the confirming session.
         withdraw(first, deviceToken).andExpect(jsonPath("$.code").value("AUTHORIZATION_INVALID"));
         mvc.perform(get("/accounts/{id}", first.accountId()).with(first.auth())).andExpect(content().string("1000"));
     }
 
-    // Auxiliares
+    // Test helpers.
 
     private void deposit(TestUsers.Owner owner, int cents) throws Exception {
         postJson(owner, "/accounts/" + owner.accountId() + "/deposits", "{\"amountCents\": " + cents + "}")

@@ -1,6 +1,7 @@
 package com.nimbo.auth;
 
 import java.io.Serial;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -11,8 +12,8 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
 /**
- * Usuário autenticado guardado na sessão. Carrega só o necessário para autorizar: o login e a
- * conta de que ele é dono. O hash da senha é apagado logo depois da autenticação.
+ * Authenticated user held in the session. Stores only what authorization requires: the sign-in and the account
+ * it owns. The password hash is erased after authentication.
  */
 public final class NimboUser implements UserDetails, CredentialsContainer {
 
@@ -25,23 +26,36 @@ public final class NimboUser implements UserDetails, CredentialsContainer {
     private final UUID accountId;
     private final String email;
     private String passwordHash;
+    private final Instant guestExpiresAt;
 
     NimboUser(UUID userId, UUID accountId, String email, String passwordHash) {
+        this(userId, accountId, email, passwordHash, null);
+    }
+
+    private NimboUser(UUID userId, UUID accountId, String email, String passwordHash, Instant guestExpiresAt) {
         this.userId = userId;
         this.accountId = accountId;
         this.email = email;
         this.passwordHash = passwordHash;
+        this.guestExpiresAt = guestExpiresAt;
     }
 
     static NimboUser of(UserLogin login) {
         return new NimboUser(login.getUserId(), login.getAccountId(), login.getEmail(), login.getPasswordHash());
     }
 
+    static NimboUser guest(UUID accountId, Instant expiresAt) {
+        // This identifier is never inserted into user_logins and cannot be used for sign-in.
+        return new NimboUser(accountId, accountId, "guest." + accountId.toString().replace("-", "") + "@nimbo.test", null, expiresAt);
+    }
+
+    public Instant guestExpiresAt() { return guestExpiresAt; }
+
     public UUID userId() {
         return userId;
     }
 
-    /** A única conta que esta sessão pode ler ou movimentar. */
+    /** The sole account this session may read or modify. */
     public UUID accountId() {
         return accountId;
     }

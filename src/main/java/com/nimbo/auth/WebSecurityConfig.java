@@ -1,6 +1,7 @@
 package com.nimbo.auth;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 
@@ -33,6 +34,7 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
 import org.springframework.security.web.csrf.CsrfException;
+import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
@@ -41,18 +43,18 @@ import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Login por sessão com o Spring Security 6.5.
+ * Session-based authentication with Spring Security.
  *
  * <ul>
- * <li>Lista explícita de rotas e métodos; o resto é negado ({@code denyAll}), inclusive barra no
- * final e métodos não previstos. Públicas: {@code /auth/csrf}, cadastro, login e logout.</li>
- * <li>Rotas da conta exigem que a sessão seja dona da conta do caminho
- * ({@link AccountOwnerAuthorization}). {@code POST /transfers} confere a origem no controller.</li>
- * <li>Sessão no servidor (memória do Tomcat) com cookie HttpOnly e SameSite=Strict; o ID muda no
- * login e no cadastro (proteção contra fixação) e a sessão inteira é invalidada no logout.</li>
- * <li>CSRF em toda mutação, inclusive login, cadastro e logout. O token fica na sessão e o frontend
- * o busca em {@code GET /auth/csrf} e envia no cabeçalho {@code X-CSRF-TOKEN}.</li>
- * <li>Erros em JSON: 401 sem login, 403 para CSRF inválido ou conta de outra pessoa.</li>
+ * <li>Route and verb allowlist with {@code denyAll} for anything else, including trailing slashes and
+ * unsupported methods. Only CSRF, registration, login, and logout routes are public.</li>
+ * <li>Account routes require the session to own the path account ({@link AccountOwnerAuthorization}); {@code
+ * POST /transfers} checks the source in the controller.</li>
+ * <li>Server-side sessions with HttpOnly and SameSite=Strict cookies. Session IDs rotate on login and
+ * registration to prevent fixation; logout invalidates the session.</li>
+ * <li>CSRF protection covers all mutations, including login, registration, and logout. The frontend retrieves a
+ * session token from {@code GET /auth/csrf} and supplies {@code X-CSRF-TOKEN}.</li>
+ * <li>JSON errors: 401 for unauthenticated requests, 403 for invalid CSRF or another account.</li>
  * </ul>
  */
 @Configuration
@@ -61,25 +63,25 @@ class WebSecurityConfig {
 
     @Bean
     SecurityFilterChain apiSecurity(HttpSecurity http, CsrfTokenRepository csrfTokens,
-                                    SecurityContextRepository contexts,
+                                    SecurityContextRepository contexts, Clock clock,
                                     @Value("${server.servlet.session.cookie.name:NIMBO_SESSION}") String sessionCookie)
             throws Exception {
         AccountOwnerAuthorization owner = new AccountOwnerAuthorization();
         String account = "/accounts/{accountId}";
         http
                 .authorizeHttpRequests(requests -> requests
-                        // Páginas de erro internas do container; o conteúdo continua protegido acima delas.
+                        // Allow internal container error dispatches; their content remains protected by the rules below.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        // Públicas: só o necessário para entrar.
+                        // Public routes: only those needed to sign in.
                         .requestMatchers(HttpMethod.GET, "/auth/csrf").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/auth/register", "/auth/login", "/auth/logout").permitAll()
-                        // Logado, sem conta no caminho. /transfers confere a origem no controller;
-                        // POST /accounts só responde 410.
+                        .requestMatchers(HttpMethod.POST, "/auth/register", "/auth/guest", "/auth/login", "/auth/logout").permitAll()
+                        // Authenticated routes without an account in the path. /transfers checks its source in the controller;
+                        // POST /accounts always returns 410.
                         .requestMatchers(HttpMethod.GET, "/auth/me").authenticated()
                         .requestMatchers(HttpMethod.POST, "/accounts", "/transfers", "/pix/demo-recipients")
                         .authenticated()
-                        // Rotas da conta, uma a uma: só o dono da conta do caminho.
-                        .requestMatchers(HttpMethod.GET, account, account + "/statement", account + "/movements/{requestId}", account + "/pix-keys",
+                        // Explicit account routes: only the path account owner may access them.
+                        .requestMatchers(HttpMethod.GET, account, account + "/statement", account + "/statement/page", account + "/movements/{requestId}", account + "/pix-keys",
                                 account + "/pix/recipient", account + "/security").access(owner)
                         .requestMatchers(HttpMethod.POST, account + "/deposits", account + "/withdrawals",
                                 account + "/pix-keys", account + "/pix-keys/random", account + "/pix/transfers",
@@ -90,7 +92,7 @@ class WebSecurityConfig {
                                 account + "/security/webauthn/authentication-options",
                                 account + "/security/webauthn/authorizations",
                                 account + "/security/webauthn/credentials/removal").access(owner)
-                        .requestMatchers(HttpMethod.GET, account + "/credit", account + "/credit/card",
+                        .requestMatchers(HttpMethod.GET, account + "/credit", account + "/credit/card", account + "/credit/card/access", account + "/credit/card/catalog",
                                 account + "/credit/card/invoices", account + "/credit/loans").access(owner)
                         .requestMatchers(HttpMethod.POST, account + "/credit/card", account + "/credit/card/details",
                                 account + "/credit/card/lock", account + "/credit/card/purchases", account + "/credit/card/invoices/{month}/payments",
@@ -98,12 +100,13 @@ class WebSecurityConfig {
                                 account + "/credit/loans/{loanId}/installments/{number}/payments").access(owner)
                         .requestMatchers(HttpMethod.PUT, account + "/security/pin").access(owner)
                         .requestMatchers(HttpMethod.DELETE, account + "/pix-keys/{keyId}").access(owner)
-                        // Qualquer outra rota ou método: negado (anônimo recebe 401, logado 403).
+                        // Deny all other routes or methods: 401 when anonymous, 403 when authenticated.
                         .anyRequest().denyAll())
                 .securityContext(context -> context.securityContextRepository(contexts))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED)
                         .sessionFixation(fixation -> fixation.changeSessionId()))
+                .addFilterBefore(new GuestExpirationFilter(clock), CsrfFilter.class)
                 .csrf(csrf -> csrf
                         .csrfTokenRepository(csrfTokens)
                         .csrfTokenRequestHandler(new HeaderOnlyCsrfTokenRequestHandler()))
@@ -117,10 +120,10 @@ class WebSecurityConfig {
                         .authenticationEntryPoint(jsonUnauthorized())
                         .accessDeniedHandler(jsonForbidden()))
                 .headers(headers -> headers
-                        // Os padrões já mandam Cache-Control: no-store e X-Content-Type-Options: nosniff.
+                        // Default headers already include Cache-Control: no-store and X-Content-Type-Options: nosniff.
                         .referrerPolicy(referrer -> referrer.policy(ReferrerPolicy.NO_REFERRER))
                         .frameOptions(frame -> frame.deny()))
-                // Login é só pela API JSON; nada de formulário, Basic ou "lembrar de mim".
+                // Login uses the JSON API only; disable form login, Basic authentication, and remember-me.
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .rememberMe(AbstractHttpConfigurer::disable)
@@ -133,13 +136,13 @@ class WebSecurityConfig {
         return new HttpSessionCsrfTokenRepository();
     }
 
-    // requireExplicitSave (padrão no 6.x): o login JSON grava o contexto na sessão de propósito.
+    // requireExplicitSave (the default): JSON login explicitly saves the context to the session.
     @Bean
     SecurityContextRepository securityContextRepository() {
         return new HttpSessionSecurityContextRepository();
     }
 
-    /** Usado pelo login e pelo cadastro: troca o ID da sessão e gera um novo token CSRF. */
+    /** Used by login and registration: rotate the session ID and issue a new CSRF token. */
     @Bean
     SessionAuthenticationStrategy sessionAuthenticationStrategy(CsrfTokenRepository csrfTokens) {
         return new CompositeSessionAuthenticationStrategy(List.of(
@@ -149,7 +152,7 @@ class WebSecurityConfig {
 
     @Bean
     PasswordEncoder passwordEncoder(AuthProperties properties) {
-        // O prefixo {bcrypt} no hash permite trocar o algoritmo no futuro sem perder as senhas gravadas.
+        // The {bcrypt} hash prefix supports future algorithm migration without losing existing passwords.
         return new DelegatingPasswordEncoder("bcrypt",
                 Map.of("bcrypt", new BCryptPasswordEncoder(properties.bcryptStrength())));
     }
@@ -162,8 +165,8 @@ class WebSecurityConfig {
     }
 
     /**
-     * O DaoAuthenticationProvider também confere um hash falso quando o e-mail não existe, para o
-     * tempo de resposta não revelar quem tem cadastro.
+     * DaoAuthenticationProvider also checks a dummy hash for an unknown email, preventing response timing from
+     * revealing registered users.
      */
     @Bean
     AuthenticationManager authenticationManager(UserDetailsService users, PasswordEncoder passwordEncoder) {
@@ -183,13 +186,13 @@ class WebSecurityConfig {
                 writeProblem(response, HttpStatus.FORBIDDEN, "CSRF_INVALID",
                         "Missing or invalid CSRF token. Fetch GET /auth/csrf and send it in the X-CSRF-TOKEN header.");
             } else {
-                // Mesma resposta para conta inexistente ou de outra pessoa.
+                // Return the same response for unknown accounts and accounts owned by someone else.
                 writeProblem(response, HttpStatus.FORBIDDEN, "ACCESS_DENIED", "You cannot access this account.");
             }
         };
     }
 
-    /** Problem+json escrito à mão: textos fixos, sem dados da requisição. */
+    /** Manually written problem+json with fixed text and no request data. */
     static void writeProblem(HttpServletResponse response, HttpStatus status, String code, String detail)
             throws IOException {
         response.setStatus(status.value());

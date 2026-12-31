@@ -9,8 +9,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 /**
- * Aparelho cadastrado: ID da credencial (base64url), chave pública COSE e o último contador de
- * assinaturas aceito. A chave pública não é segredo; a privada nunca sai do aparelho.
+ * Registered device: base64url credential ID, COSE public key, and latest accepted signature counter. The
+ * public key is not secret; the private key never leaves the device.
  */
 @Entity
 @Table(name = "webauthn_credentials")
@@ -33,7 +33,7 @@ class WebAuthnCredential {
     private Instant createdAt;
 
     protected WebAuthnCredential() {
-        // Exigido pelo JPA.
+        // Required by JPA.
     }
 
     String credentialId() {

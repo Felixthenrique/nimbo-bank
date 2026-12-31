@@ -1,2 +1,2 @@
--- Roda só na primeira inicialização do volume. O banco de teste fica separado do de demonstração.
+-- Runs only on initial volume creation. The test database is separate from the demonstration database.
 create database nimbo_test;

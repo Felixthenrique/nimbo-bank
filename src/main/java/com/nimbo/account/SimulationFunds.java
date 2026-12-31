@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-/** Política de fundos fictícios: cada cadastro sorteia uma única vez o saldo em centavos. */
+/** Simulated funding policy: each registration receives a randomly selected opening balance in cents. */
 @Component
 final class SimulationFunds {
     public static final int MIN_INITIAL_CENTS = 50_000;
@@ -26,7 +26,7 @@ final class SimulationFunds {
     }
 
     public int initialBalanceCents() {
-        // O limite superior de nextInt é exclusivo; somamos 1 para incluir R$ 30.000,00.
+        // The upper bound of nextInt is exclusive; add one to include BRL 30,000.00.
         return testFixtures ? 0 : MIN_INITIAL_CENTS + random.nextInt(MAX_INITIAL_CENTS - MIN_INITIAL_CENTS + 1);
     }
 

@@ -10,6 +10,7 @@ import {
   deposit,
   getBalance,
   getStatement,
+  getStatementPage,
   checkPendingPix,
   listPixKeys,
   lookupPixRecipient,
@@ -22,6 +23,9 @@ import {
   transfer as rawTransfer,
   withdraw as rawWithdraw,
   type MovementOperation,
+  getCreditProfile, getCreditCard, getCardAccess, issueCreditCard, revealCardDetails, makeCardPurchase, getRandomCreditPurchase,
+  listCreditInvoices, payCreditInvoice, setCreditCardLock, quoteLoan, contractLoan,
+  listCreditLoans, payLoanInstallment,
 } from './api';
 
 // PIN fictício usado só nesta integração, nunca uma senha real.
@@ -166,6 +170,99 @@ describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
     expect(error).toBeInstanceOf(ApiError);
     return error as ApiError;
   }
+
+  it('connects card, secure details, purchases, invoices, loans and score to the real API', async () => {
+    const account = await createAccount();
+    await deposit(account, 200_000);
+    const opening = await getCreditProfile(account);
+    expect(opening.score).toBe(600);
+    expect(opening.simulatedIncomeCents).toBe(150_000);
+    expect((await getCreditCard(account)).issued).toBe(false);
+    const card = await issueCreditCard(account, await tokenFor(account, { type: 'CARD_ISSUE' }));
+    expect(card.availableLimitCents).toBe(20_000);
+    expect((await getCardAccess(account)).remainingSeconds).toBeGreaterThan(0);
+    expect((await revealCardDetails(account)).simulated).toBe(true);
+    expect(opening.maximumLoan12MonthsCents % 10000).toBe(0);
+    expect((await rejected(revealCardDetails(account, 'invalid-token'))).kind).toBe('authorization');
+    const details = await revealCardDetails(account, await tokenFor(account, { type: 'CARD_DETAILS' }));
+    expect(details).toMatchObject({ simulated: true, cvv: 'SIM' });
+    expect(details.cardNumber).toMatch(/^NIMBO-DEMO-/);
+    const buyIntent = { type: 'CARD_PURCHASE', amountCents: 9999, description: 'Cafe ficticio', installments: 3 } as const;
+    let lost = false;
+    let originalPurchase: string | undefined;
+    try {
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        const response = await browserFetch(path, init);
+        if (path === '/api/accounts/' + account + '/credit/card/purchases' && response.ok && !lost) {
+          originalPurchase = (await response.clone().json()).purchaseId;
+          lost = true;
+          throw new Error('Simulated response loss after credit purchase commit');
+        }
+        return response;
+      });
+      const failure = await rejected(makeCardPurchase(account, 9999, 'Cafe ficticio', 3, await tokenFor(account, buyIntent)));
+      expect(failure.uncertain).toBe(true);
+      const replay = await makeCardPurchase(account, 9999, 'Cafe ficticio', 3, await tokenFor(account, buyIntent));
+      expect(replay.purchaseId).toBe(originalPurchase);
+    } finally { vi.stubGlobal('fetch', (input: string, init?: RequestInit) => browserFetch(input, init)); }
+    expect((await getCreditCard(account)).availableLimitCents).toBe(10001);
+    const invoices = await listCreditInvoices(account);
+    expect(invoices).toHaveLength(3);
+    expect(invoices[0].totalCents).toBe(3333);
+    await payCreditInvoice(account, invoices[0].month, 1000, await tokenFor(account, { type: 'CARD_PAYMENT', amountCents: 1000, description: invoices[0].month }));
+    expect((await getCreditCard(account)).availableLimitCents).toBe(11001);
+    expect((await setCreditCardLock(account, true, await tokenFor(account, { type: 'CARD_LOCK' }))).locked).toBe(true);
+    expect((await setCreditCardLock(account, false, await tokenFor(account, { type: 'CARD_UNLOCK' }))).locked).toBe(false);
+    const quote = await quoteLoan(account, 20000, 12);
+    expect(quote.totalCents).toBe(quote.installmentCents * 12);
+    const loan = await contractLoan(account, quote.quoteId, quote.principalCents, await tokenFor(account, { type: 'LOAN_CONTRACT', amountCents: quote.principalCents, toAccountId: quote.quoteId }));
+    expect(loan.installments).toHaveLength(12);
+    const p = loan.installments[0];
+    const paid = await payLoanInstallment(account, loan.loanId, p.number, p.amountCents, await tokenFor(account, { type: 'LOAN_REPAYMENT', amountCents: p.amountCents, toAccountId: loan.loanId, installments: p.number }));
+    expect(paid.transaction.type).toBe('LOAN_REPAYMENT');
+    expect((await listCreditLoans(account))[0].installments[0].status).toBe('PAID');
+    const statement = await getStatement(account);
+    expect(statement.transactions.map(t => t.type)).toEqual(['DEPOSIT','CARD_PAYMENT','LOAN_DISBURSEMENT','LOAN_REPAYMENT']);
+    expect((await getCreditProfile(account)).simulatedIncomeCents).toBe(opening.simulatedIncomeCents);
+  });
+
+  it('loads bounded statement pages through the proxy and preserves the original ledger', async () => {
+    const account=await createAccount();
+    const entries=[];
+    for(let i=0;i<53;i++) entries.push(await deposit(account,100));
+    const home=await getStatementPage(account,{limit:4});
+    expect(home.transactions.map(t=>t.transactionId)).toEqual(entries.slice(-4).map(t=>t.transactionId));
+    expect(home.balanceCents).toBe(5300);
+    const newest=await getStatementPage(account,{q:'CRÉDITO DE TESTE'});
+    expect(newest.transactions).toHaveLength(50);
+    expect(newest.nextCursor).toBeTruthy();
+    const older=await getStatementPage(account,{q:'credito de teste',before:newest.nextCursor!});
+    expect(older.nextCursor).toBeNull();
+    expect([...older.transactions,...newest.transactions].map(t=>t.transactionId)).toEqual(entries.map(t=>t.transactionId));
+    expect((await getStatement(account)).transactions).toHaveLength(53);
+  });
+
+  it('draws read-only catalog scenarios, then purchases only the exact selected scenario confirmed by the user',async()=>{
+    const account=await createAccount();
+    await issueCreditCard(account,await tokenFor(account,{type:'CARD_ISSUE'}));
+    let picked=await getRandomCreditPurchase(account);
+    const another=await getRandomCreditPurchase(account,picked.catalogId);
+    expect(another.catalogId).not.toBe(picked.catalogId);
+    expect(another.story.length).toBeGreaterThan(10);
+    picked=another;
+    for(let attempt=0;picked.amountCents>20000 && attempt<100;attempt++){
+      picked=await getRandomCreditPurchase(account,picked.catalogId);
+    }
+    expect(picked.amountCents).toBeLessThanOrEqual(20000);
+    expect((await getCreditCard(account)).usedLimitCents).toBe(0);
+    const installments=Math.min(2,picked.maxInstallments);
+    const op:MovementOperation={type:'CARD_PURCHASE',amountCents:picked.amountCents,description:picked.merchant,installments,toAccountId:picked.catalogId};
+    const bought=await makeCardPurchase(account,picked.amountCents,picked.merchant,installments,await tokenFor(account,op),picked.catalogId);
+    expect(bought.catalogId).toBe(picked.catalogId);
+    expect(bought.itemName).toBe(picked.itemName);
+    expect((await getCreditCard(account)).usedLimitCents).toBe(picked.amountCents);
+    expect(await getBalance(account)).toBe(0);
+  });
 
   it('abre contas, movimenta e confere extrato e saldos', async () => {
     const me = await createAccount();

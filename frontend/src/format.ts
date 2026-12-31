@@ -12,6 +12,9 @@ export const typeLabel: Record<Transaction['type'], string> = {
   WITHDRAWAL: 'Saque',
   TRANSFER_OUT: 'Transferência enviada',
   TRANSFER_IN: 'Transferência recebida',
+  LOAN_DISBURSEMENT: 'Empréstimo contratado',
+  LOAN_REPAYMENT: 'Parcela de empréstimo',
+  CARD_PAYMENT: 'Pagamento de fatura',
 };
 
 /** Título do lançamento; transferências feitas por chave aparecem como Pix. */
@@ -21,7 +24,7 @@ export function transactionLabel(t: Transaction): string {
 }
 
 export function isCredit(t: Transaction): boolean {
-  return t.type === 'INITIAL_BALANCE' || t.type === 'DEPOSIT' || t.type === 'TRANSFER_IN';
+  return t.type === 'INITIAL_BALANCE' || t.type === 'DEPOSIT' || t.type === 'TRANSFER_IN' || t.type === 'LOAN_DISBURSEMENT';
 }
 
 const time = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });

@@ -8,10 +8,11 @@ import { Icon, type IconName } from '../components/Icon';
 import { TransactionList } from '../components/TransactionList';
 import { balanceHidden, saveBalanceHidden, savedProfile } from '../storage';
 
-export type HomeTarget = 'pix' | 'transfer' | 'receive' | 'statement';
+export type HomeTarget = 'pix' | 'transfer' | 'receive' | 'statement' | 'credit-card' | 'loan' | 'score';
 
 interface Props {
   accountId: string;
+  guestExpiresAt?: string;
   statement: Statement | null;
   error: ApiError | null;
   loading: boolean;
@@ -29,16 +30,16 @@ const actions: { target: HomeTarget; label: string; icon: IconName }[] = [
   { target: 'receive', label: 'Receber', icon: 'receive' },
 ];
 
-// Só vitrine: nenhum destes recursos existe no simulador.
-const upcoming: { title: string; icon: IconName }[] = [
-  { title: 'Cartão de crédito', icon: 'card' },
-  { title: 'Nimbo Reserva', icon: 'reserve' },
-  { title: 'Empréstimo', icon: 'loan' },
+const products: { title: string; subtitle: string; icon: IconName; target: HomeTarget }[] = [
+  { title: 'Cartão de crédito', subtitle: 'Limite, compras e faturas', icon: 'card', target: 'credit-card' },
+  { title: 'Empréstimo', subtitle: 'Simule e acompanhe suas parcelas', icon: 'loan', target: 'loan' },
+  { title: 'Nimbo Score', subtitle: 'Conheça seu perfil de crédito', icon: 'score', target: 'score' },
 ];
+const upcoming: { title: string; icon: IconName }[] = [{ title: 'Nimbo Reserva', icon: 'reserve' }];
 
 const RECENT = 4;
 
-export function Home({ accountId, statement, error, loading, updatedAt, onRefresh, onNavigate, onProfile }: Props) {
+export function Home({ accountId, guestExpiresAt, statement, error, loading, updatedAt, onRefresh, onNavigate, onProfile }: Props) {
   const [receipt, setReceipt] = useState<Transaction | null>(null);
   const [hidden, setHidden] = useState(balanceHidden);
 
@@ -58,7 +59,7 @@ export function Home({ accountId, statement, error, loading, updatedAt, onRefres
 
       <div className="greeting">
         <h1>{firstName ? `Olá, ${firstName}` : 'Olá'}</h1>
-        <span className="demo-pill">Conta de teste</span>
+        <span className="demo-pill">{guestExpiresAt ? `Temporária · até ${new Date(guestExpiresAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : 'Conta de teste'}</span>
       </div>
 
       <BalanceCard cents={statement?.balanceCents} hidden={hidden} onToggle={toggleHidden}
@@ -102,6 +103,16 @@ export function Home({ accountId, statement, error, loading, updatedAt, onRefres
         )}
       </section>
 
+      <section className="card menu-options" aria-labelledby="products-title">
+        <div className="section-head"><h2 id="products-title">Para você</h2></div>
+        {products.map(product => (
+          <button className="menu-option" key={product.target} onClick={() => onNavigate(product.target)}>
+            <span className="upcoming__icon"><Icon name={product.icon} /></span>
+            <span className="menu-option__text"><strong>{product.title}</strong><small>{product.subtitle}</small></span>
+            <Icon name="next" size={18} />
+          </button>
+        ))}
+      </section>
       <section className="card upcoming" aria-labelledby="upcoming-title">
         <div className="section-head">
           <h2 id="upcoming-title">Próximos recursos</h2>

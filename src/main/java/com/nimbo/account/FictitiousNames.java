@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
 
-/** Gera nomes de titulares claramente fictícios, com sobrenomes inspirados em nuvens. */
+/** Generates clearly fictitious holder names with cloud-inspired surnames. */
 public final class FictitiousNames {
 
     private static final List<String> FIRST = List.of(
@@ -21,7 +21,7 @@ public final class FictitiousNames {
         return FIRST.get(random.nextInt(FIRST.size())) + " " + LAST.get(random.nextInt(LAST.size()));
     }
 
-    /** "Tomás Cúmulo" vira "tomas.cumulo", para montar e-mails de teste. */
+    /** Converts "Tomás Cúmulo" to "tomas.cumulo" when building test email addresses. */
     public static String slug(String name) {
         String plain = Normalizer.normalize(name, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
         return plain.toLowerCase(Locale.ROOT).trim().replaceAll("[^a-z0-9]+", ".");

@@ -11,20 +11,20 @@ import org.springframework.stereotype.Component;
 import com.nimbo.auth.LoginException.Code;
 
 /**
- * Limite simples de tentativas, só em memória e com tamanho máximo.
+ * Bounded in-memory attempt limiter.
  *
- * <p>Login: até {@code max-failed-logins} erros por e-mail (exista ou não a conta, para não revelar
- * quem tem cadastro) e {@code max-failed-logins-per-client} por endereço de origem, numa janela de
- * {@code login-lock-duration}. Cadastro: até {@code max-registrations-per-client} por janela.
+ * <p>Login: at most {@code max-failed-logins} failures per email, whether registered or not, and {@code
+ * max-failed-logins-per-client} per source address within {@code login-lock-duration}. Registration: at most
+ * {@code max-registrations-per-client} per window.
  *
- * <p>Limitações assumidas: zera ao reiniciar o servidor, não é compartilhado entre instâncias e,
- * atrás do proxy do Vite, todo navegador chega como 127.0.0.1 (o limite por cliente vira global).
- * Serve para a demonstração local, não como proteção de produção.
+ * <p>Known limitations: counters reset on server restart, are not shared across instances, and behind Vite
+ * every browser appears as 127.0.0.1, making the per-client limit global. Intended for the local demonstration,
+ * not production protection.
  */
 @Component
 public class LoginThrottle {
 
-    // Chaves maiores que isso são cortadas: um e-mail gigante não ocupa memória à toa.
+    // Truncate oversized keys so a very long email cannot waste memory.
     private static final int MAX_KEY_LENGTH = 120;
 
     private final Clock clock;
@@ -35,7 +35,7 @@ public class LoginThrottle {
         this.clock = clock;
         this.properties = properties;
         int cap = properties.maxTrackedKeys();
-        // Ordem de acesso: ao passar do limite, sai a chave usada há mais tempo.
+        // Access order: evict the least recently used key when capacity is exceeded.
         this.windows = new LinkedHashMap<>(256, 0.75f, true) {
             @Override
             protected boolean removeEldestEntry(Map.Entry<String, Window> eldest) {
@@ -54,10 +54,10 @@ public class LoginThrottle {
     }
 
     /**
-     * Reserva uma tentativa de login antes de conferir a senha: confere o limite e já conta a
-     * tentativa como erro, numa única operação. Assim, várias tentativas em paralelo não passam
-     * do limite enquanto o BCrypt ainda está rodando. Login certo devolve a reserva em
-     * {@link #loginSucceeded}; erro não precisa de mais nada.
+     * Reserves a login attempt before password verification, checking the limit and counting a failure
+     * atomically. Concurrent attempts therefore cannot exceed the limit while BCrypt is running. A successful
+     * login releases the reservation via {@link #loginSucceeded}; a failed attempt requires no additional
+     * bookkeeping.
      */
     public synchronized void beginLogin(String email, String client) {
         long wait = Math.max(
@@ -71,7 +71,7 @@ public class LoginThrottle {
         hit(clientKey(client), properties.loginLockDuration());
     }
 
-    /** Login certo zera o contador do e-mail e devolve a tentativa reservada do cliente. */
+    /** Successful login resets the email counter and releases the client's reserved attempt. */
     public synchronized void loginSucceeded(String email, String client) {
         windows.remove(emailKey(email));
         Window window = windows.get(clientKey(client));
@@ -80,7 +80,7 @@ public class LoginThrottle {
         }
     }
 
-    /** Conta um cadastro do cliente, recusando quando passa do limite da janela. */
+    /** Counts a client's registration, rejecting attempts that exceed its rate-limit window. */
     public synchronized void registrationAttempt(String client) {
         String key = "register:" + cut(client);
         long wait = secondsBlocked(key, properties.maxRegistrationsPerClient(), properties.registrationWindow());
@@ -109,7 +109,7 @@ public class LoginThrottle {
         window.count++;
     }
 
-    /** A janela vale a partir da primeira tentativa; depois do prazo, começa do zero. */
+    /** The window begins with the first attempt; counters reset after it expires. */
     private Window current(String key, Duration length) {
         Window window = windows.get(key);
         if (window != null && !clock.instant().isBefore(window.start.plus(length))) {
@@ -132,7 +132,7 @@ public class LoginThrottle {
         return text.length() > MAX_KEY_LENGTH ? text.substring(0, MAX_KEY_LENGTH) : text;
     }
 
-    /** Quantas chaves estão sendo acompanhadas (para os testes do limite de memória). */
+    /** Number of tracked keys, used by memory-limit tests. */
     synchronized int trackedKeys() {
         return windows.size();
     }

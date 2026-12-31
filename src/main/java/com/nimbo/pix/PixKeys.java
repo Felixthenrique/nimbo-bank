@@ -7,18 +7,18 @@ import java.util.regex.Pattern;
 import com.nimbo.pix.PixException.Code;
 
 /**
- * Identifica o tipo de uma chave Pix e a converte para a forma canônica usada no cadastro.
+ * Identifies the Pix key type and converts the value to the canonical registration form.
  *
- * <p>A validação é só de formato: o simulador não confere titularidade nem consulta serviços externos.
- * Formas canônicas: e-mail em minúsculas, CPF com 11 dígitos, celular como {@code +55DDD9XXXXXXXX}
- * e chave aleatória como UUID em minúsculas. As regras são as mesmas do frontend ({@code pix.ts}).
+ * <p>Validation checks format only; the simulator does not verify ownership or consult external services.
+ * Canonical forms: lowercase email, 11-digit CPF, mobile phone as {@code +55DDD9XXXXXXXX}, and random keys as
+ * lowercase UUIDs. Matches the frontend rules in {@code pix.ts}.
  */
 public final class PixKeys {
 
-    // Limite de tamanho de e-mail usado pelo Pix.
+    // Email length limit used by Pix.
     static final int MAX_EMAIL_LENGTH = 77;
 
-    // Para evitar dados reais, só aceitamos domínios reservados para testes (RFC 2606 e RFC 6761).
+    // Accept only domains reserved for testing (RFC 2606 and RFC 6761) to avoid real personal data.
     private static final List<String> TEST_DOMAIN_SUFFIXES = List.of(".test", ".example", ".invalid", ".localhost");
     private static final List<String> TEST_DOMAINS = List.of("example.com", "example.net", "example.org");
 
@@ -29,19 +29,19 @@ public final class PixKeys {
     private static final Pattern CPF_FORMATTED = Pattern.compile("^\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}$");
     private static final Pattern CPF_DIGITS = Pattern.compile("^\\d{11}$");
     private static final Pattern NUMERIC = Pattern.compile("^[\\d\\s().+-]+$");
-    // DDD com dois dígitos de 1 a 9, seguido de celular com nove dígitos começando por 9.
+    // Two-digit area code from digits 1–9, followed by a nine-digit mobile number starting with 9.
     private static final Pattern MOBILE = Pattern.compile("^[1-9]{2}9\\d{8}$");
 
     private PixKeys() {
     }
 
-    /** Chave já validada, na forma canônica. */
+    /** Validated key in canonical form. */
     public record ParsedKey(PixKeyType type, String value) {
     }
 
     /**
-     * Tipos possíveis para o texto digitado. Retorna vazio se nada for reconhecido e dois tipos
-     * quando 11 dígitos sem formatação valem tanto como CPF quanto como celular.
+     * Possible types for the input text. Returns empty when none match, and two types when 11 unformatted
+     * digits may represent either a CPF or a mobile number.
      */
     public static List<PixKeyType> detect(String raw) {
         String text = raw == null ? "" : raw.strip();
@@ -80,7 +80,7 @@ public final class PixKeys {
         return List.of();
     }
 
-    /** Valida e normaliza. Sem tipo informado, usa a detecção e recusa entradas ambíguas. */
+    /** Validates and normalizes a key. If no type is supplied, detects it and rejects ambiguous inputs. */
     public static ParsedKey parse(String raw, PixKeyType type) {
         if (raw == null || raw.isBlank()) {
             throw new PixException(Code.INVALID_PIX_KEY, "Pix key is required.");
@@ -168,7 +168,7 @@ public final class PixKeys {
                 && checkDigit(digits, 10) == digits.charAt(10) - '0';
     }
 
-    // Dígito verificador do CPF: soma ponderada dos primeiros n dígitos, módulo 11.
+    // CPF check digit: weighted sum of the first n digits, modulo 11.
     private static int checkDigit(String digits, int length) {
         int sum = 0;
         for (int i = 0; i < length; i++) {

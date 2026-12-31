@@ -19,10 +19,9 @@ interface PixKeyRepository extends JpaRepository<StoredPixKey, UUID> {
     long countByAccountId(UUID accountId);
 
     /**
-     * Grava a chave se o valor estiver livre e devolve 1; se outro cadastro já usa o valor, devolve 0.
-     * Com {@code ON CONFLICT DO NOTHING} o conflito não vira erro de SQL, então a transação continua
-     * válida (não fica marcada para rollback). Se houver um cadastro concorrente ainda não confirmado,
-     * o PostgreSQL espera o commit dele antes de decidir.
+     * Inserts the key and returns 1 if its value is available, or 0 if already registered. {@code ON CONFLICT
+     * DO NOTHING} prevents a SQL error from invalidating the transaction or marking it for rollback. If a
+     * concurrent registration is awaiting commit, PostgreSQL waits before deciding.
      */
     @Modifying
     @Query(value = """

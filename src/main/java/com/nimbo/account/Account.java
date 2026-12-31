@@ -15,17 +15,16 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
 
 /**
- * Representa uma conta bancária e as regras de saldo: valores positivos, saldo nunca negativo e
- * nunca acima de {@link Integer#MAX_VALUE} centavos. Se uma operação for recusada, nada muda.
+ * Represents a bank account and enforces its balance invariants: movements must be positive, the balance cannot
+ * be negative or exceed {@link Integer#MAX_VALUE} cents, and rejected operations leave it unchanged.
  *
- * <p>A mesma classe é a linha da tabela {@code accounts}. No banco, quem garante a exclusão mútua é
- * o {@link AccountService}: ele trava a linha ({@code SELECT ... FOR UPDATE}) antes de chamar estes
- * métodos e grava os lançamentos que eles devolvem. O {@code synchronized} continua valendo para o
- * uso em memória (testes de unidade), sem custo no fluxo persistido.
+ * <p>This class also maps to the {@code accounts} table. {@link AccountService} ensures mutual exclusion in
+ * PostgreSQL by locking the row ({@code SELECT ... FOR UPDATE}) before calling these methods and saving the
+ * resulting ledger entries. The {@code synchronized} methods retain thread safety for in-memory use in unit
+ * tests without affecting the persisted flow.
  *
- * <p>{@code history} guarda só os lançamentos feitos por este objeto. Numa conta nova, em memória, é
- * o extrato completo; numa conta carregada do banco, o extrato verdadeiro é a tabela
- * {@code ledger_entries}, lida pelo serviço.
+ * <p>{@code history} contains only entries created by this instance. For a new in-memory account it is the full
+ * statement; for a persisted account the service reads the authoritative statement from {@code ledger_entries}.
  */
 @Entity
 @Table(name = "accounts")
@@ -35,23 +34,23 @@ class Account {
     @Column(name = "account_id")
     private UUID accountId;
 
-    // Nome fictício exibido para quem envia ou recebe uma transferência.
+    // Fictitious account holder name displayed to transfer senders and recipients.
     @Column(name = "holder_name", nullable = false)
     private String holderName;
 
-    // Guardamos o saldo em centavos para evitar erros de arredondamento.
+    // Store balances in cents to avoid rounding errors.
     @Column(name = "balance_cents", nullable = false)
     private int balanceCents;
 
     @Transient
     private final List<Transaction> history = new ArrayList<>();
 
-    /** Lado de saída e lado de entrada de uma mesma transferência. */
+    /** The debit and credit sides of a single transfer. */
     record Transfer(Transaction debit, Transaction credit) {
     }
 
     protected Account() {
-        // Exigido pelo JPA.
+        // Required by JPA.
     }
 
     public Account(int initialCents) {
@@ -82,7 +81,7 @@ class Account {
         return balanceCents;
     }
 
-    /** Lançamento de abertura, chamado apenas enquanto a conta nova ainda está na transação de cadastro. */
+    /** Opening entry, created only while the new account is still in the registration transaction. */
     synchronized Transaction creditInitialBalance(int amountCents) {
         requirePositive(amountCents);
         if (balanceCents != 0 || !history.isEmpty()) {
@@ -104,7 +103,7 @@ class Account {
         return apply(TransactionType.WITHDRAWAL, amountCents, null, TransferNote.NONE, UUID.randomUUID(), now());
     }
 
-    /** Crédito e cobrança do módulo financeiro; nunca expostos diretamente pela API da conta. */
+    /** Credit disbursement and repayment operations, never exposed directly through the account API. */
     synchronized Transaction creditMovement(TransactionType type, int cents, String description) {
         requirePositive(cents);
         if (type == TransactionType.LOAN_DISBURSEMENT) {
@@ -117,17 +116,17 @@ class Account {
         return apply(type, cents, null, new TransferNote(null, null, description), UUID.randomUUID(), now());
     }
 
-    /** Transfere o valor entre as contas. O débito e o crédito precisam ocorrer juntos. */
+    /** Transfers an amount between accounts. The debit and credit must occur together. */
     public Transaction transferTo(Account destination, int amountCents) {
         return transferTo(destination, amountCents, TransferNote.NONE);
     }
 
-    /** Igual à transferência simples, registrando a chave Pix e a descrição nos dois extratos. */
+    /** Like a regular transfer, but records the Pix key and description on both statements. */
     public Transaction transferTo(Account destination, int amountCents, TransferNote note) {
         return transfer(destination, amountCents, note).debit();
     }
 
-    /** Executa a transferência e devolve os dois lançamentos, para o serviço gravar ambos. */
+    /** Executes the transfer and returns both entries so the service can persist them. */
     Transfer transfer(Account destination, int amountCents, TransferNote note) {
         if (destination == null) {
             throw new IllegalArgumentException("Destination account is required.");
@@ -141,17 +140,17 @@ class Account {
         }
         requirePositive(amountCents);
 
-        // Adquirimos os locks na mesma ordem para evitar deadlocks entre transferências.
+        // Acquire locks in the same order to prevent deadlocks between transfers.
         Account first = accountId.compareTo(destination.accountId) < 0 ? this : destination;
         Account second = first == this ? destination : this;
 
         synchronized (first) {
             synchronized (second) {
-                // Valida o saldo da origem e o limite do destino antes de transferir.
+                // Validate the source balance and the destination balance limit before proceeding.
                 this.ensureCanDebit(amountCents);
                 destination.ensureCanCredit(amountCents);
 
-                // Após validar as duas contas, registra o débito e o crédito.
+                // After both accounts are validated, record the debit and credit.
                 UUID transactionId = UUID.randomUUID();
                 Instant now = now();
                 Transaction debit = this.apply(TransactionType.TRANSFER_OUT, amountCents,
@@ -163,12 +162,12 @@ class Account {
         }
     }
 
-    // Consulta o saldo e os lançamentos juntos para manter o extrato consistente.
+    // Read the balance and entries together to keep the statement consistent.
     public synchronized Statement statement() {
         return new Statement(accountId, holderName, balanceCents, List.copyOf(history));
     }
 
-    // Estes métodos devem ser chamados dentro de um bloco synchronized.
+    // These methods must be called while holding the synchronized lock.
 
     private static void requirePositive(int amountCents) {
         if (amountCents <= 0) {
@@ -184,15 +183,15 @@ class Account {
     }
 
     private void ensureCanCredit(int amountCents) {
-        // Verifica o limite antes de somar, evitando overflow.
+        // Check the limit before adding to avoid integer overflow.
         if (amountCents > Integer.MAX_VALUE - balanceCents) {
             throw new OperationRejectedException(Reason.BALANCE_LIMIT_EXCEEDED,
                     "Operation would exceed the maximum balance of " + Integer.MAX_VALUE + " cents.");
         }
     }
 
-    // O PostgreSQL guarda microssegundos; arredondamos aqui para a resposta da operação e o extrato
-    // lido depois mostrarem exatamente o mesmo horário.
+    // PostgreSQL stores timestamps with microsecond precision; round here so the operation response and
+    // subsequent statement return exactly the same timestamp.
     private static Instant now() {
         return Instant.now().truncatedTo(ChronoUnit.MICROS);
     }
@@ -202,7 +201,7 @@ class Account {
         boolean credit = type == TransactionType.INITIAL_BALANCE || type == TransactionType.DEPOSIT
                 || type == TransactionType.TRANSFER_IN || type == TransactionType.LOAN_DISBURSEMENT;
         balanceCents = credit ? balanceCents + amountCents : balanceCents - amountCents;
-        // No Pix, a outra parte é identificada pelo nome e pela chave; o ID da conta continua interno.
+        // For Pix, identify the counterparty by holder name and key; its account ID remains internal.
         boolean showAccountId = counterparty != null && note.pixKey() == null;
         Transaction entry = new Transaction(transactionId, type, amountCents, balanceCents,
                 showAccountId ? counterparty.accountId : null, timestamp,

@@ -8,7 +8,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** Linha de {@code user_logins}: e-mail fictício, hash da senha e a conta de que o login é dono. */
+/** Maps a {@code user_logins} row: fictitious email, password hash, and the account owned by the sign-in. */
 @Entity
 @Table(name = "user_logins")
 public class UserLogin {
@@ -30,7 +30,7 @@ public class UserLogin {
     private Instant createdAt;
 
     protected UserLogin() {
-        // Exigido pelo JPA.
+        // Required by JPA.
     }
 
     UserLogin(UUID accountId, String email, String passwordHash, Instant createdAt) {
@@ -59,7 +59,7 @@ public class UserLogin {
 
     @Override
     public String toString() {
-        // O hash fica fora de logs e mensagens.
+        // Keep the hash out of logs and messages.
         return "UserLogin[userId=" + userId + ", accountId=" + accountId + "]";
     }
 }

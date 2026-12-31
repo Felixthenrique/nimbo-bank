@@ -18,18 +18,18 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jayway.jsonpath.JsonPath;
 
 /**
- * Ajuda os testes antigos a passar pela confirmação de verdade: cadastra o PIN de teste da conta
- * (uma vez) e pede um token pela API, para cada saída, exatamente como o app faz.
+ * Lets older tests use the real confirmation flow: register the account's test PIN once and request a token
+ * through the API for every outgoing movement, exactly as the app does.
  */
 public final class TestAuth {
 
-    // PIN fictício usado só nos testes automatizados.
+    // Fictitious PIN used only by automated tests.
     public static final String PIN = "246810";
 
     private TestAuth() {
     }
 
-    /** Cadastra o PIN de teste se a conta ainda não tiver um. */
+    /** Registers the test PIN if the account does not already have one. */
     public static void ensurePin(MockMvc mvc, UUID accountId) throws Exception {
         String status = mvc.perform(get("/accounts/{id}/security", accountId)).andReturn().getResponse()
                 .getContentAsString();
@@ -40,12 +40,13 @@ public final class TestAuth {
     }
 
     /**
-     * Pede a autorização para a operação (JSON do objeto {@code operation}). Se a própria operação for
-     * inválida, devolve null: o teste então envia sem token e confere o erro de validação da rota.
+     * Requests authorization for the operation (JSON representation of the {@code operation} object). Returns
+     * null when the operation is invalid so the test can submit without a token and check route-level
+     * validation.
      */
     public static String token(MockMvc mvc, UUID accountId, String operationJson) throws Exception {
         MockHttpServletResponse response = authorize(mvc, accountId, operationJson);
-        if (response.getStatus() == 409) { // PIN_NOT_CONFIGURED: cadastra e tenta mais uma vez
+        if (response.getStatus() == 409) { // PIN_NOT_CONFIGURED: register the PIN and retry once.
             ensurePin(mvc, accountId);
             response = authorize(mvc, accountId, operationJson);
         }
@@ -64,8 +65,8 @@ public final class TestAuth {
     private static final Pattern PIX = Pattern.compile("^/accounts/([^/]+)/pix/transfers$");
 
     /**
-     * POST como o app faz: se a rota tira dinheiro da conta (saque, transferência, Pix), primeiro
-     * pede a autorização para o mesmo conteúdo e envia o token. Outras rotas seguem direto.
+     * POST as the app does: if the route debits the account (withdrawal, transfer, or Pix), first request
+     * authorization bound to the same contents and include the token. Send other routes directly.
      */
     public static ResultActions postAuthorized(MockMvc mvc, String path, String json) throws Exception {
         return postWithToken(mvc, path, json, tokenFor(mvc, path, json));
@@ -76,7 +77,7 @@ public final class TestAuth {
         try {
             body = JSON.readTree(json);
         } catch (Exception malformed) {
-            return null; // corpo inválido: a rota responde MALFORMED_REQUEST antes da autorização
+            return null; // Invalid body: the route returns MALFORMED_REQUEST before checking authorization.
         }
         if (body == null || !body.isObject()) {
             return null;

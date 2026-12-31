@@ -2,7 +2,7 @@ import { MAX_CENTS, formatBRL } from './money';
 import type { PixKeyType } from './pix';
 import { rememberPendingPix, forgetPendingPix, pendingPixRecord } from './pendingPix';
 
-export type TransactionType = 'INITIAL_BALANCE' | 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER_OUT' | 'TRANSFER_IN';
+export type TransactionType = 'INITIAL_BALANCE' | 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER_OUT' | 'TRANSFER_IN' | 'LOAN_DISBURSEMENT' | 'LOAN_REPAYMENT' | 'CARD_PAYMENT';
 
 export interface Transaction {
   transactionId: string;
@@ -23,6 +23,19 @@ export interface Statement {
   holderName?: string;
   balanceCents: number;
   transactions: Transaction[];
+}
+
+export interface StatementPage extends Statement {
+  nextCursor: string | null;
+}
+
+export interface StatementPageOptions {
+  limit?: number;
+  before?: string;
+  from?: string;
+  until?: string;
+  q?: string;
+  signal?: AbortSignal;
 }
 
 export interface PixKey {
@@ -53,6 +66,7 @@ export interface SessionUser {
   accountId: string;
   email: string;
   holderName: string;
+  guestExpiresAt?: string;
 }
 
 export interface Registration {
@@ -115,7 +129,12 @@ export class ApiError extends Error {
 export type MovementOperation =
   | { type: 'PIX'; key: string; keyType?: PixKeyType; keyId: string; amountCents: number; description?: string }
   | { type: 'TRANSFER'; toAccountId: string; amountCents: number }
-  | { type: 'WITHDRAWAL'; amountCents: number };
+  | { type: 'WITHDRAWAL'; amountCents: number }
+  | { type: 'CARD_ISSUE' | 'CARD_DETAILS' | 'CARD_LOCK' | 'CARD_UNLOCK' }
+  | { type: 'CARD_PURCHASE'; amountCents: number; description: string; installments: number; toAccountId?: string }
+  | { type: 'CARD_PAYMENT'; amountCents: number; description: string }
+  | { type: 'LOAN_CONTRACT'; amountCents: number; toAccountId: string }
+  | { type: 'LOAN_REPAYMENT'; amountCents: number; toAccountId: string; installments: number };
 
 export interface DeviceCredential {
   credentialId: string;
@@ -220,13 +239,16 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
   }
   let res: Response;
   try {
+    const timeout = AbortSignal.timeout(TIMEOUT_MS);
+    // Keep the deadline and the caller's cancellation (for example, an obsolete statement filter).
+    const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
     res = await fetch(BASE + path, {
       ...init,
       headers: Object.keys(headers).length ? headers : undefined,
       // Cookie de sessão só para a mesma origem (o proxy do Vite); respostas privadas sem cache.
       credentials: 'same-origin',
       cache: 'no-store',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal,
     });
   } catch {
     // A chave da movimentação fica guardada para consultar o mesmo resultado após falha.
@@ -273,6 +295,8 @@ function describeError(status: number, code: string, body: unknown, mutation: bo
 
   switch (code) {
     // Login e sessão. As mensagens não dizem se o e-mail tem cadastro.
+    case 'GUEST_SESSION_EXPIRED':
+      return new ApiError('unauthenticated', 'Seu acesso temporário terminou. Experimente novamente ou crie uma conta de teste.', false, detail);
     case 'AUTHENTICATION_REQUIRED':
       return new ApiError('unauthenticated', 'Sua sessão terminou. Entre de novo para continuar.', false, detail);
     case 'ACCESS_DENIED':
@@ -289,6 +313,12 @@ function describeError(status: number, code: string, body: unknown, mutation: bo
       const seconds = numberProp(body, 'retryAfterSeconds');
       return new ApiError('throttled', `Muitas contas de teste criadas a partir deste computador. Aguarde${waitText(seconds) || ' um pouco'}.`, false, detail, { retryAfterSeconds: seconds });
     }
+    case 'DEMO_CAPACITY_REACHED':
+      return new ApiError('throttled', 'A demonstração pública atingiu sua capacidade de novas contas. Tente novamente mais tarde.', false, detail);
+    case 'DEMO_RECIPIENT_LIMIT_REACHED':
+      return new ApiError('throttled', 'Limite de destinatários de teste atingido. Use um destinatário já cadastrado ou tente mais tarde.', false, detail);
+    case 'EXISTING_SESSION':
+      return new ApiError('invalid', 'Saia da conta atual antes de iniciar um acesso temporário.', false, detail);
     case 'REGISTRATION_REJECTED':
       return new ApiError('email_taken', 'Não foi possível criar a conta com esse e-mail. Escolha outro endereço interno @nimbo.com.', false, detail);
     case 'INVALID_EMAIL':
@@ -305,6 +335,8 @@ function describeError(status: number, code: string, body: unknown, mutation: bo
       return new ApiError('invalid', 'O identificador já pertence a outra operação. Confira o extrato.', true, detail);
     case 'INSUFFICIENT_FUNDS':
       return new ApiError('insufficient_funds', 'Saldo insuficiente para esta operação.', false, detail);
+    case 'TEMPORARY_DEMO_ISOLATION':
+      return new ApiError('invalid', 'O acesso temporário só movimenta valores entre seus próprios destinatários de exemplo. Use a opção de gerar destinatário.', false, detail);
     case 'SELF_TRANSFER':
       return new ApiError('self_transfer', 'Não é possível transferir para a própria conta.', false, detail);
     case 'BALANCE_LIMIT_EXCEEDED':
@@ -342,8 +374,18 @@ function describeError(status: number, code: string, body: unknown, mutation: bo
       );
     case 'PIX_KEY_ALREADY_REGISTERED':
       return new ApiError('pix_key_taken', 'Essa chave já está cadastrada no simulador.', false, detail);
+    case 'TEMPORARY_DEMO_RANDOM_KEY_ONLY':
+      return new ApiError('invalid', 'No acesso temporário, gere uma chave aleatória para testar o Pix.', false, detail);
     case 'PIX_KEY_LIMIT_REACHED':
       return new ApiError('pix_key_limit', 'Cada conta pode ter no máximo 5 chaves Pix.', false, detail);
+    case 'CREDIT_INVALID_REQUEST':
+      return new ApiError('invalid', 'Confira os dados e os valores informados.', false, detail);
+    case 'CREDIT_NOT_FOUND':
+      return new ApiError('not_found', 'Cartão, fatura ou empréstimo não encontrado.', false, detail);
+    case 'CREDIT_CONFLICT':
+      return new ApiError('invalid', 'A condição mudou ou esta operação já foi concluída. Atualize os dados antes de continuar.', false, detail);
+    case 'CREDIT_DECLINED':
+      return new ApiError('limit', 'Não foi possível liberar a operação com as condições atuais. Confira seu limite, saldo e compromissos.', false, detail);
     case 'INVALID_DESCRIPTION':
       return new ApiError('invalid', 'A descrição precisa ter até 140 caracteres, sem quebras de linha.', false, detail);
     case 'PIN_INCORRECT': {
@@ -386,6 +428,9 @@ function describeError(status: number, code: string, body: unknown, mutation: bo
     case 'WEBAUTHN_NOT_REGISTERED':
     case 'WEBAUTHN_DISABLED':
       return new ApiError('device_unavailable', 'A biometria do aparelho não está disponível para esta conta. Use o PIN.', false, detail);
+  }
+  if (status === 429) {
+    return new ApiError('throttled', 'Muitas solicitações. Aguarde um pouco e tente novamente.', false, detail);
   }
   if (status === 404) {
     return new ApiError('not_found', 'Conta não encontrada.', false, detail);
@@ -512,29 +557,59 @@ function post<T>(path: string, body?: unknown, token?: string): Promise<T> {
 // dados e o UUID ficam no navegador (nenhum PIN, token, destinatário ou valor em texto).
 const pendingMovements = new Map<string, string>();
 
-async function movementPost(path: string, body: unknown, token?: string, pixAccountId?: string): Promise<Transaction> {
+// Store only the opaque fingerprint of one outstanding credit mutation. No payload, PIN,
+// card details, or authorization token is persisted. A different operation must wait until
+// the user checks the previous result rather than risking a duplicate contract or purchase.
+const creditPendingKey = (accountId: string) => 'nimbo.pendingCredit.' + accountId;
+export function hasPendingCredit(accountId: string): boolean {
+  try { return typeof window !== 'undefined' && localStorage.getItem(creditPendingKey(accountId)) !== null; }
+  catch { return false; }
+}
+export function acknowledgeCreditPending(accountId: string) {
+  // Keep the original movement fingerprint and idempotency UUID for exact retries.
+  if (typeof window !== 'undefined') localStorage.removeItem(creditPendingKey(accountId));
+}
+function creditMutationAccount(path: string): string | null {
+  const match = /^\/accounts\/([^/]+)\/credit\/(.+)$/.exec(path);
+  return match && match[2] !== 'loans/quote' ? match[1] : null;
+}
+
+
+async function movementPost<T = Transaction>(path: string, body: unknown, token?: string, pixAccountId?: string): Promise<T> {
   const serialized = JSON.stringify(body);
   let storageKey: string;
   let key: string;
+  const creditAccount = creditMutationAccount(path);
   try {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path + '\n' + serialized));
     storageKey = 'nimbo.pendingMovement.' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    if (creditAccount && typeof window !== 'undefined') {
+      const existing = localStorage.getItem(creditPendingKey(creditAccount));
+      if (existing && existing !== storageKey) {
+        throw new ApiError('invalid', 'Existe uma operação de crédito com resultado pendente. Confira suas faturas ou empréstimos antes de iniciar outra.', true);
+      }
+    }
     key = (typeof window !== 'undefined' ? localStorage.getItem(storageKey) : null)
       ?? pendingMovements.get(storageKey) ?? crypto.randomUUID();
     if (typeof window !== 'undefined') localStorage.setItem(storageKey, key);
     pendingMovements.set(storageKey, key);
     if (pixAccountId) rememberPendingPix(pixAccountId, key, storageKey);
-  } catch {
+    if (creditAccount && typeof window !== 'undefined') localStorage.setItem(creditPendingKey(creditAccount), storageKey);
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
     // Sem persistência, não arriscamos perder a identificação ao recarregar a página.
     throw new ApiError('server', 'Não foi possível guardar a identificação da operação. Nada foi enviado.');
   }
   function settle() {
     clearMovement(storageKey, key);
     if (pixAccountId) forgetPendingPix(pixAccountId, key);
+    if (creditAccount && typeof window !== 'undefined' && localStorage.getItem(creditPendingKey(creditAccount)) === storageKey) {
+      localStorage.removeItem(creditPendingKey(creditAccount));
+    }
   }
 
   try {
-    const result = await request<Transaction>(path, { method: 'POST', body: serialized }, token, false, key);
+    const result = await request<T>(path, { method: 'POST', body: serialized }, token, false, key);
     // Se a limpeza falhar, o servidor ainda reconhecerá a chave antiga na próxima tentativa.
     try { settle(); } catch { /* preserva o comprovante já recebido */ }
     return result;
@@ -597,6 +672,13 @@ export async function register(data: Registration): Promise<SessionUser> {
   return user;
 }
 
+/** A conta temporária é criada no servidor, sem senha ou credencial reutilizável. */
+export async function startGuestSession(): Promise<SessionUser> {
+  const user = await post<SessionUser>('/auth/guest', {});
+  forgetCsrf();
+  return user;
+}
+
 /** Encerra a sessão no servidor (invalida e apaga o cookie). */
 export async function logout(): Promise<void> {
   try {
@@ -612,6 +694,16 @@ export function getBalance(accountId: string): Promise<number> {
 
 export function getStatement(accountId: string): Promise<Statement> {
   return request<Statement>(`/accounts/${accountId}/statement`);
+}
+
+/** The cursor is an existing transaction UUID, not an offset into the ledger. */
+export function getStatementPage(accountId: string, options: StatementPageOptions = {}): Promise<StatementPage> {
+  const params = new URLSearchParams({ limit: String(options.limit ?? 50) });
+  for (const key of ['before', 'from', 'until', 'q'] as const) {
+    const value = options[key];
+    if (value) params.set(key, value);
+  }
+  return request<StatementPage>(`/accounts/${accountId}/statement/page?${params}`, { signal: options.signal });
 }
 
 export function deposit(accountId: string, amountCents: number): Promise<Transaction> {
@@ -639,3 +731,146 @@ export async function transfer(
     throw e;
   }
 }
+
+
+// Credit simulation: the API owns pricing, eligibility, invoice arithmetic and authorization.
+export interface CreditProfile {
+  score: number;
+  riskTier: 'LOW' | 'MEDIUM' | 'HIGH';
+  simulatedIncomeCents: number;
+  referenceBalanceCents: number;
+  starterLimitCents: number;
+  outstandingDebtCents: number;
+  monthlyCommitmentCents: number;
+  monthlyCapacityCents: number;
+  installmentBudgetCents: number;
+  loanRateBps: number;
+  maximumLoan12MonthsCents: number;
+  overdue: boolean;
+  paidOnTime: number;
+  paidLate: number;
+}
+export interface CreditCard {
+  issued: boolean;
+  holderName: string;
+  totalLimitCents: number | null;
+  availableLimitCents: number | null;
+  usedLimitCents: number | null;
+  maskedNumber: string | null;
+  blocked: boolean;
+  locked: boolean;
+  closingDate: string;
+  dueDate: string;
+  currentInvoiceCents: number | null;
+}
+export interface CardAccessStatus {
+  expiresAt: string | null;
+  remainingSeconds: number;
+}
+export interface CardDetails {
+  holderName: string;
+  cardNumber: string;
+  cvv: string;
+  expiration: string;
+  simulated: boolean;
+  accessExpiresAt: string | null;
+  accessRemainingSeconds: number;
+}
+export interface CreditCatalogItem {
+  catalogId: string;
+  itemName: string;
+  merchant: string;
+  category: string;
+  story: string;
+  amountCents: number;
+  maxInstallments: number;
+}
+export interface CardPurchase {
+  purchaseId: string;
+  merchant: string;
+  amountCents: number;
+  installments: number;
+  purchasedAt: string;
+  catalogId?: string | null;
+  itemName?: string | null;
+}
+export interface InvoicePurchase extends CardPurchase {
+  installmentNumber: number;
+}
+export interface CreditInvoice {
+  month: string;
+  closingDate: string;
+  dueDate: string;
+  totalCents: number;
+  paidCents: number;
+  remainingCents: number;
+  status: 'OPEN' | 'CLOSED' | 'PAID' | 'OVERDUE';
+  purchases: InvoicePurchase[];
+}
+export interface LoanQuote {
+  quoteId: string;
+  principalCents: number;
+  months: number;
+  rateBps: number;
+  installmentCents: number;
+  totalCents: number;
+  totalInterestCents: number;
+  expiresAt: string;
+  simulated: boolean;
+}
+export interface LoanInstallment {
+  number: number;
+  dueDate: string;
+  amountCents: number;
+  status: 'PENDING' | 'OVERDUE' | 'PAID';
+  paidOn: string | null;
+}
+export interface CreditLoan {
+  loanId: string;
+  quoteId: string;
+  principalCents: number;
+  months: number;
+  rateBps: number;
+  installmentCents: number;
+  totalCents: number;
+  remainingCents: number;
+  status: 'ACTIVE' | 'OVERDUE' | 'PAID';
+  contractedAt: string;
+  installments: LoanInstallment[];
+}
+export interface InvoicePayment {
+  month: string;
+  amountCents: number;
+  transaction: Transaction;
+}
+export interface LoanPayment {
+  loanId: string;
+  installment: number;
+  amountCents: number;
+  transaction: Transaction;
+}
+const creditPath = (accountId: string) => '/accounts/' + accountId + '/credit';
+export const getCreditProfile = (accountId: string) => request<CreditProfile>(creditPath(accountId));
+export const getCreditCard = (accountId: string) => request<CreditCard>(creditPath(accountId) + '/card');
+export const getCardAccess = (accountId: string) => request<CardAccessStatus>(creditPath(accountId) + '/card/access');
+export const listCreditInvoices = (accountId: string) => request<CreditInvoice[]>(creditPath(accountId) + '/card/invoices');
+export const listCreditLoans = (accountId: string) => request<CreditLoan[]>(creditPath(accountId) + '/loans');
+export const issueCreditCard = (accountId: string, token: string) =>
+  movementPost<CreditCard>(creditPath(accountId) + '/card', {}, token);
+// Revealed card details must never be persisted or returned through the movement retry store.
+export const revealCardDetails = (accountId: string, token?: string) =>
+  post<CardDetails>(creditPath(accountId) + '/card/details', {}, token);
+export const setCreditCardLock = (accountId: string, locked: boolean, token: string) =>
+  movementPost<CreditCard>(creditPath(accountId) + '/card/lock', { locked }, token);
+export const getRandomCreditPurchase = (accountId: string, exclude?: string) =>
+  request<CreditCatalogItem>(creditPath(accountId) + '/card/catalog' + (exclude ? '?exclude=' + encodeURIComponent(exclude) : ''));
+export const makeCardPurchase = (accountId: string, amountCents: number, merchant: string, installments: number, token: string, catalogId?: string) =>
+  movementPost<CardPurchase>(creditPath(accountId) + '/card/purchases', { amountCents, merchant, installments, ...(catalogId ? { catalogId } : {}) }, token);
+export const payCreditInvoice = (accountId: string, month: string, amountCents: number, token: string) =>
+  movementPost<InvoicePayment>(creditPath(accountId) + '/card/invoices/' + month + '/payments', { amountCents }, token);
+export const quoteLoan = (accountId: string, principalCents: number, months: number) =>
+  movementPost<LoanQuote>(creditPath(accountId) + '/loans/quote', { principalCents, months });
+export const contractLoan = (accountId: string, quoteId: string, principalCents: number, token: string) =>
+  movementPost<CreditLoan>(creditPath(accountId) + '/loans', { quoteId, principalCents }, token);
+export const payLoanInstallment = (accountId: string, loanId: string, number: number, amountCents: number, token: string) =>
+  movementPost<LoanPayment>(creditPath(accountId) + '/loans/' + loanId + '/installments/' + number + '/payments', { amountCents }, token);

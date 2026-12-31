@@ -64,8 +64,8 @@ beforeEach(() => {
     if (url.startsWith('/api/accounts/') && !url.startsWith(`/api/accounts/${signedIn.accountId}/`)) {
       return json(403, { status: 403, code: 'ACCESS_DENIED' });
     }
-    if (url.endsWith('/statement')) {
-      return json(200, { accountId: signedIn.accountId, holderName: signedIn.holderName, balanceCents: signedIn.balanceCents, transactions: [] });
+    if (url.includes('/statement/page?') || url.endsWith('/statement')) {
+      return json(200, { accountId: signedIn.accountId, holderName: signedIn.holderName, balanceCents: signedIn.balanceCents, transactions: [], nextCursor: null });
     }
     if (url.endsWith('/pix-keys/random') && init?.method === 'POST') {
       return json(201, { keyId: KEY_ID, type: 'RANDOM', value: '56dbb96e-b8ce-4cf8-a540-88bef44d51de', createdAt: '' });
@@ -85,6 +85,22 @@ afterEach(() => {
 });
 
 describe('navegação', () => {
+  it('abre a sessão temporária e esconde a conta quando o prazo termina', async () => {
+    const previous = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/auth/guest') {
+        signedIn = USERS['lia.cirro@nimbo.test'];
+        return json(201, { ...publicUser(signedIn), guestExpiresAt: new Date(Date.now() + 500).toISOString() });
+      }
+      return previous(url, init);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Experimentar sem cadastro' }));
+    expect(await screen.findByText(/Temporária · até/)).toBeTruthy();
+    expect(await screen.findByText('Seu acesso temporário terminou. Experimente novamente ou crie uma conta de teste.', {}, { timeout: 2500 })).toBeTruthy();
+    expect(screen.queryByText(/Temporária · até/)).toBeNull();
+  });
+
   it('avatar abre perfil e permite editar apelido sem alterar o nome do titular', async () => {
     await enter();
     click('Abrir perfil');
@@ -115,6 +131,14 @@ describe('navegação', () => {
     fireEvent.click(nav().getByRole('button', { name: 'Ir para Pix' }));
     expect(title()).toBe('Pix');
     expect(nav().getByRole('button', { name: 'Ir para Pix' }).getAttribute('aria-current')).toBe('page');
+    expect(nav().getAllByRole('button')).toHaveLength(5);
+    fireEvent.click(nav().getByRole('button', { name: 'Ir para Crédito' }));
+    expect(await screen.findByRole('heading', { name: 'Crédito' })).toBeTruthy();
+    expect(nav().getByRole('button', { name: 'Ir para Crédito' }).getAttribute('aria-current')).toBe('page');
+    const products = within(screen.getByRole('region', { name: 'Produtos de crédito' }));
+    expect(products.getByRole('button',{name:/Cartão de crédito/})).toBeTruthy();
+    expect(products.getByRole('button',{name:/Empréstimo/})).toBeTruthy();
+    expect(products.getByRole('button',{name:/Nimbo Score/})).toBeTruthy();
     fireEvent.click(nav().getByRole('button', { name: 'Ir para Extrato' }));
     expect(title()).toBe('Extrato');
     fireEvent.click(nav().getByRole('button', { name: 'Ir para Menu' }));

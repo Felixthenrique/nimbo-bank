@@ -4,18 +4,18 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import com.nimbo.demo.TemporaryDemoAccounts;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Movimentações persistidas. Cada método é uma transação do PostgreSQL: o saldo novo e os
- * lançamentos do extrato são gravados juntos ou nada é gravado.
+ * Persistent movements. Each method runs in a PostgreSQL transaction so the new balance and statement entries
+ * are committed together or not at all.
  *
- * <p>Antes de aplicar as regras de {@link Account}, as contas envolvidas são travadas com
- * {@code SELECT ... FOR UPDATE}, sempre em ordem crescente de ID. Com a ordem fixa, duas
- * transferências opostas (A→B e B→A) não entram em deadlock, e nenhuma operação lê um saldo que
- * outra ainda vai mudar (sem atualizações perdidas).
+ * <p>Before applying {@link Account}'s rules, involved accounts are locked via {@code SELECT ... FOR UPDATE} in
+ * ascending ID order. This consistent order prevents deadlocks between opposite transfers (A→B and B→A) and
+ * prevents lost updates from concurrent balance changes.
  */
 @Service
 public class AccountService {
@@ -23,21 +23,25 @@ public class AccountService {
     private final AccountRepository accounts;
     private final LedgerEntryRepository ledger;
     private final SimulationFunds funds;
+    private final StatementQuery statementQuery;
+    private final TemporaryDemoAccounts temporary;
 
-    public AccountService(AccountRepository accounts, LedgerEntryRepository ledger, SimulationFunds funds) {
+    public AccountService(AccountRepository accounts, LedgerEntryRepository ledger, SimulationFunds funds, StatementQuery statementQuery, TemporaryDemoAccounts temporary) {
         this.accounts = accounts;
         this.ledger = ledger;
         this.funds = funds;
+        this.statementQuery = statementQuery;
+        this.temporary = temporary;
     }
 
-    /** Capital de abertura imutável, sem confundir transferências ou crédito contratado com renda. */
+    /** The immutable opening balance, excluding transfers and borrowed funds from the credit reference. */
     @Transactional(readOnly = true)
     public int openingBalanceCents(UUID accountId) {
         requireExisting(accountId);
         return ledger.findInitialAmount(accountId).orElse(SimulationFunds.MIN_INITIAL_CENTS);
     }
 
-    /** Lançamento do módulo de crédito na mesma transação que a dívida; não é uma rota pública. */
+    /** Posts a credit-module ledger entry in the same transaction as the debt; not a public endpoint. */
     @Transactional(propagation = Propagation.MANDATORY)
     public Transaction creditMovement(UUID accountId, TransactionType type, int cents, String description) {
         Account account = accounts.requireForUpdate(accountId);
@@ -46,13 +50,13 @@ public class AccountService {
         return movement;
     }
 
-    /** Abre destinatários fictícios sem login, com saldo zero. */
+    /** Opens a fictitious recipient account without login and with a zero balance. */
     @Transactional
     public AccountReference open(String holderName) {
-        return reference(accounts.save(new Account(0, holderName)));
+        return reference(accounts.saveAndFlush(new Account(0, holderName)));
     }
 
-    /** Abre a conta de um usuário e registra o saldo inicial no próprio extrato, atomicamente. */
+    /** Opens a user's account and records its initial balance atomically in the statement. */
     @Transactional
     public AccountReference openRegistered(String holderName) {
         int initialCents = funds.initialBalanceCents();
@@ -68,7 +72,7 @@ public class AccountService {
         return new AccountReference(account.getAccountId(), account.getHolderName());
     }
 
-    /** Confere a existência sem entregar acesso à entidade ou ao repositório. */
+    /** Checks existence without exposing the entity or repository. */
     @Transactional(readOnly = true)
     public void requireExisting(UUID accountId) {
         if (!accounts.existsById(accountId)) {
@@ -82,8 +86,8 @@ public class AccountService {
     }
 
     /**
-     * Serializa alterações relacionadas à conta, como o limite de chaves Pix. A trava precisa
-     * participar da transação do chamador; não pode ser liberada antes da alteração.
+     * Serializes account-related changes, such as enforcing the Pix key limit. The lock must participate in the
+     * caller's transaction and remain held until the change completes.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockForRelatedChanges(UUID accountId) {
@@ -111,27 +115,28 @@ public class AccountService {
         return entry;
     }
 
-    /** Transfere entre contas e devolve o lançamento de saída (o da conta de origem). */
+    /** Transfers between accounts and returns the debit entry for the source account. */
     @Transactional
     public Transaction transfer(UUID fromAccountId, UUID toAccountId, int amountCents, TransferNote note) {
-        // Trava as duas linhas sempre na mesma ordem. Se for a mesma conta, a segunda busca devolve o
-        // mesmo objeto e Account recusa com SELF_TRANSFER.
+        // Lock both rows in a consistent order. For the same account, the second lookup returns
+        // the same object and Account rejects the operation with SELF_TRANSFER.
         boolean fromFirst = fromAccountId.compareTo(toAccountId) <= 0;
         Account first = accounts.requireForUpdate(fromFirst ? fromAccountId : toAccountId);
         Account second = accounts.requireForUpdate(fromFirst ? toAccountId : fromAccountId);
         Account from = fromFirst ? first : second;
         Account to = fromFirst ? second : first;
 
+        temporary.requireCompatible(fromAccountId, toAccountId);
         Account.Transfer transfer = from.transfer(to, amountCents, note);
-        // Débito antes do crédito: os dois lançamentos saem nesta transação, com o mesmo transactionId.
+        // Debit before credit: both entries share the transactionId and are committed in the same transaction.
         ledger.save(new LedgerEntry(fromAccountId, toAccountId, transfer.debit()));
         ledger.saveAndFlush(new LedgerEntry(toAccountId, fromAccountId, transfer.credit()));
         return transfer.debit();
     }
 
     /**
-     * Saldo e lançamentos lidos na mesma foto do banco (REPEATABLE READ): o último
-     * {@code balanceAfterCents} sempre bate com o saldo, mesmo com transferências em andamento.
+     * Reads balances and entries from the same database snapshot (REPEATABLE READ), so the latest {@code
+     * balanceAfterCents} always matches the balance even during concurrent transfers.
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Statement statement(UUID accountId) {
@@ -139,4 +144,24 @@ public class AccountService {
         return new Statement(accountId, account.getHolderName(), account.getBalanceCents(),
                 ledger.findByAccountIdOrderByEntryIdAsc(accountId).stream().map(LedgerEntry::toTransaction).toList());
     }
+
+    /** Read the balance and a bounded ledger window from the same database snapshot. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public StatementPage statementPage(UUID accountId, UUID before, java.time.Instant from, java.time.Instant until,
+                                       String query, int limit) {
+        if(limit<1 || limit>100 || (from!=null && until!=null && !from.isBefore(until))
+                || (query!=null && query.length()>200)) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "Invalid statement page filters.");
+        }
+        Account account=accounts.require(accountId);
+        var entries=statementQuery.page(accountId,before,from,until,query,limit);
+        boolean more=entries.size()>limit;
+        var page=new java.util.ArrayList<>(entries.subList(0,Math.min(limit,entries.size())));
+        java.util.Collections.reverse(page);
+        var transactions=page.stream().map(LedgerEntry::toTransaction).toList();
+        UUID next=more?transactions.getFirst().transactionId():null;
+        return new StatementPage(accountId,account.getHolderName(),account.getBalanceCents(),transactions,next);
+    }
+
 }

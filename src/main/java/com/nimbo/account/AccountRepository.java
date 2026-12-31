@@ -13,19 +13,19 @@ import jakarta.persistence.LockModeType;
 interface AccountRepository extends JpaRepository<Account, UUID> {
 
     /**
-     * Carrega a conta com {@code SELECT ... FOR UPDATE}: outras transações que queiram travar a mesma
-     * linha esperam o commit. Só faz sentido dentro de uma transação.
+     * Loads the account with {@code SELECT ... FOR UPDATE}: competing transactions wait for the commit before
+     * acquiring the same row lock. Must be used within a transaction.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Account a where a.accountId = :accountId")
     Optional<Account> findForUpdate(@Param("accountId") UUID accountId);
 
-    /** Busca a conta ou lança {@link AccountNotFoundException} (HTTP 404). */
+    /** Finds the account or throws {@link AccountNotFoundException} (HTTP 404). */
     default Account require(UUID accountId) {
         return findById(accountId).orElseThrow(() -> new AccountNotFoundException(accountId));
     }
 
-    /** Trava a conta ou lança {@link AccountNotFoundException} (HTTP 404). */
+    /** Locks the account or throws {@link AccountNotFoundException} (HTTP 404). */
     default Account requireForUpdate(UUID accountId) {
         return findForUpdate(accountId).orElseThrow(() -> new AccountNotFoundException(accountId));
     }

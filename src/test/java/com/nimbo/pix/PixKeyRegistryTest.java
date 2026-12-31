@@ -26,8 +26,8 @@ import com.nimbo.account.AccountNotFoundException;
 import com.nimbo.account.AccountService;
 import com.nimbo.pix.PixException.Code;
 
-// Cadastro de chaves no PostgreSQL de teste. Cada teste cria contas e valores novos, porque o banco
-// guarda tudo entre execuções; nada é apagado no fim.
+// Key registry in the PostgreSQL test database. Each test creates new accounts and values because the database
+// retains all records between runs; nothing is deleted afterward.
 @SpringBootTest
 class PixKeyRegistryTest {
 
@@ -109,7 +109,7 @@ class PixKeyRegistryTest {
         assertThat(registry.find(email)).isEmpty();
         PixKey again = registry.register(bob, PixKeyType.EMAIL, email);
         assertThat(again.type()).isEqualTo(PixKeyType.EMAIL);
-        // Recadastrar gera outro keyId: um Pix confirmado com o registro antigo é recusado.
+        // Re-registration produces another keyId, so Pix confirmed against the old registration is rejected.
         assertThat(again.keyId()).isNotEqualTo(key.keyId());
     }
 
@@ -137,12 +137,12 @@ class PixKeyRegistryTest {
         UUID alice = newAccount();
         PixKey key = registry.register(alice, PixKeyType.CPF, FreshKeys.cpf());
         PixKey read = registry.find(key.value()).orElseThrow();
-        // Mesma precisão de horário na resposta e na leitura do banco.
+        // Identical timestamp precision in the response and persisted record.
         assertThat(read).isEqualTo(key);
         assertThat(read.createdAt()).isBeforeOrEqualTo(Instant.now());
     }
 
-    // A unicidade é do banco, não só do código: um INSERT direto com valor repetido é recusado.
+    // Uniqueness is enforced by the database, not just application code: a direct INSERT with a duplicate value is rejected.
     @Test
     void databaseRejectsDuplicateValueEvenOutsideTheRegistry() {
         UUID alice = newAccount();
@@ -157,7 +157,7 @@ class PixKeyRegistryTest {
         assertThat(registry.keysOf(bob)).isEmpty();
     }
 
-    // Um valor em uso não "envenena" a transação: quem chama pode tentar outro e confirmar.
+    // A duplicate value does not invalidate the transaction; the caller can try another value and commit.
     @Test
     void conflictInsideATransactionDoesNotForceRollback() {
         UUID alice = newAccount();

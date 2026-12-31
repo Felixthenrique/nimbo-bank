@@ -1,6 +1,6 @@
 package com.nimbo.pix;
 
-/** Tipos de chave Pix aceitos pelo simulador. {@code RANDOM} é sempre gerada pelo servidor. */
+/** Pix key types accepted by the simulator. The server always generates {@code RANDOM} keys. */
 public enum PixKeyType {
     EMAIL,
     CPF,

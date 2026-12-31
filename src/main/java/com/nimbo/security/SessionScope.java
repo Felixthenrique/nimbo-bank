@@ -12,12 +12,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 
 /**
- * Escopo aleatório da sessão de login, usado para prender tokens de movimentação e desafios
- * WebAuthn à sessão que os pediu. Fica num atributo da HttpSession: some no logout ou na
- * expiração e é sorteado de novo a cada login ({@link #renew}).
+ * Random scope for the login session, binding movement tokens and WebAuthn challenges to the requesting
+ * session. Stored as an HttpSession attribute, removed on logout or expiry, and regenerated at every login
+ * ({@link #renew}).
  *
- * <p>Não é segredo enviado ao navegador; só é comparado no servidor. Fora de uma requisição (testes
- * de unidade), vale um escopo fixo, que nunca coincide com o de uma sessão real.
+ * <p>The value stays server-side rather than being sent to the browser. Outside an HTTP request, such as in
+ * unit tests, a fixed scope is used that never matches a real session.
  */
 @Component
 public class SessionScope {
@@ -26,7 +26,7 @@ public class SessionScope {
     static final String NO_REQUEST = "sem-requisicao";
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    /** Escopo da sessão atual; cria um se a sessão ainda não tiver. */
+    /** Returns the current session scope, generating one if needed. */
     public String current() {
         HttpServletRequest request = currentRequest();
         if (request == null) {
@@ -34,7 +34,7 @@ public class SessionScope {
         }
         HttpSession session = request.getSession(false);
         if (session == null) {
-            // Sem sessão não há como conferir depois: um valor novo que nada mais vai repetir.
+            // With no session there is nothing to verify later, so use a fresh value that cannot be reused.
             return random();
         }
         synchronized (this) {
@@ -48,7 +48,7 @@ public class SessionScope {
         }
     }
 
-    /** Chamado no login: autorizações e desafios pedidos antes deixam de valer nesta sessão. */
+    /** Called on login to invalidate authorizations and challenges requested before it. */
     public static void renew(HttpSession session) {
         session.setAttribute(ATTRIBUTE, random());
     }

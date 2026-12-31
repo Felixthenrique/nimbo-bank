@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, getStatement, type Statement } from './api';
+import { ApiError, getStatementPage, type Statement } from './api';
 
 export function asApiError(e: unknown): ApiError {
   return e instanceof ApiError ? e : new ApiError('server', 'Algo deu errado. Tente de novo.');
@@ -19,7 +19,7 @@ export function useStatement(accountId: string | null) {
     const call = ++latest.current;
     setLoading(true);
     try {
-      const result = await getStatement(accountId);
+      const result = await getStatementPage(accountId, { limit: 4 });
       if (call !== latest.current) return;
       setStatement(result);
       setError(null);

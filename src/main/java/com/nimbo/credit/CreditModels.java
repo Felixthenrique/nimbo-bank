@@ -15,12 +15,17 @@ public final class CreditModels {
     public record Card(boolean issued, String holderName, Integer totalLimitCents, Integer availableLimitCents,
                        Integer usedLimitCents, String maskedNumber, boolean blocked, boolean locked, LocalDate closingDate,
                        LocalDate dueDate, Integer currentInvoiceCents) {}
-    public record CardDetails(String holderName, String cardNumber, String cvv, String expiration, boolean simulated) {
+    public record CardAccessStatus(Instant expiresAt, long remainingSeconds) {}
+    public record CardDetails(String holderName, String cardNumber, String cvv, String expiration, boolean simulated,
+                              Instant accessExpiresAt, long accessRemainingSeconds) {
         @Override public String toString() { return "CardDetails[simulated=true]"; }
     }
-    public record CardPurchase(UUID purchaseId, String merchant, int amountCents, int installments, Instant purchasedAt) {}
+    public record CatalogItem(UUID catalogId,String itemName,String merchant,String category,String story,
+                              int amountCents,int maxInstallments) {}
+    public record CardPurchase(UUID purchaseId, String merchant, int amountCents, int installments, Instant purchasedAt,
+                               UUID catalogId,String itemName) {}
     public record PurchaseLine(UUID purchaseId, String merchant, int installmentNumber, int installments,
-                               int amountCents, Instant purchasedAt) {}
+                               int amountCents, Instant purchasedAt, UUID catalogId,String itemName) {}
     public record Invoice(String month, LocalDate closingDate, LocalDate dueDate, long totalCents, long paidCents,
                           long remainingCents, String status, List<PurchaseLine> purchases) {}
     public record InvoicePayment(String month, int amountCents, Transaction transaction) {}

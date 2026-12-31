@@ -55,9 +55,9 @@ import com.nimbo.security.MutableClock;
 import com.nimbo.security.TestAuth;
 
 /**
- * Cadastro, login, logout, CSRF e autorização por dono da conta, pela API e com o Spring Security
- * de verdade. Aqui nada é roteado automaticamente: cada requisição diz com qual sessão vai (ou sem
- * nenhuma), para provar as recusas.
+ * Exercises registration, login, logout, CSRF, and account-owner authorization through the API with real Spring
+ * Security. No requests are automatically routed: each explicitly specifies its session, if any, to verify
+ * unauthorized cases.
  */
 @SpringBootTest
 @Import(AuthApiTest.ClockConfig.class)
@@ -98,7 +98,7 @@ class AuthApiTest {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     }
 
-    // Cadastro
+    // Registration.
 
     @Test
     void registrationCreatesAccountAndLoginTogetherAndSignsIn(CapturedOutput output) throws Exception {
@@ -118,13 +118,13 @@ class AuthApiTest {
                 .andReturn().getResponse().getContentAsString();
         UUID accountId = UUID.fromString(JsonPath.read(body, "$.accountId"));
 
-        // Já entra logado, com outro ID de sessão (proteção contra fixação).
+        // The user is signed in immediately with a rotated session ID to prevent fixation.
         assertThat(session.getId()).isNotEqualTo(anonymousId);
         mvc.perform(get("/auth/me").session(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.accountId").value(accountId.toString()));
         mvc.perform(get("/accounts/{id}", accountId).session(session)).andExpect(content().string("0"));
 
-        // No banco: login ligado à conta, e-mail normalizado e só o hash BCrypt com salt.
+        // Database state: sign-in linked to its account, normalized email, and only a salted BCrypt hash.
         String hash = jdbc.queryForObject("select password_hash from user_logins where account_id = ?", String.class,
                 accountId);
         assertThat(hash).startsWith("{bcrypt}$2a$04$").doesNotContain(PASSWORD);
@@ -132,11 +132,11 @@ class AuthApiTest {
         assertThat(passwordEncoder.matches("outra-senha-123", hash)).isFalse();
         assertThat(jdbc.queryForObject("select email from user_logins where account_id = ?", String.class, accountId))
                 .isEqualTo(email);
-        // Senha igual em outra conta gera outro hash (salt aleatório).
+        // The same password on another account produces a different hash because the salt is random.
         TestUsers.Owner other = TestUsers.register(mvc);
         assertThat(jdbc.queryForObject("select password_hash from user_logins where account_id = ?", String.class,
                 other.accountId())).isNotEqualTo(hash);
-        // Nem a senha nem o hash vão para o log.
+        // Neither the password nor hash appears in logs.
         assertThat(output.getAll()).doesNotContain(PASSWORD).doesNotContain(hash);
     }
 
@@ -148,7 +148,12 @@ class AuthApiTest {
         jdbc.update("update user_logins set password_hash = ? where account_id = ?", passwordEncoder.encode(legacy), owner.accountId());
         MockHttpSession session = new MockHttpSession();
         TestUsers.Csrf csrf = TestUsers.csrf(mvc, session);
-        mvc.perform(post("/auth/login").session(session).header(csrf.header(), csrf.token())
+        mvc.perform(post("/auth/login").session(session).with(request -> {
+                    request.setRequestedSessionId(session.getId());
+                    request.setRequestedSessionIdFromCookie(true);
+                    request.setRequestedSessionIdValid(true);
+                    return request;
+                }).header(csrf.header(), csrf.token())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(JSON.createObjectNode().put("email", email).put("password", legacy).toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.accountId").value(owner.accountId().toString()));
@@ -188,8 +193,8 @@ class AuthApiTest {
         String email = TestUsers.freshEmail("invalido");
         String finalEmail = rawEmail.replace("{email}", email);
         String password = rawPassword.replace("{email}", email)
-                .replace("{long}", "a1".repeat(33))          // 66 caracteres
-                .replace("{bytes}", "🌧️".repeat(13));        // poucos caracteres, mas mais de 72 bytes em UTF-8
+                .replace("{long}", "a1".repeat(33))          // 66 characters.
+                .replace("{bytes}", "🌧️".repeat(13));        // Few characters, but more than 72 UTF-8 bytes.
         long accounts = count("accounts");
         long logins = count("user_logins");
 
@@ -223,7 +228,7 @@ class AuthApiTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REGISTRATION_REJECTED"));
         assertThat(count("accounts")).isEqualTo(accounts);
-        // A senha original continua valendo; a tentativa não trocou nada.
+        // The original password remains valid; the failed attempt changed nothing.
         TestUsers.login(mvc, email, PASSWORD);
     }
 
@@ -256,7 +261,7 @@ class AuthApiTest {
         assertThat(statuses).filteredOn(s -> s == 409).hasSize(threads - 1);
         assertThat(jdbc.queryForObject("select count(*) from user_logins where email = ?", Long.class, email))
                 .isEqualTo(1);
-        // Nenhuma conta órfã das tentativas recusadas.
+        // Rejected attempts leave no orphan accounts.
         assertThat(count("accounts")).isEqualTo(accounts + 1);
     }
 
@@ -278,7 +283,7 @@ class AuthApiTest {
         assertThat(count("accounts")).isEqualTo(accounts);
     }
 
-    // Login
+    // Login.
 
     @Test
     void loginWithCorrectPasswordRotatesSessionAndCsrfToken() throws Exception {
@@ -295,7 +300,7 @@ class AuthApiTest {
                 .andExpect(header().string("Cache-Control", containsString("no-store")));
         assertThat(session.getId()).isNotEqualTo(anonymousId);
 
-        // O token CSRF de antes do login não vale mais.
+        // The pre-login CSRF token is no longer valid.
         mvc.perform(post("/accounts/{id}/deposits", accountId).session(session).header(before.header(), before.token())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"amountCents\": 100}"))
                 .andExpect(status().isForbidden())
@@ -321,7 +326,7 @@ class AuthApiTest {
         }
         assertThat(wrong.getContentAsString()).isEqualTo(unknown.getContentAsString())
                 .isEqualTo(malformed.getContentAsString());
-        // O PIN de 6 dígitos não é senha de acesso.
+        // The six-digit transaction PIN is not a sign-in password.
         assertThat(loginFresh(email, TestAuth.PIN).getStatus()).isEqualTo(401);
     }
 
@@ -335,7 +340,7 @@ class AuthApiTest {
             assertThat(loginFresh(email, "senha-errada-" + i).getStatus()).isEqualTo(401);
             assertThat(loginFresh(unknown, "senha-errada-" + i).getStatus()).isEqualTo(401);
         }
-        // Bloqueado: nem a senha certa entra, e o e-mail inexistente recebe a mesma resposta.
+        // When locked, even the correct password fails, and an unknown email receives the same response.
         MockHttpServletResponse known = loginFresh(email, PASSWORD);
         MockHttpServletResponse ghost = loginFresh(unknown, PASSWORD);
         for (MockHttpServletResponse response : List.of(known, ghost)) {
@@ -348,7 +353,7 @@ class AuthApiTest {
         assertThat(loginFresh(email, PASSWORD).getStatus()).isEqualTo(200);
     }
 
-    // CSRF
+    // CSRF.
 
     @Test
     void everyMutationNeedsTheCsrfTokenOfItsOwnSession() throws Exception {
@@ -356,7 +361,7 @@ class AuthApiTest {
         TestUsers.Owner other = TestUsers.register(mvc);
         String deposit = "{\"amountCents\": 100}";
 
-        // Sem token, token inventado ou token de outra sessão: 403 e nada muda.
+        // Missing, fabricated, or another session's token returns 403 and changes nothing.
         mvc.perform(post("/accounts/{id}/deposits", owner.accountId()).session(owner.session())
                         .contentType(MediaType.APPLICATION_JSON).content(deposit))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));
@@ -366,13 +371,13 @@ class AuthApiTest {
         mvc.perform(post("/accounts/{id}/deposits", owner.accountId()).session(owner.session())
                         .header("X-CSRF-TOKEN", other.csrfToken()).contentType(MediaType.APPLICATION_JSON).content(deposit))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));
-        // Token como parâmetro de URL não é aceito pela API JSON: só o cabeçalho.
+        // The JSON API accepts CSRF tokens only in the header, not as URL parameters.
         mvc.perform(post("/accounts/{id}/deposits", owner.accountId()).session(owner.session())
                         .queryParam("_csrf", owner.csrfToken()).contentType(MediaType.APPLICATION_JSON).content(deposit))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/accounts/{id}", owner.accountId()).with(owner.auth())).andExpect(content().string("0"));
 
-        // Cadastro, login e logout também exigem o token.
+        // Registration, login, and logout also require a token.
         mvc.perform(post("/auth/register").contentType(MediaType.APPLICATION_JSON)
                         .content(registerJson(TestUsers.freshEmail("semcsrf"), "Lia Cirro", PASSWORD, PASSWORD)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));
@@ -381,16 +386,16 @@ class AuthApiTest {
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));
         mvc.perform(post("/auth/logout").session(owner.session()))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));
-        // O logout recusado não derrubou a sessão.
+        // The rejected logout did not invalidate the session.
         mvc.perform(get("/auth/me").session(owner.session())).andExpect(status().isOk());
 
-        // Com o token certo, passa.
+        // The correct token is accepted.
         mvc.perform(post("/accounts/{id}/deposits", owner.accountId()).with(owner.auth())
                         .contentType(MediaType.APPLICATION_JSON).content(deposit))
                 .andExpect(status().isOk());
     }
 
-    // Anônimo
+    // Anonymous requests.
 
     @Test
     void anonymousGets401OnAccountDataAndMutationsWithoutLeaks() throws Exception {
@@ -413,7 +418,7 @@ class AuthApiTest {
         mvc.perform(get("/accounts/{id}", owner.accountId()).with(owner.auth())).andExpect(content().string("4321"));
     }
 
-    // Conta de outra pessoa
+    // Another user's account.
 
     @Test
     void signedInUserCannotReadOrMoveAnotherAccount() throws Exception {
@@ -428,7 +433,7 @@ class AuthApiTest {
         String statement = mvc.perform(get("/accounts/{id}/statement", alice.accountId()).with(alice.auth()))
                 .andReturn().getResponse().getContentAsString();
 
-        // Toda rota da conta de Alice, com a sessão (e o token CSRF válido) de Mallory: 403 genérico.
+        // All Alice's account routes, requested with Mallory's session and valid CSRF token, return a generic 403.
         for (Route route : routes(alice.accountId())) {
             String body = mvc.perform(route.build().with(mallory.auth()))
                     .andExpect(status().isForbidden())
@@ -437,14 +442,14 @@ class AuthApiTest {
             assertThat(body).as(route.toString()).doesNotContain("5555").doesNotContain(alice.holderName())
                     .doesNotContain(aliceKey);
         }
-        // Transferência antiga com a conta de Alice como origem.
+        // Legacy transfer route with Alice's account as source.
         mvc.perform(post("/transfers").with(mallory.auth()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"fromAccountId\": \"" + alice.accountId() + "\", \"toAccountId\": \""
                                 + mallory.accountId() + "\", \"amountCents\": 100}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
 
-        // Nada mudou na conta de Alice: saldo, extrato, chaves e PIN (não foi cadastrado por Mallory).
+        // Alice's account remains unchanged: balance, statement, keys, and PIN (Mallory did not create one).
         mvc.perform(get("/accounts/{id}/statement", alice.accountId()).with(alice.auth()))
                 .andExpect(content().string(statement));
         mvc.perform(get("/accounts/{id}/pix-keys", alice.accountId()).with(alice.auth()))
@@ -467,15 +472,15 @@ class AuthApiTest {
                         .contentType(MediaType.APPLICATION_JSON).content(json))
                 .andExpect(status().isOk());
         mvc.perform(get("/accounts/{id}", alice.accountId()).with(alice.auth())).andExpect(content().string("300"));
-        // Bob continua sem ler a conta de Alice.
+        // Bob still cannot read Alice's account.
         mvc.perform(get("/accounts/{id}", alice.accountId()).with(bob.auth())).andExpect(status().isForbidden());
     }
 
-    // Contas antigas e destinatários de exemplo
+    // Legacy accounts and example recipients.
 
     @Test
     void accountsWithoutLoginCannotBeReadOrClaimedByKnowingTheirId() throws Exception {
-        // Conta como as de antes da V2 (sem login), criada direto pelo serviço.
+        // Account created directly through the service, like pre-V2 accounts without login.
         UUID legacy = accountService.open("Conta Antiga").accountId();
         accountService.deposit(legacy, 777);
         TestUsers.Owner someone = TestUsers.register(mvc);
@@ -486,10 +491,15 @@ class AuthApiTest {
         MockHttpSession anonymous = new MockHttpSession();
         mvc.perform(get("/accounts/{id}", legacy).session(anonymous)).andExpect(status().isUnauthorized());
 
-        // O cadastro ignora um accountId enviado e sempre cria uma conta nova.
+        // Registration ignores a submitted accountId and always creates a new account.
         MockHttpSession session = new MockHttpSession();
         TestUsers.Csrf csrf = TestUsers.csrf(mvc, session);
-        String body = mvc.perform(post("/auth/register").session(session).header(csrf.header(), csrf.token())
+        String body = mvc.perform(post("/auth/register").session(session).with(request -> {
+                    request.setRequestedSessionId(session.getId());
+                    request.setRequestedSessionIdFromCookie(true);
+                    request.setRequestedSessionIdValid(true);
+                    return request;
+                }).header(csrf.header(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\": \"" + TestUsers.freshEmail("reivindica") + "\", \"holderName\": \"Lia Cirro\", "
                                 + "\"password\": \"" + PASSWORD + "\", \"passwordConfirmation\": \"" + PASSWORD
@@ -515,11 +525,11 @@ class AuthApiTest {
         assertThat(jdbc.queryForObject("select count(*) from user_logins where account_id = ?", Long.class, recipient))
                 .isZero();
         mvc.perform(get("/accounts/{id}/statement", recipient).with(creator.auth())).andExpect(status().isForbidden());
-        // O e-mail da chave Pix do destinatário não é um login.
+        // An example recipient's Pix email key is not a sign-in.
         assertThat(loginFresh(email, PASSWORD).getStatus()).isEqualTo(401);
     }
 
-    // Logout e sessão
+    // Logout and session.
 
     @Test
     void logoutInvalidatesTheSessionAndClearsTheCookie() throws Exception {
@@ -529,11 +539,11 @@ class AuthApiTest {
                 .andExpect(cookie().maxAge("NIMBO_SESSION", 0));
         assertThat(owner.session().isInvalid()).isTrue();
 
-        // A mesma sessão (como um cookie antigo guardado) não lê mais nada.
+        // A reused session (such as a saved old cookie) can no longer read any data.
         MockHttpSession reused = new MockHttpSession(context.getServletContext(), owner.session().getId());
         mvc.perform(get("/auth/me").session(reused)).andExpect(status().isUnauthorized());
         mvc.perform(get("/accounts/{id}", owner.accountId()).session(reused)).andExpect(status().isUnauthorized());
-        // Entrar de novo funciona; a senha continua valendo.
+        // Signing in again succeeds; the password remains valid.
         TestUsers.Owner again = TestUsers.login(mvc, owner.email(), PASSWORD);
         mvc.perform(get("/accounts/{id}", owner.accountId()).with(again.auth())).andExpect(status().isOk());
     }
@@ -551,9 +561,9 @@ class AuthApiTest {
         }
     }
 
-    // Auxiliares
+    // Test helpers.
 
-    /** Todas as rotas de uma conta: leitura, Pix, chaves, extrato, depósito, saque, PIN e WebAuthn. */
+    /** All account routes: read, Pix, keys, statement, deposit, withdrawal, PIN, and WebAuthn. */
     private static List<Route> routes(UUID id) {
         String base = "/accounts/" + id;
         String op = "{\"operation\": " + TestAuth.withdrawal(100) + "}";
@@ -594,7 +604,12 @@ class AuthApiTest {
 
     private ResultActions register(MockHttpSession session, TestUsers.Csrf csrf, String email, String name,
                                    String password, String confirmation) throws Exception {
-        return mvc.perform(post("/auth/register").session(session).header(csrf.header(), csrf.token())
+        return mvc.perform(post("/auth/register").session(session).with(request -> {
+                    request.setRequestedSessionId(session.getId());
+                    request.setRequestedSessionIdFromCookie(true);
+                    request.setRequestedSessionIdValid(true);
+                    return request;
+                }).header(csrf.header(), csrf.token())
                 .contentType(MediaType.APPLICATION_JSON).content(registerJson(email, name, password, confirmation)));
     }
 
@@ -605,7 +620,12 @@ class AuthApiTest {
 
     private ResultActions login(MockHttpSession session, TestUsers.Csrf csrf, String email, String password)
             throws Exception {
-        return mvc.perform(post("/auth/login").session(session).header(csrf.header(), csrf.token())
+        return mvc.perform(post("/auth/login").session(session).with(request -> {
+                    request.setRequestedSessionId(session.getId());
+                    request.setRequestedSessionIdFromCookie(true);
+                    request.setRequestedSessionIdValid(true);
+                    return request;
+                }).header(csrf.header(), csrf.token())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(JSON.createObjectNode().put("email", email).put("password", password).toString()));
     }

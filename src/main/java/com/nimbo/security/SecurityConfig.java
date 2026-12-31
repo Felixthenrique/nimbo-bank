@@ -10,7 +10,7 @@ import org.springframework.context.annotation.Configuration;
 @EnableConfigurationProperties(SecurityProperties.class)
 class SecurityConfig {
 
-    // Relógio injetável: os testes de expiração e bloqueio registram um relógio @Primary e avançam o tempo.
+    // Injectable clock: expiry and lockout tests provide a @Primary clock and advance time.
     @Bean
     Clock clock() {
         return Clock.systemUTC();

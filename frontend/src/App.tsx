@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { currentUser, logout, onSessionEnd, type SessionUser } from './api';
+import { useCallback, useEffect, useRef, useState, lazy, Suspense, type ReactNode } from 'react';
+import { currentUser, logout, onSessionEnd, forgetCsrf, type SessionUser } from './api';
 import { Mascot } from './components/Cloud';
 import type { ExitTo } from './components/Result';
 import { Home } from './screens/Home';
@@ -30,13 +30,23 @@ export type View =
   | 'receive'
   | 'menu'
   | 'profile'
-  | 'security';
+  | 'security'
+  | 'credit'
+  | 'credit-card'
+  | 'loan'
+  | 'score';
+
+const CreditHub = lazy(() => import('./screens/CreditHub').then(m => ({ default: m.CreditHub })));
+const CreditCardScreen = lazy(() => import('./screens/CreditCard').then(m => ({ default: m.CreditCardScreen })));
+const LoanScreen = lazy(() => import('./screens/Loan').then(m => ({ default: m.LoanScreen })));
+const ScoreScreen = lazy(() => import('./screens/Score').then(m => ({ default: m.ScoreScreen })));
 
 type TransferStart = { contact: PixContact } | { code: PixCode } | undefined;
 
 const LEGACY_NOTICE =
   'Contas de teste abertas antes do login continuam guardadas no servidor, mas não dá para entrar nelas ' +
   'nem recuperá-las pelo ID. Crie uma conta de teste nova.';
+const GUEST_EXPIRED_NOTICE = 'Seu acesso temporário terminou. Experimente novamente ou crie uma conta de teste.';
 const EXPIRED_NOTICE = 'Sua sessão terminou (saída, inatividade ou reinício do servidor). Entre de novo para continuar.';
 
 export function App() {
@@ -65,7 +75,8 @@ export function App() {
       const err = asApiError(e);
       if (err.kind === 'unauthenticated') {
         setSession(null);
-        if (hadLegacyAccount) setNotice(LEGACY_NOTICE);
+        if (err.code === 'GUEST_SESSION_EXPIRED') setNotice(GUEST_EXPIRED_NOTICE);
+        else if (hadLegacyAccount) setNotice(LEGACY_NOTICE);
       } else {
         setBootError(err.message);
       }
@@ -79,6 +90,8 @@ export function App() {
   // Sessão expirada (ou encerrada em outra aba): fecha tudo e volta ao login sem dados da conta.
   const signedIn = useRef(false);
   signedIn.current = Boolean(session);
+  const guestActive = useRef(false);
+  guestActive.current = Boolean(session?.guestExpiresAt);
   useEffect(
     () =>
       onSessionEnd(() => {
@@ -87,10 +100,28 @@ export function App() {
         signedIn.current = false;
         setSession(null);
         setStack(['home']);
-        setNotice(EXPIRED_NOTICE);
+        setNotice(guestActive.current ? GUEST_EXPIRED_NOTICE : EXPIRED_NOTICE);
       }),
     [],
   );
+
+  // The server enforces absolute expiry; also remove the old screen while idle.
+  useEffect(() => {
+    if (!session?.guestExpiresAt) return;
+    const expires = Date.parse(session.guestExpiresAt);
+    if (!Number.isFinite(expires)) return;
+    const expire = () => {
+      if (Date.now() < expires) return;
+      signedIn.current = false;
+      forgetCsrf();
+      setSession(null);
+      setStack(['home']);
+      setNotice(GUEST_EXPIRED_NOTICE);
+    };
+    const timer = window.setTimeout(expire, Math.max(0, expires - Date.now()));
+    document.addEventListener('visibilitychange', expire);
+    return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', expire); };
+  }, [session?.accountId, session?.guestExpiresAt]);
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -116,8 +147,8 @@ export function App() {
     try {
       await logout();
       setEndingSession(null);
-    } catch {
-      setEndingSession('failed');
+    } catch (e) {
+      setEndingSession(asApiError(e).kind === 'unauthenticated' ? null : 'failed');
     }
   }
 
@@ -175,9 +206,18 @@ export function App() {
 
   if (!session || !accountId) return <Welcome notice={notice} onSignedIn={enter} />;
 
+  const creditFallback = <main className="screen"><div className="empty" role="status"><Mascot mood="busy" size={90} /><p>Carregando…</p></div></main>;
   switch (view) {
+    case 'credit':
+      return mainPage(<Suspense fallback={creditFallback}><CreditHub key={accountId} accountId={accountId} onBack={back} onOpen={open} /></Suspense>, 'credit');
+    case 'credit-card':
+      return <Suspense fallback={creditFallback}><CreditCardScreen key={accountId} accountId={accountId} onBack={back} onSettled={refresh} /></Suspense>;
+    case 'loan':
+      return <Suspense fallback={creditFallback}><LoanScreen key={accountId} accountId={accountId} onBack={back} onSettled={refresh} onScore={() => open('score')} /></Suspense>;
+    case 'score':
+      return <Suspense fallback={creditFallback}><ScoreScreen key={accountId} accountId={accountId} onBack={back} /></Suspense>;
     case 'statement':
-      return mainPage(<StatementView accountId={accountId} onProfile={() => open('profile')} statement={statement} error={error} loading={loading} onRefresh={refresh} onBack={back} />, 'statement');
+      return mainPage(<StatementView key={accountId} accountId={accountId} onProfile={() => open('profile')} statement={statement} error={error} loading={loading} onRefresh={refresh} onBack={back} />, 'statement');
     case 'pix':
       return mainPage(
         <PixHub
@@ -196,7 +236,7 @@ export function App() {
       return (
         <Profile
           accountId={accountId}
-          email={session.email}
+          email={session.guestExpiresAt ? undefined : session.email}
           holderName={statement?.holderName ?? session.holderName}
           onBack={back}
           onSwitch={() => void endSession('Sessão encerrada. Entre com outra conta de teste.')}
@@ -207,7 +247,7 @@ export function App() {
     case 'security':
       return <Security accountId={accountId} onBack={back} />;
     case 'keys':
-      return <PixKeys accountId={accountId} onBack={back} />;
+      return <PixKeys accountId={accountId} temporaryAccess={Boolean(session.guestExpiresAt)} onBack={back} />;
     case 'scan':
       return <PixScan onBack={back} onCode={(code) => startTransfer({ code })} onPaste={() => open('paste')} />;
     case 'paste':
@@ -242,6 +282,7 @@ export function App() {
       )}
       <Home
         accountId={accountId}
+        guestExpiresAt={session.guestExpiresAt}
         statement={statement}
         error={error}
         loading={loading}

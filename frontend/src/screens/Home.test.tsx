@@ -15,7 +15,7 @@ const statement = (balanceCents: number, transactions: Statement['transactions']
   transactions,
 });
 
-function setup(overrides: Partial<Pick<Parameters<typeof Home>[0], 'statement'>> = {}) {
+function setup(overrides: Partial<Pick<Parameters<typeof Home>[0], 'statement' | 'guestExpiresAt'>> = {}) {
   const onNavigate = vi.fn();
   const onRefresh = vi.fn();
   const props = {
@@ -45,6 +45,12 @@ afterEach(() => {
 });
 
 describe('Home', () => {
+  it('identifica a sessão temporária sem confundir com a conta normal', () => {
+    setup({ guestExpiresAt: '2026-12-23T14:00:00Z' });
+    expect(screen.getByText(/Temporária · até/)).toBeTruthy();
+    expect(screen.queryByText('Conta de teste')).toBeNull();
+  });
+
   it('saúda o titular e mostra Pix, Transferir e Receber, sem crédito manual', () => {
     const { onNavigate } = setup();
     expect(screen.getByRole('heading', { name: 'Olá, Lia' })).toBeTruthy();
@@ -97,16 +103,17 @@ describe('Home', () => {
     expect(props.onProfile).toHaveBeenCalledOnce();
   });
 
-  it('mostra Cartão de crédito, Nimbo Reserva e Empréstimo apenas como Em breve, sem ação', () => {
-    setup();
+  it('opens the new credit products and keeps only Nimbo Reserva as an upcoming feature', () => {
+    const { onNavigate } = setup();
+    const products = screen.getByRole('region', { name: 'Para você' });
+    fireEvent.click(within(products).getByRole('button', { name: /Cartão de crédito/ }));
+    fireEvent.click(within(products).getByRole('button', { name: /Empréstimo/ }));
+    fireEvent.click(within(products).getByRole('button', { name: /Nimbo Score/ }));
+    expect(onNavigate.mock.calls.map(([target]) => target)).toEqual(['credit-card', 'loan', 'score']);
     const section = screen.getByRole('region', { name: 'Próximos recursos' });
-    for (const title of ['Cartão de crédito', 'Nimbo Reserva', 'Empréstimo']) {
-      expect(within(section).getByText(title)).toBeTruthy();
-    }
-    expect(within(section).getAllByText('Em breve')).toHaveLength(3);
+    expect(within(section).getByText('Nimbo Reserva')).toBeTruthy();
+    expect(within(section).getAllByText('Em breve')).toHaveLength(1);
     expect(within(section).queryAllByRole('button')).toHaveLength(0);
-    expect(within(section).queryAllByRole('link')).toHaveLength(0);
-    expect(section.textContent).not.toMatch(/R\$|limite disponível|contratar agora/i);
   });
 
   it('sem movimentações, mostra o mascote e um atalho para receber Pix', () => {

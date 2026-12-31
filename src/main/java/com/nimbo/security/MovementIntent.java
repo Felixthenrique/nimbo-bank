@@ -9,11 +9,11 @@ import com.nimbo.pix.PixKeyType;
 import com.nimbo.pix.PixKeys;
 
 /**
- * Conteúdo completo de uma saída de dinheiro. A autorização emitida fica presa a este valor:
- * qualquer diferença (conta, tipo, destino, keyId, valor ou descrição) invalida o token.
+ * Complete contents of an operation requiring confirmation. Authorization is bound to this value: a different
+ * account, type, destination, keyId, amount, or description invalidates the token.
  *
- * <p>Os campos são normalizados aqui, pelas mesmas regras usadas na execução (chave Pix canônica,
- * descrição sem espaços nas pontas), para que a comparação seja um {@code equals} do record.
+ * <p>Fields are normalized according to execution rules (canonical Pix key and trimmed description), allowing
+ * comparison through the record's {@code equals} method.
  */
 public record MovementIntent(
         UUID sourceAccountId,
@@ -42,7 +42,7 @@ public record MovementIntent(
         return new MovementIntent(source, Kind.TRANSFER, positive(amountCents), toAccountId, null, null, null, null);
     }
 
-    /** O destino do Pix é o registro consultado: tipo, chave canônica e keyId. */
+    /** A Pix destination is the looked-up registration: type, canonical key value, and keyId. */
     public static MovementIntent pix(UUID source, String rawKey, PixKeyType type, UUID keyId, Integer amountCents,
                                      String description) {
         int amount = positive(amountCents);
@@ -55,7 +55,7 @@ public record MovementIntent(
         return new MovementIntent(source, Kind.PIX, amount, null, key.type(), key.value(), keyId, cleanDescription);
     }
 
-    /** Constrói uma confirmação tipada; todos os parâmetros da operação ficam vinculados ao token. */
+    /** Constructs a typed confirmation binding every operation parameter to the token. */
     public static MovementIntent credit(UUID source, Kind kind, Integer amount, UUID target, String reference,
                                         Integer installments) {
         if (kind == Kind.CARD_ISSUE || kind == Kind.CARD_DETAILS || kind == Kind.CARD_LOCK || kind == Kind.CARD_UNLOCK) {
@@ -69,8 +69,8 @@ public record MovementIntent(
                         || installments == null || installments < 1 || installments > 12) {
                     throw new AuthException(AuthException.Code.INVALID_OPERATION, "Invalid merchant or installments.");
                 }
+                // For catalog purchases the target identifies the selected scenario and is part of the token.
                 normalized = installments + ":" + normalized;
-                target = null;
             }
             case CARD_PAYMENT -> {
                 if (normalized == null || !normalized.matches("[0-9]{4}-[0-9]{2}")) {

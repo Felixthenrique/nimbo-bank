@@ -19,13 +19,12 @@ import com.nimbo.auth.TestUsers;
 import com.nimbo.security.MovementAuthorizations;
 
 /**
- * Cliente HTTP de teste para um servidor real (Tomcat), como o navegador faz: busca o token em
- * {@code GET /auth/csrf}, cadastra ou entra, guarda o cookie {@code NIMBO_SESSION} e manda o
- * cabeçalho CSRF em toda mutação.
+ * HTTP test client for a real Tomcat server, following the browser flow: fetch {@code GET /auth/csrf}, register
+ * or sign in, retain the {@code NIMBO_SESSION} cookie, and send the CSRF header on every mutation.
  *
- * <p>{@link #get}/{@link #post}/{@link #delete} usam a sessão do dono da conta envolvida (caminho
- * {@code /accounts/{id}} ou origem de {@code POST /transfers}). Para requisições sem sessão ou com
- * outra sessão, use {@link #send(HttpRequest.Builder, Session)}.
+ * <p>{@link #get}, {@link #post}, and {@link #delete} use the session owning the relevant account (path {@code
+ * /accounts/{id}} or source of {@code POST /transfers}). Use {@link #send(HttpRequest.Builder, Session)} for
+ * requests without a session or with a different one.
  */
 public final class LiveApi {
 
@@ -41,7 +40,7 @@ public final class LiveApi {
         this.port = port;
     }
 
-    /** Cookie de sessão e token CSRF de um usuário logado (ou de uma sessão anônima). */
+    /** Session cookie and CSRF token for an authenticated or anonymous session. */
     public record Session(UUID accountId, String email, String cookie, String csrfHeader, String csrfToken) {
         public HttpRequest.Builder apply(HttpRequest.Builder request) {
             if (cookie != null) {
@@ -54,7 +53,7 @@ public final class LiveApi {
         }
     }
 
-    /** Cadastra uma conta nova com e-mail fictício e a senha de teste; a sessão fica guardada. */
+    /** Registers a new account using a fictitious email and test password and retains the session. */
     public UUID register() {
         return register(TestUsers.freshEmail("http"), TestUsers.PASSWORD).accountId();
     }
@@ -72,7 +71,7 @@ public final class LiveApi {
         return remember(expect(200, send(jsonPost("/auth/login", body), anonymous)), anonymous);
     }
 
-    /** Sessão anônima nova, só com o token CSRF (necessário para cadastro e login). */
+    /** New anonymous session with only the CSRF token required for registration and login. */
     public Session anonymous() {
         HttpResponse<String> response = expect(200, send(HttpRequest.newBuilder(uri("/auth/csrf")).GET(), null));
         return withCsrf(null, null, sessionCookie(response).orElseThrow(), response);
@@ -80,7 +79,7 @@ public final class LiveApi {
 
     private Session remember(HttpResponse<String> response, Session before) {
         JsonNode me = json(response);
-        // O ID da sessão muda no login (proteção contra fixação); o token CSRF também.
+        // The session ID and CSRF token both rotate on login to prevent session fixation.
         String cookie = sessionCookie(response).orElseThrow(() -> new IllegalStateException("No new session cookie"));
         if (cookie.equals(before.cookie())) {
             throw new IllegalStateException("Session id did not change on sign-in");
@@ -91,7 +90,7 @@ public final class LiveApi {
         return session;
     }
 
-    /** Busca o token CSRF atual desta sessão. */
+    /** Fetches this session's current CSRF token. */
     public Session csrfFor(Session session) {
         HttpResponse<String> response = expect(200, send(HttpRequest.newBuilder(uri("/auth/csrf")).GET(),
                 new Session(null, null, session.cookie(), null, null)));
@@ -107,7 +106,7 @@ public final class LiveApi {
         return sessions.get(accountId);
     }
 
-    // Requisições como o dono da conta envolvida.
+    // Requests made as the owner of the involved account.
 
     public HttpResponse<String> get(String path) {
         return send(HttpRequest.newBuilder(uri(path)).GET(), ownerFor(path, null));

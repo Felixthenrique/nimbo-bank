@@ -6,10 +6,10 @@ import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Parâmetros da confirmação de movimentações (prefixo {@code nimbo.security}).
+ * Movement confirmation configuration with the {@code nimbo.security} prefix.
  *
- * <p>Os padrões valem para a demonstração local. Os testes reduzem só as iterações do PBKDF2,
- * para não gastar minutos derivando hashes; o algoritmo e as regras são os mesmos.
+ * <p>Defaults are intended for the local demonstration. Tests reduce only PBKDF2 iterations to keep hash
+ * derivation fast; algorithms and rules are unchanged.
  */
 @ConfigurationProperties(prefix = "nimbo.security")
 public record SecurityProperties(
@@ -20,7 +20,7 @@ public record SecurityProperties(
         Duration challengeTtl,
         WebAuthn webauthn) {
 
-    // OWASP (2023) recomenda 600 mil iterações para PBKDF2-HMAC-SHA256.
+    // OWASP (2023) recommends 600,000 iterations for PBKDF2-HMAC-SHA256.
     public static final int DEFAULT_PIN_ITERATIONS = 600_000;
 
     public SecurityProperties {
@@ -36,8 +36,8 @@ public record SecurityProperties(
     }
 
     /**
-     * Relying Party do WebAuthn. O RP ID e as origens são comparados de forma exata pela
-     * biblioteca da Yubico: sem curingas, sem porta diferente e sem subdomínio.
+     * WebAuthn relying party settings. Yubico's library compares the RP ID and origins exactly: no wildcards,
+     * alternate ports, or subdomains.
      */
     public record WebAuthn(Boolean enabled, String rpId, String rpName, Set<String> origins) {
         public WebAuthn {

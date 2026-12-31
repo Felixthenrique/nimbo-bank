@@ -12,7 +12,7 @@ import org.springframework.core.io.ClassPathResource;
 
 import com.nimbo.security.MutableClock;
 
-/** Regras de cadastro, limite de memória do contador de tentativas e o custo configurado do BCrypt. */
+/** Registration rules, the attempt counter's memory bound, and configured BCrypt cost. */
 class CredentialsAndThrottleUnitTest {
 
     @Test
@@ -30,7 +30,7 @@ class CredentialsAndThrottleUnitTest {
     @Test
     void passwordRespectsTheBcryptByteLimitExactly() {
         String email = "lia@nimbo.test";
-        // Novas senhas: mínimo de 8, máximo de 16; login antigo aceita até 64 e 72 bytes.
+        // New passwords: 8 to 16 characters; legacy login accepts up to 64 characters and 72 bytes.
         Credentials.requireValidPassword("é".repeat(8), "é".repeat(8), email);
         Credentials.requireValidPassword("a".repeat(16), "a".repeat(16), email);
         assertThatThrownBy(() -> Credentials.requireValidPassword("a".repeat(7), "a".repeat(7), email))
@@ -63,7 +63,7 @@ class CredentialsAndThrottleUnitTest {
             throttle.beginLogin("ninguem" + i + "@nimbo.test", "127.0.0.1");
         }
         assertThat(throttle.trackedKeys()).isLessThanOrEqualTo(100);
-        // E-mails gigantes viram chaves curtas.
+        // Oversized emails are reduced to short keys.
         throttle.beginLogin("x".repeat(100_000), "127.0.0.1");
         assertThat(throttle.trackedKeys()).isLessThanOrEqualTo(100);
     }
@@ -109,7 +109,7 @@ class CredentialsAndThrottleUnitTest {
         pool.shutdown();
         assertThat(allowed).isEqualTo(5);
 
-        // Cliente com 5 de 7: um login certo devolve a reserva e o e-mail começa do zero.
+        // Client with 5 of 7 attempts used: successful login releases the reservation and resets the email counter.
         throttle.beginLogin("outra@nimbo.test", "c");
         throttle.loginSucceeded("outra@nimbo.test", "c");
         throttle.beginLogin("outra@nimbo.test", "c");

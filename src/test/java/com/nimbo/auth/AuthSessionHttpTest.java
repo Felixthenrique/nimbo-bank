@@ -2,6 +2,7 @@ package com.nimbo.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.HttpCookie;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.UUID;
@@ -15,8 +16,8 @@ import com.nimbo.LiveApi;
 import com.nimbo.LiveApi.Session;
 
 /**
- * Sessão de verdade no Tomcat, falando por HTTP como o navegador: atributos do cookie, troca do ID
- * no login, logout que invalida no servidor e expiração por inatividade (2 s só neste teste).
+ * Real Tomcat session exercised over HTTP like a browser: cookie attributes, session ID rotation at login,
+ * server-side invalidation on logout, and inactivity expiry (two seconds only in this test).
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "nimbo.auth.session-timeout=2s")
@@ -38,8 +39,8 @@ class AuthSessionHttpTest {
         String cookie = csrf.headers().allValues("set-cookie").stream()
                 .filter(value -> value.startsWith(LiveApi.COOKIE + "=")).findFirst().orElseThrow();
         assertThat(cookie).contains("HttpOnly").contains("SameSite=Strict").contains("Path=/");
-        // Padrão do simulador em http://localhost: sem Secure (o navegador recusaria o cookie em http).
-        // Com NIMBO_COOKIE_SECURE=true o atributo passa a ser enviado.
+        // Simulator default on http://localhost: no Secure flag, since browsers would reject the cookie over HTTP.
+        // NIMBO_COOKIE_SECURE=true causes the attribute to be sent.
         assertThat(cookie).doesNotContainIgnoringCase("Secure");
         assertThat(csrf.body()).doesNotContainIgnoringCase("jsessionid").doesNotContain(LiveApi.sessionCookie(csrf).get());
         assertThat(csrf.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
@@ -57,9 +58,24 @@ class AuthSessionHttpTest {
         String newId = LiveApi.sessionCookie(login).orElseThrow();
         assertThat(newId).isNotEqualTo(anonymous.cookie());
 
-        // Quem plantou o ID antigo (fixação de sessão) continua sem acesso.
+        // An attacker who supplied the old session ID still has no access after login.
         assertThat(me(anonymous.cookie()).statusCode()).isEqualTo(401);
         assertThat(get("/accounts/" + accountId, anonymous.cookie()).statusCode()).isEqualTo(401);
+        assertThat(me(newId).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void registrationChangesTheSessionIdAndTheOldIdStaysAnonymous() {
+        String email = TestUsers.freshEmail("registration-fixation");
+        Session anonymous = api.anonymous();
+        String password = TestUsers.PASSWORD;
+        HttpResponse<String> registration = api.send(api.jsonPost("/auth/register",
+                "{\"email\":\"" + email + "\",\"holderName\":\"Lia Cirro\",\"password\":\"" + password
+                        + "\",\"passwordConfirmation\":\"" + password + "\"}"), anonymous);
+        assertThat(registration.statusCode()).isEqualTo(201);
+        String newId = LiveApi.sessionCookie(registration).orElseThrow();
+        assertThat(newId).isNotEqualTo(anonymous.cookie());
+        assertThat(me(anonymous.cookie()).statusCode()).isEqualTo(401);
         assertThat(me(newId).statusCode()).isEqualTo(200);
     }
 
@@ -69,9 +85,9 @@ class AuthSessionHttpTest {
         HttpResponse<String> logout = api.send(api.jsonPost("/auth/logout", ""), session);
         assertThat(logout.statusCode()).isEqualTo(204);
         assertThat(logout.headers().allValues("set-cookie"))
-                .anyMatch(value -> value.startsWith(LiveApi.COOKIE + "=;") && value.contains("Max-Age=0"));
+                .anyMatch(value -> value.startsWith(LiveApi.COOKIE + "=;") && HttpCookie.parse(value).stream().anyMatch(HttpCookie::hasExpired));
 
-        // Um cookie antigo guardado em algum lugar não volta a funcionar.
+        // A saved old cookie cannot regain access.
         assertThat(me(session.cookie()).statusCode()).isEqualTo(401);
         HttpResponse<String> statement = get("/accounts/" + session.accountId() + "/statement", session.cookie());
         assertThat(statement.statusCode()).isEqualTo(401);
@@ -89,7 +105,7 @@ class AuthSessionHttpTest {
         HttpResponse<String> balance = get("/accounts/" + session.accountId(), session.cookie());
         assertThat(balance.statusCode()).isEqualTo(401);
         assertThat(balance.body()).contains("AUTHENTICATION_REQUIRED");
-        // As credenciais continuam valendo: basta entrar de novo.
+        // Credentials remain valid; signing in again works.
         Session again = api.login(session.email(), TestUsers.PASSWORD);
         assertThat(get("/accounts/" + session.accountId(), again.cookie()).body()).isEqualTo("0");
     }

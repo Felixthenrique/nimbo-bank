@@ -19,14 +19,13 @@ import com.nimbo.security.SoftwareAuthenticator;
 import com.nimbo.security.TestAuth;
 
 /**
- * Reinício de verdade: sobe a aplicação inteira (Tomcat em porta aleatória), usa a API por HTTP,
- * fecha o contexto e sobe outro apontando para o mesmo banco de teste.
+ * Real restart test: start the full application (Tomcat on a random port), exercise the public HTTP API, close
+ * the context, and start another one against the same test database.
  *
- * <p>Precisa sobreviver: saldos, extrato (mesmos transactionId, horários e cópias de Pix), chaves Pix
- * com o mesmo keyId, hash do PIN, contador de tentativas, bloqueio e aparelhos WebAuthn com o
- * contador de assinaturas, e o login (e-mail + hash da senha). Não pode sobreviver (de propósito):
- * tokens de autorização, desafios WebAuthn pendentes e sessões de login, que ficam só em memória;
- * depois do reinício o cookie antigo dá 401 e é preciso entrar de novo com a senha.
+ * <p>Balances, statements (including transaction IDs, timestamps and Pix metadata), Pix key IDs, PIN hashes,
+ * attempt counters, lockouts, WebAuthn devices and signature counters, email and password hashes must survive.
+ * Authorization tokens, pending WebAuthn challenges, and login sessions intentionally reside only in memory and
+ * must not survive: after restart an old cookie returns 401 and the user must sign in again.
  */
 class RestartPersistenceTest {
 
@@ -53,7 +52,7 @@ class RestartPersistenceTest {
         String bobEmail = TestUsers.freshEmail("bob.reinicio");
         String oldAliceCookie;
 
-        // Primeira execução do servidor.
+        // First server instance.
         try (App app = App.start()) {
             alice = app.createAccount(aliceEmail);
             bob = app.createAccount(bobEmail);
@@ -73,7 +72,7 @@ class RestartPersistenceTest {
             app.ok(app.post("/transfers", "{\"fromAccountId\": \"" + alice + "\", \"toAccountId\": \"" + bob
                     + "\", \"amountCents\": 500}", transferToken));
 
-            // Aparelho cadastrado e usado uma vez (contador 1).
+            // Register the device and use it once (counter 1).
             JsonNode registration = app.json(app.post("/accounts/" + alice
                     + "/security/webauthn/registration-options", "{\"pin\": \"" + PIN + "\"}"));
             app.expect(201, app.post("/accounts/" + alice + "/security/webauthn/registrations",
@@ -84,11 +83,11 @@ class RestartPersistenceTest {
                     credentialBody(assertion, device.assert_(assertion.get("publicKey")))))).get("token").asText();
             app.ok(app.post("/accounts/" + alice + "/withdrawals", "{\"amountCents\": 100}", deviceToken));
 
-            // Ficam pendentes de propósito: um token emitido e um desafio aberto.
+            // Intentionally leave one issued token and one open challenge pending.
             unusedToken = app.token(alice, TestAuth.withdrawal(100));
             pendingChallenge = app.assertionOptions(alice, TestAuth.withdrawal(100));
 
-            // Duas tentativas erradas: restam 3.
+            // Two incorrect attempts leave three remaining.
             app.expect(403, app.verifyPin(alice, WRONG));
             app.expect(403, app.verifyPin(alice, WRONG));
 
@@ -97,20 +96,20 @@ class RestartPersistenceTest {
             bobKeys = app.get("/accounts/" + bob + "/pix-keys").body();
         }
 
-        // Segunda execução: mesmo banco, memória nova.
+        // Second server instance: same database, fresh memory.
         try (App app = App.start()) {
-            // A sessão do navegador ficou na memória do servidor antigo: o cookie velho não vale mais.
+            // The browser session was held by the previous server; its old cookie is no longer valid.
             HttpResponse<String> stale = app.api.send(HttpRequest.newBuilder(app.api.uri("/accounts/" + alice)).GET(),
                     new LiveApi.Session(alice, aliceEmail, oldAliceCookie, null, null));
             assertThat(stale.statusCode()).isEqualTo(401);
             assertThat(stale.body()).contains("AUTHENTICATION_REQUIRED").doesNotContain("10000");
-            // E-mail e hash da senha ficaram no banco: senha errada recusa, a certa entra de novo.
+            // The email and password hash persisted: incorrect password fails, correct password allows login again.
             assertThat(app.api.send(app.api.jsonPost("/auth/login", "{\"email\": \"" + aliceEmail
                     + "\", \"password\": \"senha-errada-123\"}"), app.api.anonymous()).statusCode()).isEqualTo(401);
             app.login(aliceEmail);
             app.login(bobEmail);
 
-            // O comprovante idempotente também sobrevive ao reinício e ao novo login.
+            // The idempotent receipt also survives the restart and new login.
             JsonNode recovered = app.json(app.get("/accounts/" + alice + "/movements/" + depositKey));
             assertThat(recovered.get("status").asText()).isEqualTo("COMPLETED");
             assertThat(recovered.get("receipt")).isEqualTo(JSON.readTree(depositReceipt));
@@ -130,12 +129,12 @@ class RestartPersistenceTest {
             JsonNode bobSide = JSON.readTree(bobStatement).at("/transactions/0");
             assertThat(bobSide.get("transactionId")).isEqualTo(statement.at("/transactions/1/transactionId"));
 
-            // Mesma chave, mesmo keyId: a consulta feita antes do reinício continua valendo.
+            // Same key and keyId: the lookup performed before restart remains valid.
             assertThat(app.get("/accounts/" + bob + "/pix-keys").body()).isEqualTo(bobKeys);
             assertThat(app.json(app.get("/accounts/" + alice + "/pix/recipient?key=" + email)).get("keyId").asText())
                     .isEqualTo(keyId);
 
-            // PIN e tentativas continuam gravados; ninguém cadastra outro PIN depois do reinício.
+            // PIN and failed attempts persist; the restart must not allow another PIN registration.
             JsonNode security = app.json(app.get("/accounts/" + alice + "/security"));
             assertThat(security.get("pinConfigured").asBoolean()).isTrue();
             assertThat(security.get("remainingAttempts").asInt()).isEqualTo(3);
@@ -144,7 +143,7 @@ class RestartPersistenceTest {
                     "{\"pin\": \"135792\", \"pinConfirmation\": \"135792\"}").body())
                     .contains("PIN_ALREADY_CONFIGURED");
 
-            // O que era só da memória não vale mais.
+            // Anything stored only in memory is no longer valid.
             HttpResponse<String> oldToken = app.post("/accounts/" + alice + "/withdrawals", "{\"amountCents\": 100}",
                     unusedToken);
             assertThat(oldToken.statusCode()).isEqualTo(403);
@@ -154,7 +153,7 @@ class RestartPersistenceTest {
                     .contains("WEBAUTHN_CHALLENGE_INVALID");
             assertThat(app.get("/accounts/" + alice).body()).isEqualTo("7900");
 
-            // O aparelho cadastrado continua autorizando, e o contador gravado barra respostas antigas.
+            // The registered device can still authorize; the persisted counter rejects stale responses.
             JsonNode fresh = app.assertionOptions(alice, TestAuth.withdrawal(100));
             app.expect(201, app.post("/accounts/" + alice + "/security/webauthn/authorizations",
                     credentialBody(fresh, device.assertWithCounter(fresh.get("publicKey"), 10))));
@@ -166,18 +165,18 @@ class RestartPersistenceTest {
             assertThat(jdbc.queryForObject("select signature_count from webauthn_credentials where credential_id = ?",
                     Long.class, device.credentialIdB64())).isEqualTo(10L);
 
-            // Remover a chave depois não muda o extrato já gravado.
+            // Removing a key does not change previously persisted statements.
             String bobKeyId = app.json(app.get("/accounts/" + bob + "/pix-keys")).get(0).get("keyId").asText();
             app.expect(204, app.delete("/accounts/" + bob + "/pix-keys/" + bobKeyId));
             assertThat(app.get("/accounts/" + alice + "/statement").body()).isEqualTo(aliceStatement);
 
-            // Mais três erros completam as cinco tentativas e bloqueiam a conta.
+            // Three more failures complete five attempts and lock the account.
             app.expect(403, app.verifyPin(alice, WRONG));
             app.expect(403, app.verifyPin(alice, WRONG));
             app.expect(429, app.verifyPin(alice, WRONG));
         }
 
-        // Terceira execução: o bloqueio também sobrevive ao reinício.
+        // Third server instance: verify the lockout also survives restart.
         try (App app = App.start()) {
             app.login(aliceEmail);
             HttpResponse<String> locked = app.verifyPin(alice, PIN);
@@ -194,7 +193,7 @@ class RestartPersistenceTest {
         return body.toString();
     }
 
-    /** Uma execução completa do servidor, falando com ele só por HTTP (com sessão e CSRF de verdade). */
+    /** A complete server instance exercised only over HTTP with real sessions and CSRF protection. */
     private static final class App implements AutoCloseable {
         final ConfigurableApplicationContext context;
         final LiveApi api;

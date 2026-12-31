@@ -11,6 +11,7 @@ import {
   forgetCsrf,
   getBalance,
   getStatement,
+  getStatementPage,
   isUuid,
   listPixKeys,
   login,
@@ -67,6 +68,32 @@ afterEach(() => {
 });
 
 describe('requisições', () => {
+  it.each(['caller', 'timeout'] as const)('cancels a statement page through the %s signal', async (source) => {
+    const caller = new AbortController();
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+    try {
+      const fetchMock = stub(vi.fn((_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          if (!signal) { reject(new Error('Missing request signal')); return; }
+          if (signal.aborted) reject(signal.reason);
+          else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        })));
+      const result = failure(getStatementPage(A, { signal: caller.signal }));
+      expect(fetchMock).toHaveBeenCalledOnce();
+      const fetchSignal = fetchMock.mock.calls[0][1]?.signal;
+      expect(fetchSignal?.aborted).toBe(false);
+      expect(timeout).toHaveBeenCalledWith(15_000);
+      (source === 'caller' ? caller : deadline).abort();
+      expect(fetchSignal?.aborted).toBe(true);
+      expect(await result).toMatchObject({ kind: 'network', uncertain: false });
+      expect((source === 'caller' ? deadline : caller).signal.aborted).toBe(false);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('cria a conta de teste com POST /api/auth/register, sem guardar a senha', async () => {
     const user = { accountId: A, email: 'ana@nimbo.test', holderName: 'Ana Nuvem' };
     const fetchMock = reply(201, user);
@@ -300,6 +327,9 @@ describe('Pix simulado', () => {
     [400, 'AMBIGUOUS_PIX_KEY', 'pix_key_ambiguous'],
     [409, 'PIX_KEY_ALREADY_REGISTERED', 'pix_key_taken'],
     [422, 'PIX_KEY_LIMIT_REACHED', 'pix_key_limit'],
+    [429, 'DEMO_RECIPIENT_LIMIT_REACHED', 'throttled'],
+    [429, 'DEMO_CAPACITY_REACHED', 'throttled'],
+    [429, 'EDGE_RATE_LIMIT', 'throttled'],
     [400, 'INVALID_DESCRIPTION', 'invalid'],
   ])('%i %s → %s', async (status, code, kind) => {
     problem(status, code);

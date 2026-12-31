@@ -14,6 +14,19 @@ class CreditPolicyTest {
         assertThat(CreditPolicy.income(0)).isEqualTo(150_000);
         assertThat(CreditPolicy.income(Integer.MAX_VALUE)).isEqualTo(1_000_000);
     }
+    @Test void approvedLimitsAlwaysRoundDownToWholeHundreds() {
+        int previous=0;
+        for(int opening=50_000;opening<=3_000_000;opening+=13_731) {
+            int limit=CreditPolicy.starterLimit(opening);
+            assertThat(limit%10_000).isZero();
+            assertThat(limit).isGreaterThanOrEqualTo(previous);
+            previous=limit;
+        }
+        assertThat(CreditPolicy.roundedLimit(9999)).isZero();
+        assertThat(CreditPolicy.roundedLimit(10000)).isEqualTo(10000);
+        assertThat(CreditPolicy.roundedLimit(14999)).isEqualTo(10000);
+        assertThat(CreditPolicy.roundedLimit(-1)).isZero();
+    }
     @Test void installmentsUseExactDecimalCalculationAndNeverExceedBudget() {
         assertThat(CreditPolicy.installment(400_000,12,300)).isEqualTo(40_185);
         int max=CreditPolicy.maxPrincipal(45_000,12,300,3_000_000);

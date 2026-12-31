@@ -13,12 +13,12 @@ import jakarta.persistence.LockModeType;
 
 interface PinCredentialRepository extends JpaRepository<PinCredential, UUID> {
 
-    /** Trava o PIN da conta: tentativas simultâneas são conferidas e contadas uma de cada vez. */
+    /** Locks the account PIN so concurrent attempts are verified and counted one at a time. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from PinCredential p where p.accountId = :accountId")
     Optional<PinCredential> findForUpdate(@Param("accountId") UUID accountId);
 
-    /** Cadastro inicial: devolve 0, sem erro de SQL, se a conta já tiver PIN. */
+    /** Initial registration returns 0 without a SQL error if the account already has a PIN. */
     @Modifying
     @Query(value = """
             insert into pin_credentials (account_id, salt, iterations, pin_hash, failed_attempts)

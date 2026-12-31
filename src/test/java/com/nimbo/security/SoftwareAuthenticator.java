@@ -21,12 +21,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /**
- * Autenticador WebAuthn em software, só para testes: gera um par de chaves P-256 de verdade,
- * monta authenticatorData/clientDataJSON/attestationObject e assina como um aparelho faria.
+ * Test-only WebAuthn software authenticator. Creates a real P-256 key pair, builds
+ * authenticatorData/clientDataJSON/attestationObject, and signs as a device would.
  *
- * <p>Não é biometria nem credencial real: serve para provar que o servidor confere desafio,
- * origem, RP ID, flags, assinatura e contador com a biblioteca da Yubico. Os campos públicos
- * permitem simular aparelhos com defeito ou mal-intencionados.
+ * <p>This is not biometric authentication or a real user credential: it verifies that the server checks the
+ * challenge, origin, RP ID, flags, signature, and counter through the Yubico library. Public fields let tests
+ * simulate faulty or hostile authenticators.
  */
 public final class SoftwareAuthenticator {
 
@@ -56,7 +56,7 @@ public final class SoftwareAuthenticator {
         return B64.encodeToString(credentialId);
     }
 
-    /** Resposta a navigator.credentials.create(), no formato JSON do WebAuthn L3. */
+    /** Response to navigator.credentials.create() in WebAuthn Level 3 JSON format. */
     public ObjectNode register(JsonNode publicKey) throws Exception {
         userHandle = Base64.getUrlDecoder().decode(publicKey.path("user").path("id").asText());
         byte[] clientData = clientData("webauthn.create", publicKey.path("challenge").asText());
@@ -64,7 +64,7 @@ public final class SoftwareAuthenticator {
         auth.write(sha256(rpId.getBytes(StandardCharsets.UTF_8)));
         auth.write(flags | AT);
         auth.write(ByteBuffer.allocate(4).putInt((int) counter).array());
-        auth.write(new byte[16]); // AAGUID zerado: sem atestado
+        auth.write(new byte[16]); // Zero AAGUID: no attestation.
         auth.write(ByteBuffer.allocate(2).putShort((short) credentialId.length).array());
         auth.write(credentialId);
         auth.write(coseKey());
@@ -81,7 +81,7 @@ public final class SoftwareAuthenticator {
         return credential(response);
     }
 
-    /** Resposta a navigator.credentials.get(). Cada chamada incrementa o contador. */
+    /** Response to navigator.credentials.get(). Every call increments the counter. */
     public ObjectNode assert_(JsonNode publicKey) throws Exception {
         counter++;
         return assertWithCounter(publicKey, counter);
@@ -128,7 +128,7 @@ public final class SoftwareAuthenticator {
         return JSON.writeValueAsBytes(data);
     }
 
-    // Chave pública no formato COSE (EC2, ES256, P-256).
+    // COSE-format public key (EC2, ES256, P-256).
     private byte[] coseKey() {
         ECPublicKey key = (ECPublicKey) keys.getPublic();
         Map<Object, Object> cose = new LinkedHashMap<>();
@@ -152,7 +152,7 @@ public final class SoftwareAuthenticator {
         return MessageDigest.getInstance("SHA-256").digest(data);
     }
 
-    /** Codificador CBOR mínimo: inteiros, bytes, texto e mapas — o suficiente para WebAuthn. */
+    /** Minimal CBOR encoder supporting integers, bytes, text, and maps, sufficient for WebAuthn. */
     static final class Cbor {
         static byte[] encode(Object value) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -202,7 +202,7 @@ public final class SoftwareAuthenticator {
         }
     }
 
-    // Evita aviso de campo não usado ao comparar IDs nos testes.
+    // Suppress an unused-field warning when comparing IDs in tests.
     boolean sameId(String base64Url) {
         return Arrays.equals(credentialId, Base64.getUrlDecoder().decode(base64Url));
     }

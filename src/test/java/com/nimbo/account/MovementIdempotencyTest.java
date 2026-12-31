@@ -65,7 +65,7 @@ class MovementIdempotencyTest {
         movement("/accounts/" + account + "/deposits", "{\"amountCents\":501}", key, null)
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT"));
         credit(account, 500, UUID.randomUUID().toString());
-        assertThat(credit(account, 500, key)).isEqualTo(original);  // saldo e data originais
+        assertThat(credit(account, 500, key)).isEqualTo(original);  // Original balance and timestamp.
         balance(account, 1000, 2);
     }
 
@@ -104,7 +104,7 @@ class MovementIdempotencyTest {
         String fresh = TestAuth.token(mvc, source, operation);
         assertThat(movement("/transfers", body, key, fresh).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString()).isEqualTo(original);
-        // A mesma resposta também pode ser recuperada com o token já gasto.
+        // The same response remains recoverable after the authorization token is consumed.
         assertThat(movement("/transfers", body, key, token).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString()).isEqualTo(original);
         movement("/transfers", body, UUID.randomUUID().toString(), token).andExpect(status().isForbidden())

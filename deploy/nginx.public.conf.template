@@ -1,0 +1,179 @@
+# Loaded in Nginx's http context. Only NIMBO_PUBLIC_HOST is substituted.
+# The HTTP listener is reachable only on the dedicated tunnel bridge.
+map $realip_remote_addr $nimbo_connector_peer {
+    default 0;
+    172.30.240.19 1;
+}
+
+# Cache only successful immutable build assets; API responses and errors never cache.
+map "$status:$uri" $nimbo_cache_control {
+    default "no-store";
+    ~^(200|304):/assets/ "public, max-age=3600";
+}
+
+# Empty map results are excluded from a limit zone.
+map $uri $nimbo_api_ip {
+    default "";
+    ~^/api/ $binary_remote_addr;
+}
+map $uri $nimbo_api_total {
+    default "";
+    ~^/api/ api;
+}
+map "$request_method:$uri" $nimbo_mutation_ip {
+    default "";
+    ~^(POST|PUT|PATCH|DELETE):/api/ $binary_remote_addr;
+}
+map "$request_method:$uri" $nimbo_mutation_total {
+    default "";
+    ~^(POST|PUT|PATCH|DELETE):/api/ mutation;
+}
+map "$request_method:$uri" $nimbo_sensitive_ip {
+    default "";
+    ~^POST:/api/auth/(login|register|guest)$ $binary_remote_addr;
+    ~^(POST|PUT):/api/accounts/[^/]+/security/ $binary_remote_addr;
+}
+map "$request_method:$uri" $nimbo_sensitive_total {
+    default "";
+    ~^POST:/api/auth/(login|register|guest)$ sensitive;
+    ~^(POST|PUT):/api/accounts/[^/]+/security/ sensitive;
+}
+
+# CSRF can allocate a new anonymous server session. Bound this path separately.
+map "$request_method:$uri" $nimbo_csrf_ip {
+    default "";
+    ~^(GET|HEAD):/api/auth/csrf$ $binary_remote_addr;
+}
+map "$request_method:$uri" $nimbo_csrf_total {
+    default "";
+    ~^(GET|HEAD):/api/auth/csrf$ csrf;
+}
+
+# Per-browser traffic and total traffic have independent bounded budgets.
+# The backend's original login/PIN limits remain in force, plus public demo quotas.
+limit_req_zone $binary_remote_addr zone=nimbo_public_ip:10m rate=25r/s;
+limit_req_zone $server_name zone=nimbo_public_total:1m rate=100r/s;
+limit_req_zone $nimbo_api_ip zone=nimbo_api_ip:10m rate=8r/s;
+limit_req_zone $nimbo_api_total zone=nimbo_api_total:1m rate=35r/s;
+limit_req_zone $nimbo_mutation_ip zone=nimbo_mutation_ip:10m rate=2r/s;
+limit_req_zone $nimbo_mutation_total zone=nimbo_mutation_total:1m rate=8r/s;
+limit_req_zone $nimbo_sensitive_ip zone=nimbo_sensitive_ip:10m rate=10r/m;
+limit_req_zone $nimbo_sensitive_total zone=nimbo_sensitive_total:1m rate=60r/m;
+limit_req_zone $nimbo_csrf_ip zone=nimbo_csrf_ip:10m rate=20r/m;
+limit_req_zone $nimbo_csrf_total zone=nimbo_csrf_total:1m rate=120r/m;
+
+limit_conn_zone $binary_remote_addr zone=nimbo_public_conn_ip:10m;
+limit_conn_zone $server_name zone=nimbo_public_conn_total:1m;
+limit_conn_zone $nimbo_api_ip zone=nimbo_api_conn_ip:10m;
+limit_conn_zone $nimbo_api_total zone=nimbo_api_conn_total:1m;
+
+server {
+    listen 172.30.240.18:8080 default_server;
+    server_name ${NIMBO_PUBLIC_HOST};
+    server_tokens off;
+    root /usr/share/nginx/html;
+    index index.html;
+    client_max_body_size 256k;
+    client_header_timeout 10s;
+    client_body_timeout 15s;
+    send_timeout 15s;
+    keepalive_timeout 20s;
+
+    # Real-IP processing is restricted to exactly the connector's original TCP peer.
+    set_real_ip_from 172.30.240.19/32;
+    real_ip_header CF-Connecting-IP;
+    real_ip_recursive off;
+
+    # Direct requests from another container, the host, or the gateway are denied,
+    # regardless of what forwarding headers they send. Missing/malformed IPs fail closed.
+    if ($nimbo_connector_peer = 0) { return 403; }
+    if ($http_cf_connecting_ip = "") { return 400; }
+    if ($http_cf_connecting_ip ~ ",") { return 400; }
+    if ($remote_addr = $realip_remote_addr) { return 400; }
+    # Cloudflare supplies the visitor scheme; do not treat a plaintext request as HTTPS.
+    if ($http_x_forwarded_proto != "https") { return 403; }
+    if ($host != "${NIMBO_PUBLIC_HOST}") { return 421; }
+
+    limit_req zone=nimbo_public_ip burst=40 nodelay;
+    limit_req zone=nimbo_public_total burst=100 nodelay;
+    limit_req zone=nimbo_api_ip burst=16 nodelay;
+    limit_req zone=nimbo_api_total burst=40 nodelay;
+    limit_req zone=nimbo_mutation_ip burst=4 nodelay;
+    limit_req zone=nimbo_mutation_total burst=10 nodelay;
+    limit_req zone=nimbo_sensitive_ip burst=5 nodelay;
+    limit_req zone=nimbo_sensitive_total burst=10 nodelay;
+    limit_req zone=nimbo_csrf_ip burst=8 nodelay;
+    limit_req zone=nimbo_csrf_total burst=20 nodelay;
+    limit_req_status 429;
+    limit_req_log_level notice;
+    limit_conn nimbo_public_conn_ip 10;
+    limit_conn nimbo_public_conn_total 80;
+    limit_conn nimbo_api_conn_ip 6;
+    limit_conn nimbo_api_conn_total 24;
+    limit_conn_status 429;
+    limit_conn_log_level notice;
+
+    # Financial demo requests can contain test-account identifiers and search terms.
+    access_log off;
+
+    # Production React uses inline style attributes, same-origin fetches, canvas,
+    # image data/blob URLs, and optional device camera/WebAuthn. No external scripts.
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), publickey-credentials-get=(self), publickey-credentials-create=(self)" always;
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header Cache-Control $nimbo_cache_control always;
+
+    location = /api {
+        return 404;
+    }
+
+    location ^~ /api/ {
+        # Both the upstream destination and the proxy's source IP are fixed.
+        proxy_bind 172.30.240.2;
+        proxy_pass http://172.30.240.3:8080/;
+        proxy_http_version 1.1;
+        proxy_request_buffering on;
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 15s;
+
+        # Explicit request-header allowlist, not a partial blacklist. Nginx normalizes
+        # body-transfer headers itself. No client-provided forwarding/IP header survives.
+        proxy_pass_request_headers off;
+        proxy_set_header Host $host;
+        proxy_set_header Connection "";
+        proxy_set_header Content-Type $http_content_type;
+        proxy_set_header Accept $http_accept;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header Referer $http_referer;
+        proxy_set_header X-CSRF-TOKEN $http_x_csrf_token;
+        proxy_set_header X-Nimbo-Authorization $http_x_nimbo_authorization;
+        proxy_set_header Idempotency-Key $http_idempotency_key;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port 443;
+
+        # Apply one coherent response policy on the public origin, including errors.
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Expires;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header Referrer-Policy;
+        proxy_hide_header Strict-Transport-Security;
+        proxy_hide_header Permissions-Policy;
+        proxy_hide_header Content-Security-Policy;
+    }
+
+    location /assets/ {
+        try_files $uri =404;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

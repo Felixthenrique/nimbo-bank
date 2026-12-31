@@ -10,7 +10,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** Linha da tabela {@code pix_keys}. Fora do pacote, a chave circula como {@link PixKey}. */
+/** Maps a {@code pix_keys} row. Outside this package the key is exposed as {@link PixKey}. */
 @Entity
 @Table(name = "pix_keys")
 class StoredPixKey {
@@ -33,7 +33,7 @@ class StoredPixKey {
     private Instant createdAt;
 
     protected StoredPixKey() {
-        // Exigido pelo JPA.
+        // Required by JPA.
     }
 
     PixKey toPixKey() {

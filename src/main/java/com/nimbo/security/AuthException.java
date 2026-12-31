@@ -5,8 +5,8 @@ import java.util.Map;
 import org.springframework.http.HttpStatus;
 
 /**
- * Erro da confirmação de movimentações. O código é estável para o frontend; as mensagens
- * nunca incluem o PIN, o token ou dados da credencial.
+ * Movement confirmation error. Its code is stable for the frontend; messages never include PINs, tokens, or
+ * credential data.
  */
 public class AuthException extends RuntimeException {
 
@@ -19,12 +19,12 @@ public class AuthException extends RuntimeException {
         PIN_ALREADY_CONFIGURED(HttpStatus.CONFLICT),
         PIN_INCORRECT(HttpStatus.FORBIDDEN),
         PIN_LOCKED(HttpStatus.TOO_MANY_REQUESTS),
-        // Saída de dinheiro sem o cabeçalho de autorização.
+        // Outgoing movement without the authorization header.
         AUTHORIZATION_REQUIRED(HttpStatus.UNAUTHORIZED),
         AUTHORIZATION_INVALID(HttpStatus.FORBIDDEN),
         AUTHORIZATION_EXPIRED(HttpStatus.FORBIDDEN),
         AUTHORIZATION_ALREADY_USED(HttpStatus.FORBIDDEN),
-        // Token válido, mas emitido para outra movimentação (outro valor, destino, conta...).
+        // Valid token issued for a different movement (amount, destination, account, etc.).
         AUTHORIZATION_MISMATCH(HttpStatus.FORBIDDEN),
         WEBAUTHN_DISABLED(HttpStatus.CONFLICT),
         WEBAUTHN_NOT_REGISTERED(HttpStatus.CONFLICT),
@@ -60,7 +60,7 @@ public class AuthException extends RuntimeException {
         return code;
     }
 
-    /** Dados extras do problema, como tentativas restantes ou segundos até o desbloqueio. */
+    /** Additional problem details such as remaining attempts or seconds until unlock. */
     public Map<String, Object> getProperties() {
         return properties;
     }

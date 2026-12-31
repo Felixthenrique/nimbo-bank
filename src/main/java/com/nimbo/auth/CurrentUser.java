@@ -4,7 +4,7 @@ import org.springframework.security.authentication.AuthenticationCredentialsNotF
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
-/** Usuário logado na requisição atual. Sem login válido, vira 401 pelo ponto de entrada JSON. */
+/** Authenticated user of the current request. Without a valid sign-in, the JSON authentication entry point returns 401. */
 public final class CurrentUser {
 
     private CurrentUser() {

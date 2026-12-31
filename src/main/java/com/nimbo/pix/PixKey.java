@@ -5,6 +5,6 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
-/** Chave Pix cadastrada. A conta dona da chave fica só no servidor e não aparece no JSON. */
+/** Registered Pix key. The owning account remains server-side and is not included in JSON. */
 public record PixKey(UUID keyId, PixKeyType type, String value, Instant createdAt, @JsonIgnore UUID accountId) {
 }

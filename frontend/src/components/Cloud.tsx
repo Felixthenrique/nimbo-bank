@@ -112,3 +112,38 @@ export function Mascot({ mood, size = 96 }: { mood: Mood; size?: number }) {
     </div>
   );
 }
+
+/** The score illustration follows Nimbo's wider, soft-blue cloud in the approved design. */
+export function ScoreMascot({ mood, size = 188 }: { mood: Exclude<Mood, 'busy'>; size?: number }) {
+  const id = useId();
+  const markColor = mood === 'sad' ? '#d54c46' : '#2284bc';
+  return <div className={'score-mascot mascot--' + mood} style={{ width: size }} aria-hidden="true">
+    <svg viewBox="0 0 224 152" width={size}>
+      <defs><linearGradient id={id} x1="0" y1="0" x2=".6" y2="1">
+        <stop offset="0%" stopColor="#b6ddf0" />
+        <stop offset="100%" stopColor="#9bcfe9" />
+      </linearGradient></defs>
+      <path fill={'url(#' + id + ')'} d="M52 146C26 146 6 126 6 100C6 74 27 53 53 53C56 53 59 53 62 54C69 28 91 10 118 10C147 10 169 29 176 54C202 57 218 77 218 100C218 126 197 146 171 146Z" transform="translate(0 4) scale(.96 .93)" />
+      <g fill="#12263d" stroke="#12263d" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round">
+        {mood === 'calm' && <>
+          <ellipse cx="84" cy="91" rx="4.5" ry="7.5" stroke="none" />
+          <ellipse cx="142" cy="91" rx="4.5" ry="7.5" stroke="none" />
+          <path d="M103 113h20" fill="none" />
+        </>}
+        {mood === 'sad' && <>
+          <path d="M68 87q12 0 20-10M137 77q9 10 21 10" fill="none" />
+          <ellipse cx="84" cy="99" rx="4.5" ry="7" stroke="none" />
+          <ellipse cx="142" cy="99" rx="4.5" ry="7" stroke="none" />
+          <path d="M101 121q12-15 24 0" fill="none" />
+        </>}
+        {mood === 'happy' && <>
+          <path d="M70 94q13-20 26 0M130 94q13-20 26 0M99 113q14 22 28 0" fill="none" />
+        </>}
+      </g>
+      <g fill="none" stroke={markColor} strokeWidth="7" strokeLinecap="round">
+        <path d="M177 27l7-17M189 36l15-12" />
+        {mood !== 'calm' && <path d="M199 49l18-5" />}
+      </g>
+    </svg>
+  </div>;
+}

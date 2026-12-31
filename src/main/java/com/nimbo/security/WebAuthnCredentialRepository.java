@@ -16,7 +16,7 @@ interface WebAuthnCredentialRepository extends JpaRepository<WebAuthnCredential,
 
     boolean existsByAccountId(UUID accountId);
 
-    /** Grava a credencial e devolve 1; devolve 0 se o ID já existir (um ID nunca troca de dono). */
+    /** Inserts the credential and returns 1, or returns 0 if the ID already exists. A credential ID never changes ownership. */
     @Transactional
     @Modifying
     @Query(value = """

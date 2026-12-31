@@ -44,6 +44,24 @@ function fillRegistration(overrides: Partial<Record<string, string>> = {}) {
 }
 
 describe('Welcome', () => {
+  it('abre acesso temporário sem pedir e-mail ou senha e impede cliques repetidos', async () => {
+    let finish!: (reply: Response) => void;
+    const fakeGuest = { ...USER, guestExpiresAt: '2026-12-23T13:30:00Z' };
+    fetchMock.mockReturnValue(new Promise<Response>(resolve => { finish = resolve; }));
+    const onSignedIn = vi.fn();
+    render(<Welcome notice={null} onSignedIn={onSignedIn} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Experimentar sem cadastro' }));
+    const busy = await screen.findByRole('button', { name: 'Preparando sua conta…' });
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(busy);
+    finish(json(201, fakeGuest));
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledWith(fakeGuest));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/guest');
+    expect(body(fetchMock.mock.calls[0])).toEqual({});
+    expect(localStorage.length).toBe(0);
+  });
+
   it('entra com e-mail normalizado e senha, com CSRF e sem guardar nada no navegador', async () => {
     fetchMock.mockResolvedValue(json(200, USER));
     const onSignedIn = vi.fn();

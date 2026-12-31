@@ -1,9 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#26364A"/>
-  <g fill="#F9F9F6" transform="translate(0 6)">
-    <circle cx="19" cy="30" r="10"/>
-    <circle cx="45" cy="30" r="10"/>
-    <circle cx="31" cy="22" r="13"/>
-    <rect x="19" y="26" width="26" height="14"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Nimbo — Companhia</title>
+  <rect width="512" height="512" rx="116" fill="#26364A"/>
+  <path d="M152 350C111 350 81 320 81 282C81 244 109 213 147 210C156 159 200 124 253 124C307 124 352 161 362 210C401 214 431 244 431 282C431 321 400 350 359 350Z" fill="#DBE7EE"/>
+  <path d="M207 261v8m98-8v8" stroke="#26364A" stroke-width="13" stroke-linecap="round"/>
+  <path d="M237 282Q256 299 275 282" stroke="#26364A" stroke-width="10" stroke-linecap="round" fill="none"/>
 </svg>

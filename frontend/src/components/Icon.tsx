@@ -2,7 +2,7 @@ import {
   ArrowDownToLine, ArrowUpToLine, ArrowLeftRight, ReceiptText, ChevronLeft,
   RefreshCw, Copy, Plus, Check, KeyRound, Trash2, Search, Shuffle, Mail,
   IdCard, Smartphone, Eye, EyeOff, QrCode, ScanQrCode, ClipboardPaste, CreditCard,
-  Cloud, House, LayoutGrid, Pencil, ShieldCheck, LogOut, CircleX, HandCoins, Banknote, Share2, CalendarDays, LockKeyhole, UserRound, Camera, CameraOff, ImageUp, Download, Send, ChevronRight,
+  Cloud, House, LayoutGrid, Pencil, ShieldCheck, LogOut, CircleX, HandCoins, Banknote, Share2, CalendarDays, LockKeyhole, UserRound, Camera, CameraOff, ImageUp, Download, Send, ChevronRight, Gauge,
 } from 'lucide-react';
 
 const icons = {
@@ -41,6 +41,7 @@ const icons = {
   logout: LogOut,
   closeAccount: CircleX,
   loan: HandCoins,
+  score: Gauge,
   camera: Camera,
   cameraOff: CameraOff,
   image: ImageUp,

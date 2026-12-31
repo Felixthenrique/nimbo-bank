@@ -158,7 +158,7 @@ export function ConfirmMovement({ accountId, operation, summary, actionLabel, on
         <div className="card stack">
           <h2 className="card__title">Cadastre seu PIN de movimentação</h2>
           <p className="muted">
-            6 dígitos para confirmar movimentações. Depois do cadastro, confirme este Pix.
+            6 dígitos para confirmar movimentações. Depois do cadastro, confirme {operation.type === 'PIX' ? 'este Pix' : 'esta operação'}.
           </p>
           <PinSetup
             accountId={accountId}
