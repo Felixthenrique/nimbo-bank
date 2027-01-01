@@ -17,6 +17,7 @@ import {
   registerPixKey,
   removePixKey,
   authorizeWithPin,
+  authorizeRecentPurchase,
   createPin,
   getSecurity,
   sendPix as rawSendPix,
@@ -253,8 +254,11 @@ describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
     expect(picked.amountCents).toBeLessThanOrEqual(20000);
     expect((await getCreditCard(account)).usedLimitCents).toBe(0);
     const installments=Math.min(2,picked.maxInstallments);
-    const op:MovementOperation={type:'CARD_PURCHASE',amountCents:picked.amountCents,description:picked.merchant,installments,toAccountId:picked.catalogId};
-    const bought=await makeCardPurchase(account,picked.amountCents,picked.merchant,installments,await tokenFor(account,op),picked.catalogId);
+    const op:Extract<MovementOperation,{type:'CARD_PURCHASE'}>={type:'CARD_PURCHASE',amountCents:picked.amountCents,description:picked.merchant,installments,toAccountId:picked.catalogId};
+    await tokenFor(account,op);
+    const recent=await authorizeRecentPurchase(account,op);
+    expect(recent.method).toBe('RECENT_PURCHASE');
+    const bought=await makeCardPurchase(account,picked.amountCents,picked.merchant,installments,recent.token,picked.catalogId);
     expect(bought.catalogId).toBe(picked.catalogId);
     expect(bought.itemName).toBe(picked.itemName);
     expect((await getCreditCard(account)).usedLimitCents).toBe(picked.amountCents);

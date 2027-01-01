@@ -44,17 +44,23 @@ public class MovementAuthorizations {
     private final Duration ttl;
 
     private final SessionScope sessionScope;
+    private final RecentPurchaseAccess recentPurchaseAccess;
 
     // Unit tests outside an HTTP request use a fixed SessionScope value.
     public MovementAuthorizations(Clock clock, SecurityProperties properties) {
         this(clock, properties, new SessionScope());
     }
 
-    @Autowired
     public MovementAuthorizations(Clock clock, SecurityProperties properties, SessionScope sessionScope) {
+        this(clock, properties, sessionScope, null);
+    }
+
+    @Autowired
+    MovementAuthorizations(Clock clock, SecurityProperties properties, SessionScope sessionScope, RecentPurchaseAccess recentPurchaseAccess) {
         this.clock = clock;
         this.ttl = properties.authorizationTtl();
         this.sessionScope = sessionScope;
+        this.recentPurchaseAccess = recentPurchaseAccess;
     }
 
     public record Issued(String token, Instant expiresAt) {
@@ -66,16 +72,32 @@ public class MovementAuthorizations {
     }
 
     // scope: the login session that confirmed the operation; only that session can use the token.
-    private record Grant(MovementIntent intent, Instant expiresAt, AtomicBoolean used, String scope) {
+    private record Grant(MovementIntent intent, Instant expiresAt, AtomicBoolean used, String scope, String purchasePinVersion) {
     }
 
     Issued issue(MovementIntent intent) {
+        return issue(intent, clock.instant().plus(ttl), null);
+    }
+
+    Issued issueRecentPurchase(MovementIntent intent) {
+        if (intent.kind() != MovementIntent.Kind.CARD_PURCHASE || intent.toAccountId() == null) {
+            throw new AuthException(Code.INVALID_OPERATION, "Recent access is only available for catalog purchases.");
+        }
+        RecentPurchaseAccess.Grant grant = recentPurchaseAccess == null ? null : recentPurchaseAccess.current(intent.sourceAccountId());
+        if (grant == null) {
+            throw new AuthException(Code.RECENT_PURCHASE_REQUIRED, "Confirm a purchase with the PIN first.");
+        }
+        Instant expiry = clock.instant().plus(ttl);
+        if (grant.expiresAt().isBefore(expiry)) expiry = grant.expiresAt();
+        return issue(intent, expiry, grant.pinVersion());
+    }
+
+    private Issued issue(MovementIntent intent, Instant expiresAt, String purchasePinVersion) {
         purgeOld();
         byte[] bytes = new byte[TOKEN_BYTES];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        Instant expiresAt = clock.instant().plus(ttl);
-        grants.put(digest(token), new Grant(intent, expiresAt, new AtomicBoolean(), sessionScope.current()));
+        grants.put(digest(token), new Grant(intent, expiresAt, new AtomicBoolean(), sessionScope.current(), purchasePinVersion));
         return new Issued(token, expiresAt);
     }
 
@@ -110,6 +132,12 @@ public class MovementAuthorizations {
         // logout or a new login is already consumed and rejected as invalid.
         if (!grant.scope().equals(sessionScope.current())) {
             throw new AuthException(Code.AUTHORIZATION_INVALID, "The confirmation token is not valid.");
+        }
+        if (grant.purchasePinVersion() != null) {
+            RecentPurchaseAccess.Grant recent = recentPurchaseAccess.current(intent.sourceAccountId());
+            if (recent == null || !recent.pinVersion().equals(grant.purchasePinVersion())) {
+                throw new AuthException(Code.RECENT_PURCHASE_REQUIRED, "Recent purchase access ended. Confirm with the PIN.");
+            }
         }
         return grant.scope();
     }

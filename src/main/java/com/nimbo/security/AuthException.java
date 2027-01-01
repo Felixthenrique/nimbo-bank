@@ -23,6 +23,7 @@ public class AuthException extends RuntimeException {
         AUTHORIZATION_REQUIRED(HttpStatus.UNAUTHORIZED),
         AUTHORIZATION_INVALID(HttpStatus.FORBIDDEN),
         AUTHORIZATION_EXPIRED(HttpStatus.FORBIDDEN),
+        RECENT_PURCHASE_REQUIRED(HttpStatus.FORBIDDEN),
         AUTHORIZATION_ALREADY_USED(HttpStatus.FORBIDDEN),
         // Valid token issued for a different movement (amount, destination, account, etc.).
         AUTHORIZATION_MISMATCH(HttpStatus.FORBIDDEN),

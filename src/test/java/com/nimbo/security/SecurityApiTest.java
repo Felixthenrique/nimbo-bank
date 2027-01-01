@@ -403,6 +403,41 @@ class SecurityApiTest {
                 "{\"pin\": \"" + PIN + "\", \"pinConfirmation\": \"" + PIN + "\"}");
     }
 
+    @Test
+    void recentPurchaseWindowIsFixedAndCannotAuthorizeOtherMovements() throws Exception {
+        UUID id = createAccount();
+        createPin(id).andExpect(status().isCreated());
+        String path = "/accounts/" + id + "/security/purchase-authorizations";
+        String purchase = "{\"type\":\"CARD_PURCHASE\",\"amountCents\":1200,\"description\":\"Loja\",\"installments\":1,\"toAccountId\":\"" + UUID.randomUUID() + "\"}";
+        String envelope = "{\"operation\":" + purchase + "}";
+        postJson(path, envelope).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("RECENT_PURCHASE_REQUIRED"));
+        authorize(id, purchase, PIN).andExpect(status().isCreated());
+        clock.advance(Duration.ofMinutes(4));
+        postJson(path, envelope).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.method").value("RECENT_PURCHASE"))
+                .andExpect(jsonPath("$.expiresAt").value(clock.instant().plus(Duration.ofMinutes(1)).toString()));
+        postJson(path, "{\"operation\":{\"type\":\"CARD_PAYMENT\",\"amountCents\":100,\"description\":\"2027-01\"}}")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION"));
+        clock.advance(Duration.ofMinutes(1));
+        postJson(path, envelope).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("RECENT_PURCHASE_REQUIRED"));
+    }
+
+    @Test
+    void changingPinRevokesRecentPurchaseWindow() throws Exception {
+        UUID id = createAccount();
+        createPin(id).andExpect(status().isCreated());
+        String purchase = "{\"type\":\"CARD_PURCHASE\",\"amountCents\":800,\"description\":\"Loja\",\"installments\":1,\"toAccountId\":\"" + UUID.randomUUID() + "\"}";
+        authorize(id, purchase, PIN).andExpect(status().isCreated());
+        String path = "/accounts/" + id + "/security/purchase-authorizations";
+        String envelope = "{\"operation\":" + purchase + "}";
+        postJson(path, envelope).andExpect(status().isCreated());
+        changePin(id, PIN, "135792").andExpect(status().isOk());
+        postJson(path, envelope).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("RECENT_PURCHASE_REQUIRED"));
+    }
+
     private ResultActions changePin(UUID id, String current, String next) throws Exception {
         return mvc.perform(put("/accounts/{id}/security/pin", id).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"currentPin\": \"" + current + "\", \"newPin\": \"" + next + "\", \"newPinConfirmation\": \""

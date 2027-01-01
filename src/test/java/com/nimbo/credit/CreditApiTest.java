@@ -72,6 +72,30 @@ class CreditApiTest {
         fund(300_000);
     }
 
+    @Test void recentPurchaseTokensAreSingleUseAndBindTheExactCatalogPurchase() throws Exception {
+        issue();
+        JsonNode item = getJson(base + "/card/catalog");
+        String catalogId = item.path("catalogId").asText();
+        String merchant = item.path("merchant").asText();
+        int amount = item.path("amountCents").asInt();
+        String operation = payload("type", "CARD_PURCHASE", "amountCents", amount, "description", merchant,
+                "installments", 1, "toAccountId", catalogId);
+        auth(operation);
+        String recentPath = "/accounts/" + owner.accountId() + "/security/purchase-authorizations";
+        String envelope = payload("operation", json.readTree(operation));
+        String recentToken = json.readTree(mvc.perform(post(recentPath).with(owner.auth())
+                .contentType(MediaType.APPLICATION_JSON).content(envelope))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("token").asText();
+        String body = payload("amountCents", amount, "merchant", merchant, "installments", 1, "catalogId", catalogId);
+        ok(base + "/card/purchases", body, UUID.randomUUID().toString(), recentToken);
+        mvc.perform(request(base + "/card/purchases", body, UUID.randomUUID().toString(), recentToken))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("AUTHORIZATION_ALREADY_USED"));
+        assertThat(getJson(base + "/card").path("usedLimitCents").asInt()).isEqualTo(amount);
+        Owner other = TestUsers.register(mvc);
+        mvc.perform(post(recentPath).with(other.auth()).contentType(MediaType.APPLICATION_JSON).content(envelope))
+                .andExpect(status().isForbidden());
+    }
+
     @Test void profileIsStableEvenAfterManualTestDepositAndLoan() throws Exception {
         JsonNode before=getJson(base);
         assertThat(before.path("score").asInt()).isEqualTo(600);

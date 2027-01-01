@@ -86,7 +86,7 @@ class WebSecurityConfig {
                         .requestMatchers(HttpMethod.POST, account + "/deposits", account + "/withdrawals",
                                 account + "/pix-keys", account + "/pix-keys/random", account + "/pix/transfers",
                                 account + "/security/pin", account + "/security/pin/verification",
-                                account + "/security/authorizations",
+                                account + "/security/authorizations", account + "/security/purchase-authorizations",
                                 account + "/security/webauthn/registration-options",
                                 account + "/security/webauthn/registrations",
                                 account + "/security/webauthn/authentication-options",

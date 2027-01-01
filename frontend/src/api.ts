@@ -152,7 +152,7 @@ export interface SecurityStatus {
 export interface Authorization {
   token: string;
   expiresAt: string;
-  method: 'PIN' | 'WEBAUTHN';
+  method: 'PIN' | 'WEBAUTHN' | 'RECENT_PURCHASE';
 }
 
 /** Opções do WebAuthn geradas pelo servidor (JSON, binários em base64url). */
@@ -418,6 +418,8 @@ function describeError(status: number, code: string, body: unknown, mutation: bo
     case 'PIN_CONFIRMATION_MISMATCH':
       return new ApiError('pin_invalid', 'Os dois PINs digitados não são iguais.', false, detail);
     // A autorização não serviu: o servidor recusou antes de mexer no saldo.
+    case 'RECENT_PURCHASE_REQUIRED':
+      return new ApiError('authorization', 'Confirme sua primeira compra com o PIN.', false, detail);
     case 'AUTHORIZATION_REQUIRED':
     case 'AUTHORIZATION_INVALID':
     case 'AUTHORIZATION_MISMATCH':
@@ -489,6 +491,11 @@ export function changePin(
 /** Confere o PIN e recebe um token que vale só para esta movimentação, uma vez. */
 export function authorizeWithPin(accountId: string, pin: string, operation: MovementOperation): Promise<Authorization> {
   return post<Authorization>(`/accounts/${accountId}/security/authorizations`, { pin, operation });
+}
+
+/** Requests a one-use token only for a purchase already accepted in the budget dialog. */
+export function authorizeRecentPurchase(accountId: string, operation: Extract<MovementOperation, {type: 'CARD_PURCHASE'}>): Promise<Authorization> {
+  return post<Authorization>(`/accounts/${accountId}/security/purchase-authorizations`, { operation });
 }
 
 export function deviceRegistrationOptions(accountId: string, pin: string): Promise<DeviceOptions> {
