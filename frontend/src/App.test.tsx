@@ -86,6 +86,16 @@ afterEach(() => {
 
 describe('navegação', () => {
   it('abre a sessão temporária e esconde a conta quando o prazo termina', async () => {
+    // Emulate a browser timer firing early once; expiry must re-arm itself.
+    const originalTimeout = window.setTimeout.bind(window);
+    let earlyTimer = false;
+    vi.spyOn(window, 'setTimeout').mockImplementation((handler, delay, ...args) => {
+      if (!earlyTimer && typeof delay === 'number' && delay > 100 && delay <= 500) {
+        earlyTimer = true;
+        return originalTimeout(handler, 1, ...args) as unknown as NodeJS.Timeout;
+      }
+      return originalTimeout(handler, delay, ...args) as unknown as NodeJS.Timeout;
+    });
     const previous = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url === '/api/auth/guest') {
@@ -99,6 +109,7 @@ describe('navegação', () => {
     expect(await screen.findByText(/Temporária · até/)).toBeTruthy();
     expect(await screen.findByText('Seu acesso temporário terminou. Experimente novamente ou crie uma conta de teste.', {}, { timeout: 2500 })).toBeTruthy();
     expect(screen.queryByText(/Temporária · até/)).toBeNull();
+    expect(earlyTimer).toBe(true);
   });
 
   it('explica o acesso temporário e encerra a demonstração pelo perfil', async () => {
@@ -166,6 +177,10 @@ describe('navegação', () => {
     expect(title()).toBe('Extrato');
     fireEvent.click(nav().getByRole('button', { name: 'Ir para Menu' }));
     expect(title()).toBe('Menu');
+    expect(screen.queryByRole('button', { name: 'Voltar' })).toBeNull();
+    expect(screen.getByRole('button', { name: /Segurança/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Nimbo Reserva/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Nimbo Score/ })).toBeTruthy();
     click(/Minhas chaves/);
     expect(title()).toBe('Minhas chaves Pix');
     expect(screen.queryByRole('navigation', { name: 'Navegação principal' })).toBeNull();
@@ -204,7 +219,7 @@ describe('navegação', () => {
     expect(screen.getByLabelText('Chave Pix do destinatário')).toBeTruthy();
     back();
     expect(title()).toBe('Pix');
-    back();
+    click('Ir para Início');
     expect(screen.getByRole('heading', { name: 'Olá, Lia' })).toBeTruthy();
     expect(mutations().map(([url]) => url)).toEqual([LOGIN]);
   });

@@ -1,3 +1,4 @@
+import { MoneyInput } from '../components/MoneyInput';
 import { useState, type FormEvent } from 'react';
 import { getCreditProfile, listCreditLoans, quoteLoan, contractLoan, payLoanInstallment, type CreditLoan, type LoanQuote, type LoanInstallment } from '../api';
 import { asApiError } from '../useStatement';
@@ -87,7 +88,7 @@ export function LoanScreen({ accountId, onBack, onSettled, onScore }: { accountI
         <h2>Simular empréstimo</h2>
         {profile.overdue && <p className="alert alert--error">Regularize os pagamentos em atraso para liberar novas simulações.</p>}
         <form className="stack" onSubmit={e => void simulate(e)}>
-          <label className="field"><span className="field__label">Quanto você precisa?</span><span className="money-input"><span className="money-input__prefix" aria-hidden="true">R$</span><input aria-label="Quanto você precisa?" inputMode="decimal" placeholder="0,00" value={amountText} onChange={e => { setAmountText(e.target.value); setQuote(null); setFormError(''); }} disabled={quoting} /></span></label>
+          <label className="field"><span className="field__label">Quanto você precisa?</span><span className="money-input"><span className="money-input__prefix" aria-hidden="true">R$</span><MoneyInput aria-label="Quanto você precisa?" placeholder="0,00" value={amountText} onValueChange={value => { setAmountText(value); setQuote(null); setFormError(''); }} disabled={quoting} /></span></label>
           <Dropdown label="Em quantas parcelas?" disabled={quoting} value={String(months)}
             onChange={value => { setMonths(Number(value)); setQuote(null); setFormError(''); }}
             options={Array.from({ length: 22 }, (_, i) => ({ value: String(i + 3), label: (i + 3) + ' parcelas' }))} />

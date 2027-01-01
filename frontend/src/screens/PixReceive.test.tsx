@@ -76,7 +76,7 @@ describe('Gerar QR Code', () => {
     fireEvent.change(amount(), { target: { value: '0' } });
     await generate();
     expect(screen.getByRole('alert').textContent).toMatch(/maior que zero/);
-    fireEvent.change(amount(), { target: { value: '12,345' } });
+    fireEvent.paste(amount(), { clipboardData: { getData: () => '12,345' } });
     await generate();
     expect(screen.getByRole('alert').textContent).toMatch(/valor válido/);
     expect(makeImage).not.toHaveBeenCalled();
@@ -115,7 +115,7 @@ describe('Gerar QR Code', () => {
   it('sem chave aleatória, usa a primeira chave cadastrada', async () => {
     api([EMAIL]);
     const { makeImage } = setup();
-    fireEvent.change(amount(), { target: { value: '5' } });
+    fireEvent.change(amount(), { target: { value: '5,00' } });
     await generate();
     expect(generatedCode(makeImage)).toMatchObject({ code: { keyType: 'EMAIL', keyId: EMAIL.keyId, amountCents: 500 } });
     expect(calls('POST', '')).toHaveLength(0);
@@ -124,7 +124,7 @@ describe('Gerar QR Code', () => {
   it('sem nenhuma chave, cria uma aleatória só ao gerar, uma única vez', async () => {
     api([]);
     const { makeImage } = setup();
-    fireEvent.change(amount(), { target: { value: '10' } });
+    fireEvent.change(amount(), { target: { value: '10,00' } });
     expect(calls('POST', '')).toHaveLength(0);
 
     // Dois cliques seguidos: o segundo é ignorado enquanto o primeiro está em andamento.
@@ -138,7 +138,7 @@ describe('Gerar QR Code', () => {
 
     // Gerar de novo reaproveita a chave criada.
     fireEvent.click(screen.getByRole('button', { name: 'Editar valor' }));
-    fireEvent.change(amount(), { target: { value: '20' } });
+    fireEvent.change(amount(), { target: { value: '20,00' } });
     await generate();
     expect(calls('POST', '/pix-keys/random')).toHaveLength(1);
     expect(generatedCode(makeImage)).toMatchObject({ code: { amountCents: 2000 } });
@@ -166,11 +166,11 @@ describe('Gerar QR Code', () => {
     let finish!: (url: string) => void;
     const makeImage = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)));
     setup(makeImage);
-    fireEvent.change(amount(), { target: { value: '10' } });
+    fireEvent.change(amount(), { target: { value: '10,00' } });
     await generate();
     expect(screen.getByRole('button', { name: 'Gerando…' })).toBeTruthy();
 
-    fireEvent.change(amount(), { target: { value: '30' } });
+    fireEvent.change(amount(), { target: { value: '30,00' } });
     await act(async () => finish('data:image/png;base64,OLD'));
     expect(screen.queryByAltText('QR Code Pix do Nimbo')).toBeNull();
     expect(screen.queryByText('R$ 10,00')).toBeNull();
@@ -180,7 +180,7 @@ describe('Gerar QR Code', () => {
   it('mostra erro claro quando a API falha', async () => {
     fetchMock.mockRejectedValue(new TypeError('offline'));
     setup();
-    fireEvent.change(amount(), { target: { value: '10' } });
+    fireEvent.change(amount(), { target: { value: '10,00' } });
     await generate();
     expect(screen.getByRole('alert').textContent).toMatch(/^Não foi possível gerar o QR Code\. Sem resposta do servidor/);
     expect(screen.queryByAltText('QR Code Pix do Nimbo')).toBeNull();

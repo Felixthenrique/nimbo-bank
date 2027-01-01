@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ApiError, Statement } from '../api';
 import { Mascot } from '../components/Cloud';
 import { BalanceCard } from '../components/BalanceCard';
+import { TabHeading } from '../components/TabHeading';
 import { BrandBar } from '../components/BrandBar';
 import { balanceHidden, saveBalanceHidden } from '../storage';
 import { Icon } from '../components/Icon';
@@ -65,7 +66,7 @@ export function StatementView({ statement, error, loading, onRefresh, onBack, ac
   return (
     <main className="screen statement-screen">
       {accountId && onProfile && <BrandBar accountId={accountId} onProfile={onProfile} />}
-      <header className="topbar">
+      {onProfile ? <TabHeading title="Extrato" action={<button className="icon-btn" onClick={refreshHistory} disabled={loading || history.busy} aria-label="Atualizar extrato"><Icon name="refresh" size={20} /></button>} /> : <header className="topbar">
         <button className="icon-btn" onClick={onBack} aria-label="Voltar">
           <Icon name="back" />
         </button>
@@ -73,7 +74,7 @@ export function StatementView({ statement, error, loading, onRefresh, onBack, ac
         <button className="icon-btn" onClick={refreshHistory} disabled={loading || history.busy} aria-label="Atualizar extrato">
           <Icon name="refresh" size={20} />
         </button>
-      </header>
+      </header>}
 
       {balance !== undefined && (
         <BalanceCard label="Saldo atual" cents={balance} hidden={hidden}

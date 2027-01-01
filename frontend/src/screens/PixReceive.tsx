@@ -1,3 +1,4 @@
+import { MoneyInput } from '../components/MoneyInput';
 import { useRef, useState, type FormEvent } from 'react';
 import { createRandomPixKey, listPixKeys, type PixKey } from '../api';
 import { Icon } from '../components/Icon';
@@ -114,12 +115,11 @@ export function PixReceive({ accountId, onBack, makeImage = qrDataUrl }: Props) 
           </label>
           <span className={`money-input ${amountError ? 'is-invalid' : ''} ${free ? 'is-disabled' : ''}`}>
             <span className="money-input__prefix">R$</span>
-            <input
+            <MoneyInput
               id="receive-amount"
               value={free ? '' : amountText}
-              onChange={(e) => edit(() => setAmountText(e.target.value))}
+              onValueChange={value => edit(() => setAmountText(value))}
               disabled={free}
-              inputMode="decimal"
               placeholder="0,00"
               autoComplete="off"
               aria-invalid={!!amountError}

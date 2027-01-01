@@ -1,3 +1,4 @@
+import { MoneyInput } from '../components/MoneyInput';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   getCreditCard, getCardAccess, listCreditInvoices, issueCreditCard, revealCardDetails, setCreditCardLock,
@@ -355,7 +356,7 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
             <ul className="credit-purchases">{selected.purchases.map(p => <li key={p.purchaseId + ':' + p.installmentNumber}><span><strong>{p.itemName ?? p.merchant}</strong><small>{p.itemName ? p.merchant + ' · ' : ''}Parcela {p.installmentNumber}/{p.installments}</small>{!!p.anticipatedCents && <small>{p.anticipatedCents === p.amountCents ? 'Antecipada' : 'Antecipado: ' + money(p.anticipatedCents)}</small>}</span><strong>{money(p.amountCents)}</strong></li>)}</ul>
             {selected.remainingCents > 0 && <button className="btn btn--primary" disabled={loading} onClick={() => { hideDetails(); setPaymentOpen(true); setPurchaseOpen(false); setPaymentAmount(formatAmount(selected.remainingCents)); setFormError(''); }}>Pagar fatura</button>}
             {paymentOpen && selected.remainingCents > 0 && <form className="stack credit-form" onSubmit={e => submitPayment(e, selected)}>
-              <h3>Quanto deseja pagar?</h3><label className="field"><span className="field__label">Valor do pagamento</span><input inputMode="decimal" value={paymentAmount} onChange={e => setPaymentAmount(e.target.value)} /></label>
+              <h3>Quanto deseja pagar?</h3><label className="field"><span className="field__label">Valor do pagamento</span><span className="money-input"><span className="money-input__prefix" aria-hidden="true">R$</span><MoneyInput aria-label="Valor do pagamento" value={paymentAmount} onValueChange={setPaymentAmount} placeholder="0,00" /></span></label>
               <button className="btn btn--text" type="button" onClick={() => setPaymentAmount(formatAmount(selected.remainingCents))}>Pagar valor total</button>
               {formError && <p className="alert alert--error" role="alert">{formError}</p>}
               <button className="btn btn--primary" type="submit" disabled={loading}>Revisar pagamento</button>

@@ -183,6 +183,7 @@ export function Welcome({ notice, onSignedIn }: Props) {
             <input
               className={`input${problems.password ? ' is-invalid' : ''}`}
               type={showPassword ? 'text' : 'password'}
+              placeholder="Digite sua senha"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               maxLength={128}
@@ -206,6 +207,7 @@ export function Welcome({ notice, onSignedIn }: Props) {
                 <input
                   className={`input${problems.confirmation ? ' is-invalid' : ''}`}
                   type={showConfirmation ? 'text' : 'password'}
+                  placeholder="Repita sua senha"
                   value={confirmation}
                   onChange={(e) => setConfirmation(e.target.value)}
                   maxLength={128}

@@ -171,7 +171,7 @@ describe('Pix', () => {
     expect(await screen.findByText('Tomás Cúmulo')).toBeTruthy();
     expect(calls('/pix/recipient')[0][0]).toContain('key=tomas.4821%40nimbo.test&type=EMAIL');
 
-    fill('12,5');
+    fill('12,50');
     fireEvent.change(screen.getByLabelText('Descrição (opcional)'), { target: { value: '  Almoço de sexta ' } });
     next();
 
@@ -285,7 +285,7 @@ describe('Pix', () => {
     typeKey(RECIPIENT.key);
     search();
     await screen.findByText('Tomás Cúmulo');
-    fill('20');
+    fill('20,00');
     next();
     await confirmPix();
 
@@ -313,7 +313,7 @@ describe('Pix', () => {
     typeKey(RECIPIENT.key);
     search();
     await screen.findByText('Tomás Cúmulo');
-    fill('20');
+    fill('20,00');
     next();
     await confirmPix();
 
@@ -347,7 +347,7 @@ describe('Pix', () => {
     typeKey(RECIPIENT.key);
     search();
     await screen.findByText('Tomás Cúmulo');
-    fill('20');
+    fill('20,00');
     next();
     await confirmPix();
 
@@ -518,7 +518,7 @@ describe('Confirmação do Pix', () => {
     typeKey(RECIPIENT.key);
     search();
     await screen.findByText('Tomás Cúmulo');
-    fill('20');
+    fill('20,00');
     next();
     next();
     return view;
@@ -618,7 +618,7 @@ describe('Confirmação do Pix', () => {
     typeKey(RECIPIENT.key);
     search();
     await screen.findByText('Tomás Cúmulo');
-    fill('20');
+    fill('20,00');
     next();
     await confirmPix();
     expect(await screen.findByText('Não sabemos se a operação foi concluída')).toBeTruthy();
@@ -638,7 +638,7 @@ describe('Confirmação do Pix', () => {
     typeKey(RECIPIENT.key);
     search();
     await screen.findByText('Tomás Cúmulo');
-    fill('20');
+    fill('20,00');
     next();
     await confirmPix();
     expect(await screen.findByText('Operação não concluída')).toBeTruthy();
