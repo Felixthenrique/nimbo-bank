@@ -33,7 +33,7 @@ function CardPreview({ card, details, checking, onToggle }: { card: CreditCard; 
           <span className="credit-card-demo">Cartão fictício</span>
           {details && <div className="credit-card-back-data">
             <div><small>Número do cartão</small><strong>{details.cardNumber}</strong></div>
-            <div className="credit-card-back-row"><span><small>Validade</small><strong>{creditDate(details.expiration)}</strong></span><span><small>CVV fictício</small><strong>{details.cvv}</strong></span></div>
+            <div className="credit-card-back-row"><span><small>Validade</small><strong>{creditDate(details.expiration)}</strong></span><span><small>CVV</small><strong>{details.cvv}</strong></span></div>
           </div>}
         </div>
       </div>
@@ -138,7 +138,7 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
     const epoch = revealEpoch.current + 1;
     start({
       title: 'Dados do cartão', label: 'Mostrar dados', operation: { type: 'CARD_DETAILS' },
-      summary: <CreditSummary title="Confirme sua identidade" detail="Você poderá conferir os dados fictícios do cartão por 5 minutos sem digitar o PIN novamente. Compras e pagamentos continuam exigindo confirmação." />,
+      summary: <CreditSummary title="Confirme sua identidade" detail="Consulte os dados do cartão por 5 minutos. Compras e pagamentos ainda exigem confirmação." />,
       run: async token => {
         const revealed = await revealCardDetails(accountId, token);
         if (epoch === revealEpoch.current && document.visibilityState === 'visible') {
@@ -181,7 +181,7 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
   }
   function issue() {
     start({ title: 'Emitir cartão', label: 'Emitir cartão', operation: { type: 'CARD_ISSUE' },
-      summary: <CreditSummary title="Seu cartão Nimbo" value={money(card?.totalLimitCents)} detail="Limite inicial disponível para compras fictícias." />,
+      summary: <CreditSummary title="Seu cartão Nimbo" value={money(card?.totalLimitCents)} detail="Seu limite inicial para compras." />,
       run: async token => { await issueCreditCard(accountId, token); settled('Seu cartão está pronto!'); },
     });
   }
@@ -231,7 +231,7 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
       summary: <section className="card stack">
         <span className="hint">{chosen.category} · {shop}</span><h2>{chosen.itemName}</h2>
         <p className="muted">{chosen.story}</p><strong className="credit-value">{formatBRL(amount)}</strong>
-        <p className="hint">{term === 1 ? 'À vista no cartão de crédito fictício.' : term + ' parcelas sem juros. O valor total será reservado no limite.'}</p>
+        <p className="hint">{term === 1 ? 'À vista no cartão de crédito.' : term + ' parcelas sem juros. O valor total será reservado no limite.'}</p>
       </section>,
       run: async token => {
         await makeCardPurchase(accountId, amount, shop, term, token, chosen.catalogId);
@@ -258,7 +258,7 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
       {!card.issued ? <section className="card stack credit-offer">
         <Mascot mood="calm" size={94} />
         <h2>Seu crédito começa aqui</h2>
-        <p className="muted">Emita seu cartão virtual Nimbo e use o limite para compras simuladas.</p>
+        <p className="muted">Emita seu cartão virtual e acompanhe suas compras e faturas.</p>
         <span className="hint">Limite inicial</span><strong className="credit-value">{money(card.totalLimitCents)}</strong>
         <button className="btn btn--primary" onClick={issue} disabled={card.blocked || loading}>Emitir cartão</button>
         {card.blocked && <p className="alert alert--error">Regularize suas parcelas em atraso antes de emitir o cartão.</p>}
@@ -324,7 +324,6 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
           </>}
         </section>
       </>}
-      <p className="hint center">Cartão de crédito virtual fictício. Não pode ser usado em lojas ou pagamentos reais.</p>
     </>}
   </main>;
 }

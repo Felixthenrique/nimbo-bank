@@ -107,7 +107,7 @@ describe('Área Pix', () => {
 
   it('sem sugestões, explica como criar um destinatário; Nova transferência é a ação principal', () => {
     const { onNewTransfer, onBack } = setupHub();
-    expect(screen.getByText(/Ainda não há destinatários de exemplo/)).toBeTruthy();
+    expect(screen.getByText(/Nenhum destinatário recente/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Nova transferência' }));
     expect(onNewTransfer).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'Voltar' }));

@@ -62,7 +62,7 @@ Acesse [http://localhost:5173](http://localhost:5173) e crie uma conta de teste.
 
 O GitHub Actions executa os testes de backend, frontend e integração full-stack, além do build de produção, utilizando um banco PostgreSQL isolado.
 
-A release do Nimbo Reserva passou em 688 testes locais (333 de backend, 341 de frontend e 14 full-stack), além do build de produção.
+A revisão pré-publicação passou em 692 testes locais (333 de backend, 345 de frontend e 14 full-stack), além do build de produção.
 
 [Execuções do CI](https://github.com/Felixthenrique/nimbo-bank/actions/workflows/ci.yml) · [Instruções para executar os testes localmente](docs/TECHNICAL.md#tests)
 

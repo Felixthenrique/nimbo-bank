@@ -37,7 +37,7 @@ export function ScoreScreen({ accountId, onBack }: { accountId: string; onBack: 
       <section className="card stack">
         <h2>Seu perfil de crédito</h2>
         <dl className="details"><div><dt>Renda simulada</dt><dd>{formatBRL(profile.simulatedIncomeCents)}</dd></div><div><dt>Saldo inicial</dt><dd>{formatBRL(profile.referenceBalanceCents)}</dd></div><div><dt>Dívidas em aberto</dt><dd>{formatBRL(profile.outstandingDebtCents)}</dd></div><div><dt>Parcela máxima</dt><dd>{formatBRL(profile.installmentBudgetCents)}</dd></div><div><dt>Juros do empréstimo</dt><dd>{creditRate(profile.loanRateBps)}</dd></div></dl>
-        <p className="hint">A renda é fictícia e definida pelo saldo de abertura. A parcela máxima já desconta os compromissos atuais. Pix, depósitos e empréstimos não aumentam a renda simulada.</p>
+        <p className="hint">A renda é calculada pelo saldo inicial. A parcela máxima já considera seus compromissos, e novas movimentações não aumentam a renda.</p>
       </section>
       <section className="card stack"><h2>Como melhorar</h2><ul className="credit-tips"><li><Icon name="check" size={18} />Pague suas faturas e parcelas em dia.</li><li><Icon name="calendar" size={18} />Evite comprometer todo o orçamento mensal.</li><li><Icon name="shield" size={18} />Regularize pendências antes de contratar novo crédito.</li></ul></section>
       <p className="hint center">Pontuação educativa exclusiva do Nimbo. Não é score do Serasa, do Banco Central ou de uma instituição financeira real.</p>

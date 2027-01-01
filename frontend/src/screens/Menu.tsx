@@ -6,7 +6,7 @@ import type { View } from '../App';
 type Destination = 'keys' | 'receive';
 const items: { target: Destination; label: string; description: string; icon: IconName }[] = [
   { target: 'keys', label: 'Minhas chaves', description: 'Cadastre e gerencie suas chaves Pix.', icon: 'key' },
-  { target: 'receive', label: 'Receber com QR Code', description: 'Gere um código Pix de teste.', icon: 'qr' },
+  { target: 'receive', label: 'Receber com QR Code', description: 'Gere um código Pix.', icon: 'qr' },
 ];
 
 export function Menu({ onBack, onOpen, accountId, onProfile }: { onBack: () => void; onOpen: (view: View) => void; accountId?: string; onProfile?: () => void }) {

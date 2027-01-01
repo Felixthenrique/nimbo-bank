@@ -76,7 +76,7 @@ export function TransactionReceipt({ transaction: tx, onBack }: Props) {
         <Icon name="copy" size={18} /> Copiar comprovante
       </button>
       {feedback && <p role="status" className="hint center">{feedback}</p>}
-      <p className="hint center">Comprovante de uma operação fictícia no simulador Nimbo.</p>
+      <p className="hint center">Comprovante simulado · Nimbo</p>
     </main>
   );
 }

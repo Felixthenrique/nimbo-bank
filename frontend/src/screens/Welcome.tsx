@@ -117,7 +117,7 @@ export function Welcome({ notice, onSignedIn }: Props) {
             onClick={() => void run(startGuestSession, true)}>
             {guestBusy ? 'Preparando sua conta…' : 'Experimentar sem cadastro'}
           </button>
-          <p className="hint center">Conta individual de demonstração · 30 minutos</p>
+          <p className="hint center">Demonstração individual · 30 minutos</p>
           <span className="guest-entry__divider">ou entre com sua conta</span>
         </section>
       )}
@@ -135,7 +135,7 @@ export function Welcome({ notice, onSignedIn }: Props) {
         {registering && (
           <>
             <p className="alert alert--info small">
-              Use um nome fictício e uma senha exclusiva para esta demonstração. E-mail interno <strong>@nimbo.com</strong>. Nenhuma mensagem é enviada. Não informe dados reais.
+              Use um nome fictício e uma senha exclusiva. O e-mail <strong>@nimbo.com</strong> é interno. Nenhuma mensagem é enviada.
             </p>
             <label className="field">
               <span className="field__label">Nome</span>

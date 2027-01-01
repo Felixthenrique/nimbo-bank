@@ -90,7 +90,7 @@ describe('Segurança', () => {
 
     fireEvent.change(screen.getByLabelText('Repita o PIN'), { target: { value: PIN } });
     fireEvent.click(screen.getByRole('button', { name: 'Cadastrar PIN' }));
-    expect(await screen.findByText('PIN cadastrado. Ele será pedido antes de cada Pix.')).toBeTruthy();
+    expect(await screen.findByText('PIN criado com sucesso.')).toBeTruthy();
     expect(bodies('/security/pin')).toEqual([{ pin: PIN, pinConfirmation: PIN }]);
     expect(JSON.stringify({ ...localStorage })).not.toContain(PIN);
   });

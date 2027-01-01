@@ -4,7 +4,6 @@ import { listPendingPix } from '../pendingPix';
 import { asApiError } from '../useStatement';
 import { formatDateTime } from '../format';
 import { TransactionReceipt } from '../components/TransactionReceipt';
-import { Mascot } from '../components/Cloud';
 import { Icon, type IconName } from '../components/Icon';
 import { TopBar } from '../components/TopBar';
 import { BrandBar } from '../components/BrandBar';
@@ -114,7 +113,7 @@ export function PixHub({ accountId, onBack, onOpen, onPickContact, onNewTransfer
         </div>
         {contacts.length === 0 ? (
           <p className="hint">
-            Ainda não há destinatários de exemplo. Em Nova transferência, crie um destinatário fictício.
+            Nenhum destinatário recente. Crie um em Nova transferência.
           </p>
         ) : (
           <ul className="contact-list">
@@ -136,7 +135,6 @@ export function PixHub({ accountId, onBack, onOpen, onPickContact, onNewTransfer
         )}
       </section>
 
-      <div className="simulation-tag"><Mascot mood="happy" size={38} /><span>Pix simulado</span></div>
     </main>
   );
 }

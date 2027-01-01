@@ -9,13 +9,14 @@ interface Props {
   accountId: string;
   email?: string;
   holderName?: string;
+  temporaryAccess?: boolean;
   onBack: () => void;
   onSwitch: () => void;
   onLogout: () => void;
   onSecurity?: () => void;
 }
 
-export function Profile({ accountId, email, holderName, onBack, onSwitch, onLogout, onSecurity }: Props) {
+export function Profile({ accountId, email, holderName, temporaryAccess = false, onBack, onSwitch, onLogout, onSecurity }: Props) {
   const [profile, setProfile] = useState(() => savedProfile(accountId));
   const [nickname, setNickname] = useState(profile.nickname);
   const [editing, setEditing] = useState(false);
@@ -71,7 +72,7 @@ export function Profile({ accountId, email, holderName, onBack, onSwitch, onLogo
         </div>
         <h2 className="profile-name">{profile.nickname || holderName || 'Conta de teste'}</h2>
         {profile.nickname && <p className="small muted">{holderName}</p>}
-        <p className="hint">Conta de teste · Nimbo</p>
+        <p className="hint">{temporaryAccess ? 'Demonstração temporária · Nimbo' : 'Conta de teste · Nimbo'}</p>
         {email && <p className="small muted mono">{email}</p>}
         {profile.avatar && <button className="btn btn--text" onClick={() => update({ ...profile, avatar: null }, 'Foto removida.')} disabled={busy}>Remover foto</button>}
         <p className="hint center">A foto fica apenas neste navegador.</p>
@@ -83,7 +84,7 @@ export function Profile({ accountId, email, holderName, onBack, onSwitch, onLogo
         {row('edit', 'Editar dados', 'Personalize o apelido de exibição.', () => setEditing(v => !v))}
         {editing && <form className="stack" onSubmit={rename}>
           <label className="field"><span className="field__label">Apelido (opcional)</span><input className="input" value={nickname} onChange={e => setNickname(e.target.value)} maxLength={40} placeholder="Como você quer ser chamado?" /></label>
-          <p className="hint">Use um nome fictício. Não altera o titular exibido em transferências.</p>
+          <p className="hint">O apelido não altera o titular exibido em transferências.</p>
           <button className="btn btn--primary" type="submit">Salvar dados</button>
         </form>}
         {row('shield', 'Segurança', 'Senha de movimentação e biometria.', onSecurity)}
@@ -91,11 +92,18 @@ export function Profile({ accountId, email, holderName, onBack, onSwitch, onLogo
       </section>
       <section className="card menu-options" aria-label="Gerenciar conta">
         <h2>Gerenciar conta</h2>
-        {row('transfer', 'Trocar conta', 'Encerra esta sessão e volta para o login.', onSwitch)}
-        {row('logout', 'Sair', 'Encerra a sessão neste navegador.', onLogout)}
-        {row('closeAccount', 'Fechar conta', 'Encerramento da conta de teste.')}
+        {temporaryAccess ? (
+          row('logout', 'Encerrar demonstração', 'Esta conta temporária não poderá ser reaberta.', onLogout)
+        ) : (
+          <>
+            {row('transfer', 'Trocar conta', 'Encerra esta sessão e volta para o login.', onSwitch)}
+            {row('logout', 'Sair', 'Encerra a sessão neste navegador.', onLogout)}
+          </>
+        )}
       </section>
-      <p className="hint center">O ID é só uma referência: para entrar, use o e-mail fictício e a senha.</p>
+      <p className="hint center">{temporaryAccess
+        ? 'Esta conta não possui e-mail de login nem senha. Ao encerrar a demonstração, você poderá criar outra conta.'
+        : 'Para entrar, use seu e-mail e senha.'}</p>
     </main>
   );
 }

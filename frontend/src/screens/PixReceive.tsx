@@ -106,7 +106,7 @@ export function PixReceive({ accountId, onBack, makeImage = qrDataUrl }: Props) 
 
       <form className="stack" onSubmit={generate} noValidate hidden={!!generated}>
         <p className="hint">
-          O valor cai na sua conta de teste. Se ela ainda não tiver chave Pix, o Nimbo cria uma chave aleatória fictícia.
+          Defina um valor ou deixe quem paga escolher. Se necessário, criaremos uma chave aleatória.
         </p>
         <div className="field">
           <label className="field__label" htmlFor="receive-amount">
