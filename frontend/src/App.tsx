@@ -233,7 +233,7 @@ export function App() {
 
   switch (view) {
     case 'credit':
-      return mainPage(<LazyScreen key="CreditHub" title="Crédito" onBack={back}><CreditHub key={accountId} accountId={accountId} onBack={back} onOpen={open} /></LazyScreen>, 'credit');
+      return mainPage(<LazyScreen key="CreditHub" title="Crédito" onBack={back}><CreditHub key={accountId} accountId={accountId} onBack={back} onOpen={open} onProfile={() => open('profile')} /></LazyScreen>, 'credit');
     case 'credit-card':
       return <LazyScreen key="CreditCardScreen" title="Cartão de crédito" onBack={back}><CreditCardScreen key={accountId} accountId={accountId} onBack={back} onSettled={refresh} /></LazyScreen>;
     case 'loan':
@@ -257,7 +257,7 @@ export function App() {
         />, 'pix'
       );
     case 'menu':
-      return mainPage(<Menu onBack={back} onOpen={open} accountId={accountId} onProfile={() => open('profile')} />, 'menu');
+      return mainPage(<Menu onBack={back} onOpen={open} accountId={accountId} holderName={statement?.holderName ?? session.holderName} onProfile={() => open('profile')} />, 'menu');
     case 'profile':
       return (
         <Profile

@@ -5,6 +5,8 @@ import { asApiError } from '../useStatement';
 import { formatDateTime } from '../format';
 import { TransactionReceipt } from '../components/TransactionReceipt';
 import { Icon, type IconName } from '../components/Icon';
+import { TabHeading } from '../components/TabHeading';
+import { Mascot } from '../components/Cloud';
 import { TopBar } from '../components/TopBar';
 import { BrandBar } from '../components/BrandBar';
 import { formatPixKey, keyTypeLabel } from '../pix';
@@ -72,7 +74,7 @@ export function PixHub({ accountId, onBack, onOpen, onPickContact, onNewTransfer
   return (
     <main className="screen pix-hub">
       {onProfile && <BrandBar accountId={accountId} onProfile={onProfile} />}
-      <TopBar title="Pix" onBack={onBack} />
+      {onProfile ? <TabHeading title="Pix" /> : <TopBar title="Pix" onBack={onBack} />}
 
       <button className="btn btn--primary" onClick={onNewTransfer}>
         <Icon name="pix" size={22} /> Nova transferência
@@ -112,9 +114,7 @@ export function PixHub({ accountId, onBack, onOpen, onPickContact, onNewTransfer
           <h2 id="suggestions-title">Enviar novamente</h2>
         </div>
         {contacts.length === 0 ? (
-          <p className="hint">
-            Nenhum destinatário recente. Crie um em Nova transferência.
-          </p>
+          <div className="empty empty--inline"><Mascot mood="calm" size={54} /><p className="hint">Nenhum destinatário recente. Crie um em Nova transferência.</p></div>
         ) : (
           <ul className="contact-list">
             {contacts.map((c) => (

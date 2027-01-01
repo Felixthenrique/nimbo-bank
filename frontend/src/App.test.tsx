@@ -166,6 +166,10 @@ describe('navegação', () => {
     expect(title()).toBe('Extrato');
     fireEvent.click(nav().getByRole('button', { name: 'Ir para Menu' }));
     expect(title()).toBe('Menu');
+    expect(screen.queryByRole('button', { name: 'Voltar' })).toBeNull();
+    expect(screen.getByRole('button', { name: /Segurança/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Nimbo Reserva/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Nimbo Score/ })).toBeTruthy();
     click(/Minhas chaves/);
     expect(title()).toBe('Minhas chaves Pix');
     expect(screen.queryByRole('navigation', { name: 'Navegação principal' })).toBeNull();
@@ -204,7 +208,7 @@ describe('navegação', () => {
     expect(screen.getByLabelText('Chave Pix do destinatário')).toBeTruthy();
     back();
     expect(title()).toBe('Pix');
-    back();
+    click('Ir para Início');
     expect(screen.getByRole('heading', { name: 'Olá, Lia' })).toBeTruthy();
     expect(mutations().map(([url]) => url)).toEqual([LOGIN]);
   });
