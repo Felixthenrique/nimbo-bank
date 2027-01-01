@@ -229,6 +229,24 @@ describe('Pix', () => {
     expect(onSettled).toHaveBeenCalledOnce();
   });
 
+  it('respeita a preferência de ocultar o saldo durante a transferência', async () => {
+    localStorage.setItem('nimbo.hideBalance', '1');
+    fetchMock.mockResolvedValue(json(200, RECIPIENT));
+    setup(5000);
+    expect(screen.queryByText(/Saldo disponível/)).toBeNull();
+    typeKey(RECIPIENT.key);
+    search();
+    await screen.findByText('Tomás Cúmulo');
+    expect(screen.queryByText(/Saldo disponível/)).toBeNull();
+    fill('50,01');
+    next();
+    expect(screen.getByText('Saldo insuficiente.')).toBeTruthy();
+    fill('20,00');
+    next();
+    expect(screen.queryByText('Saldo após a operação')).toBeNull();
+    expect(screen.queryByText('R$ 30,00')).toBeNull();
+  });
+
   it('não envia acima do saldo nem valor inválido', async () => {
     fetchMock.mockResolvedValue(json(200, RECIPIENT));
     setup(5000);

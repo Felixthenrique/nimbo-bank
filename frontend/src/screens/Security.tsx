@@ -74,12 +74,12 @@ export function Security({ accountId, onBack }: { accountId: string; onBack: () 
               }} />
             ) : (
               <>
-                <p className="muted">Pedido antes de cada Pix. Cadastre um PIN fictício de 6 dígitos.</p>
+                <p className="muted">Cadastre um PIN exclusivo de 6 dígitos para autorizar movimentações.</p>
                 <PinSetup
                   accountId={accountId}
                   onDone={(next) => {
                     setStatus(next);
-                    setMessage('PIN cadastrado. Ele será pedido antes de cada Pix.');
+                    setMessage('PIN criado com sucesso.');
                   }}
                 />
               </>
@@ -99,9 +99,6 @@ export function Security({ accountId, onBack }: { accountId: string; onBack: () 
               }}
             />
           </section>
-          <p className="hint center">
-            PIN de teste verificado pelo servidor. Nunca use uma senha real.
-          </p>
         </>
       )}
     </main>
@@ -178,8 +175,7 @@ function PinSettings({
         </form>
       )}
       <p className="hint">
-        Esqueceu o PIN? Como o simulador não tem login, não há como provar que a conta é sua sem ele. Crie outra conta
-        de teste.
+        Esqueceu o PIN? A recuperação não está disponível. Crie uma nova conta.
       </p>
     </>
   );
@@ -312,8 +308,7 @@ function DeviceSettings({
         </form>
       )}
       <p className="hint">
-        Em celulares, a biometria exige o app publicado em HTTPS confiável. Nesta demonstração local, funciona em
-        http://localhost no próprio computador.
+        A biometria depende do suporte do seu aparelho. Você pode usar o PIN como alternativa.
       </p>
     </>
   );

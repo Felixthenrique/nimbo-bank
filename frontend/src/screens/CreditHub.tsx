@@ -31,6 +31,5 @@ export function CreditHub({ accountId,onBack,onOpen }: { accountId:string; onBac
         <Icon name="next" size={18}/>
       </button>)}
     </section>
-    <p className="hint center">Crédito fictício para demonstração. Nenhum dinheiro real é movimentado.</p>
   </main>;
 }

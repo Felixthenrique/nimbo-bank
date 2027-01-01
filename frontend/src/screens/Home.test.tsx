@@ -163,6 +163,7 @@ describe('Home', () => {
   it('sem extrato carregado, as ações ficam desativadas', () => {
     setup({ statement: null });
     expect(screen.getByLabelText('Carregando saldo')).toBeTruthy();
+    expect(screen.getByText('Carregando movimentações…')).toBeTruthy();
     for (const b of within(screen.getByRole('navigation', { name: 'Operações' })).getAllByRole('button')) {
       expect((b as HTMLButtonElement).disabled).toBe(true);
     }

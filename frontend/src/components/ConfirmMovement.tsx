@@ -219,7 +219,6 @@ export function ConfirmMovement({ accountId, operation, summary, actionLabel, on
           </p>
         </div>
       )}
-      <p className="hint center">PIN fictício do simulador. Nunca use uma senha real.</p>
     </section>
   );
 }

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, lazy, Suspense, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, lazy, type ReactNode } from 'react';
 import { currentUser, logout, onSessionEnd, forgetCsrf, type SessionUser } from './api';
 import { Mascot } from './components/Cloud';
+import { LazyScreen } from './components/LazyScreen';
 import type { ExitTo } from './components/Result';
 import { Home } from './screens/Home';
 import { BottomNav, type MainTab } from './components/BottomNav';
@@ -9,8 +10,6 @@ import { Profile } from './screens/Profile';
 import { PixHub } from './screens/PixHub';
 import { PixKeys } from './screens/PixKeys';
 import { PixPaste } from './screens/PixPaste';
-import { PixReceive } from './screens/PixReceive';
-import { PixScan } from './screens/PixScan';
 import { PixTransfer } from './screens/PixTransfer';
 import { Security } from './screens/Security';
 import { StatementView } from './screens/StatementView';
@@ -42,6 +41,8 @@ const CreditCardScreen = lazy(() => import('./screens/CreditCard').then(m => ({ 
 const LoanScreen = lazy(() => import('./screens/Loan').then(m => ({ default: m.LoanScreen })));
 const ReserveScreen = lazy(() => import('./screens/Reserve').then(m => ({ default: m.ReserveScreen })));
 const ScoreScreen = lazy(() => import('./screens/Score').then(m => ({ default: m.ScoreScreen })));
+const PixScan = lazy(() => import('./screens/PixScan').then(m => ({ default: m.PixScan })));
+const PixReceive = lazy(() => import('./screens/PixReceive').then(m => ({ default: m.PixReceive })));
 
 type TransferStart = { contact: PixContact } | { code: PixCode } | undefined;
 
@@ -208,18 +209,18 @@ export function App() {
 
   if (!session || !accountId) return <Welcome notice={notice} onSignedIn={enter} />;
 
-  const creditFallback = <main className="screen"><div className="empty" role="status"><Mascot mood="busy" size={90} /><p>Carregando…</p></div></main>;
+
   switch (view) {
     case 'credit':
-      return mainPage(<Suspense fallback={creditFallback}><CreditHub key={accountId} accountId={accountId} onBack={back} onOpen={open} /></Suspense>, 'credit');
+      return mainPage(<LazyScreen key="CreditHub" title="Crédito" onBack={back}><CreditHub key={accountId} accountId={accountId} onBack={back} onOpen={open} /></LazyScreen>, 'credit');
     case 'credit-card':
-      return <Suspense fallback={creditFallback}><CreditCardScreen key={accountId} accountId={accountId} onBack={back} onSettled={refresh} /></Suspense>;
+      return <LazyScreen key="CreditCardScreen" title="Cartão de crédito" onBack={back}><CreditCardScreen key={accountId} accountId={accountId} onBack={back} onSettled={refresh} /></LazyScreen>;
     case 'loan':
-      return <Suspense fallback={creditFallback}><LoanScreen key={accountId} accountId={accountId} onBack={back} onSettled={refresh} onScore={() => open('score')} /></Suspense>;
+      return <LazyScreen key="LoanScreen" title="Empréstimo" onBack={back}><LoanScreen key={accountId} accountId={accountId} onBack={back} onSettled={refresh} onScore={() => open('score')} /></LazyScreen>;
     case 'reserve':
-      return <Suspense fallback={creditFallback}><ReserveScreen key={accountId} accountId={accountId} onBack={back} onSettled={refresh} /></Suspense>;
+      return <LazyScreen key="ReserveScreen" title="Nimbo Reserva" onBack={back}><ReserveScreen key={accountId} accountId={accountId} onBack={back} onSettled={refresh} /></LazyScreen>;
     case 'score':
-      return <Suspense fallback={creditFallback}><ScoreScreen key={accountId} accountId={accountId} onBack={back} /></Suspense>;
+      return <LazyScreen key="ScoreScreen" title="Nimbo Score" onBack={back}><ScoreScreen key={accountId} accountId={accountId} onBack={back} /></LazyScreen>;
     case 'statement':
       return mainPage(<StatementView key={accountId} accountId={accountId} onProfile={() => open('profile')} statement={statement} error={error} loading={loading} onRefresh={refresh} onBack={back} />, 'statement');
     case 'pix':
@@ -241,10 +242,11 @@ export function App() {
         <Profile
           accountId={accountId}
           email={session.guestExpiresAt ? undefined : session.email}
+          temporaryAccess={Boolean(session.guestExpiresAt)}
           holderName={statement?.holderName ?? session.holderName}
           onBack={back}
           onSwitch={() => void endSession('Sessão encerrada. Entre com outra conta de teste.')}
-          onLogout={() => void endSession(null)}
+          onLogout={() => void endSession(session.guestExpiresAt ? 'Demonstração encerrada. Experimente novamente quando quiser.' : null)}
           onSecurity={() => open('security')}
         />
       );
@@ -253,11 +255,11 @@ export function App() {
     case 'keys':
       return <PixKeys accountId={accountId} temporaryAccess={Boolean(session.guestExpiresAt)} onBack={back} />;
     case 'scan':
-      return <PixScan onBack={back} onCode={(code) => startTransfer({ code })} onPaste={() => open('paste')} />;
+      return <LazyScreen key="scan" title="Ler QR Code" onBack={back}><PixScan onBack={back} onCode={(code) => startTransfer({ code })} onPaste={() => open('paste')} /></LazyScreen>;
     case 'paste':
       return <PixPaste onBack={back} onCode={(code) => startTransfer({ code })} />;
     case 'receive':
-      return <PixReceive accountId={accountId} onBack={back} />;
+      return <LazyScreen key="receive" title="Gerar QR Code" onBack={back}><PixReceive accountId={accountId} onBack={back} /></LazyScreen>;
   }
 
   if (view === 'transfer' && statement) {

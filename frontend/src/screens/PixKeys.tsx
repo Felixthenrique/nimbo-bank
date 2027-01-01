@@ -98,7 +98,7 @@ export function PixKeys({ accountId, temporaryAccess, onBack }: Props) {
       </header>
 
       <p className="alert alert--info">
-        {temporaryAccess ? 'No acesso temporário, use uma chave aleatória. Para testar envios, gere destinatários de exemplo dentro do seu acesso.' : 'Pix simulado: use apenas dados fictícios. E-mails só em domínios de teste (como nome@nimbo.test), CPF e celular inventados. Nunca informe dados reais; o simulador confere apenas o formato.'}
+        {temporaryAccess ? 'No acesso temporário, use uma chave aleatória.' : 'Use apenas dados fictícios: e-mail de teste, CPF ou celular inventado.'}
       </p>
 
       <section className="card">
@@ -119,7 +119,7 @@ export function PixKeys({ accountId, temporaryAccess, onBack }: Props) {
         {keys?.length === 0 && (
           <div className="empty">
             <Mascot mood="calm" size={72} />
-            <p>{temporaryAccess ? 'Nenhuma chave cadastrada. Gere uma chave aleatória para testar.' : 'Nenhuma chave cadastrada. Cadastre uma chave fictícia ou gere uma aleatória para receber Pix.'}</p>
+            <p>{temporaryAccess ? 'Nenhuma chave cadastrada. Gere sua chave aleatória.' : 'Nenhuma chave cadastrada. Cadastre uma para receber Pix.'}</p>
           </div>
         )}
         {keys && keys.length > 0 && (

@@ -19,7 +19,7 @@ import { checkAmount, formatAmount, formatBRL, parseBRL } from '../money';
 import { formatDateTime } from '../format';
 import { MAX_DESCRIPTION, formatPixKey, keyTypeLabel, parsePixKey, type PixKeyType } from '../pix';
 import type { PixCode } from '../pixCode';
-import { savedContacts, saveContacts, type PixContact } from '../storage';
+import { balanceHidden, savedContacts, saveContacts, type PixContact } from '../storage';
 import { asApiError } from '../useStatement';
 
 interface Props {
@@ -43,6 +43,7 @@ type Result = { tx: Transaction } | { error: ApiError };
 /** Pix simulado: encontra o destinatário pela chave, confere os dados e só então envia. */
 export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack, start }: Props) {
   const code = start && 'code' in start ? start.code : null;
+  const hideBalance = balanceHidden();
   const [step, setStep] = useState<Step>('key');
   const [keyText, setKeyText] = useState('');
   const [chosenType, setChosenType] = useState<PixKeyType | null>(null);
@@ -68,7 +69,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
 
   const cents = parseBRL(amountText);
   const amountError =
-    checkAmount(cents) ?? (cents! > balanceCents ? `Saldo insuficiente. Disponível: ${formatBRL(balanceCents)}.` : null);
+    checkAmount(cents) ?? (cents! > balanceCents ? (hideBalance ? "Saldo insuficiente." : `Saldo insuficiente. Disponível: ${formatBRL(balanceCents)}.`) : null);
   const note = description.trim();
 
   async function lookup(text: string, type?: PixKeyType, fromContact?: PixContact) {
@@ -238,7 +239,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
             ? [{ label: keyTypeLabel[tx.pixKeyType], value: formatPixKey(tx.pixKeyType, tx.pixKey) }]
             : []),
           ...(tx.description ? [{ label: 'Descrição', value: tx.description }] : []),
-          { label: 'Novo saldo', value: formatBRL(tx.balanceAfterCents) },
+          ...(!hideBalance ? [{ label: 'Novo saldo', value: formatBRL(tx.balanceAfterCents) }] : []),
           { label: 'Data', value: formatDateTime(tx.timestamp) },
           { label: 'Comprovante', value: tx.transactionId, mono: true },
         ]}
@@ -293,9 +294,9 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
       {step === 'key' && !code && (
         <>
           <form className="stack" onSubmit={submitKey} noValidate>
-            <p className="muted">
+            {!hideBalance && <p className="muted">
               Saldo disponível: <strong>{formatBRL(balanceCents)}</strong>
-            </p>
+            </p>}
             <KeyInput
               label="Chave Pix do destinatário"
               value={keyText}
@@ -320,16 +321,15 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
             onPick={pickContact}
             disabled={looking}
           />
-          <p className="hint center">Simulação: nomes e chaves são fictícios e nada é enviado a bancos reais.</p>
         </>
       )}
 
       {step === 'amount' && recipient && (
         <form className="stack" onSubmit={toReview} noValidate>
           <RecipientCard recipient={recipient} onChange={code ? undefined : () => setStep('key')} />
-          <p className="muted">
+          {!hideBalance && <p className="muted">
             Saldo disponível: <strong>{formatBRL(balanceCents)}</strong>
-          </p>
+          </p>}
           <AmountField
             value={amountText}
             onChange={setAmountText}
@@ -380,14 +380,14 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
                   <dd>{note}</dd>
                 </div>
               )}
-              <div>
+              {!hideBalance && <div>
                 <dt>Saldo após a operação</dt>
                 <dd>{formatBRL(balanceCents - cents!)}</dd>
-              </div>
+              </div>}
             </dl>
           </div>
           <p className="hint">
-            Confira os dados. Depois de confirmado, o Pix simulado não pode ser desfeito.
+            Confira os dados antes de confirmar.
           </p>
           <button className="btn btn--primary" onClick={() => setStep('confirm')} disabled={sending}>
             Continuar
@@ -469,7 +469,7 @@ function DemoContacts({
     <div className="recipients">
       <span className="field__label">Destinatários de exemplo</span>
       {contacts.length === 0 && (
-        <p className="hint">Crie um destinatário fictício, com nome e chave de teste, para experimentar o Pix.</p>
+        <p className="hint">Crie um destinatário de exemplo para enviar Pix.</p>
       )}
       <ul>
         {contacts.map((c) => (

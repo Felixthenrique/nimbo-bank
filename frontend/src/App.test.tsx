@@ -101,6 +101,27 @@ describe('navegação', () => {
     expect(screen.queryByText(/Temporária · até/)).toBeNull();
   });
 
+  it('explica o acesso temporário e encerra a demonstração pelo perfil', async () => {
+    const previous = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/auth/guest') {
+        signedIn = USERS['lia.cirro@nimbo.test'];
+        return json(201, { ...publicUser(signedIn), guestExpiresAt: new Date(Date.now() + 1800000).toISOString() });
+      }
+      return previous(url, init);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Experimentar sem cadastro' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Abrir perfil' }));
+    expect(screen.getByText('Demonstração temporária · Nimbo')).toBeTruthy();
+    expect(screen.getByText(/Esta conta não possui e-mail de login nem senha/)).toBeTruthy();
+    expect(screen.queryByText('lia.cirro@nimbo.test')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Trocar conta/ })).toBeNull();
+    click(/Encerrar demonstração/);
+    expect(await screen.findByText('Demonstração encerrada. Experimente novamente quando quiser.')).toBeTruthy();
+    expect(signedIn).toBeNull();
+  });
+
   it('avatar abre perfil e permite editar apelido sem alterar o nome do titular', async () => {
     await enter();
     click('Abrir perfil');
@@ -110,7 +131,7 @@ describe('navegação', () => {
     click('Salvar dados');
     expect(screen.getByText('Lia Horizonte')).toBeTruthy();
     expect(screen.getByText('Lia Cirro')).toBeTruthy();
-    expect((screen.getByRole('button', { name: /Fechar conta/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: /Fechar conta/ })).toBeNull();
     back();
     expect(screen.getByRole('heading', { name: 'Olá, Lia' })).toBeTruthy();
     click('Abrir perfil');
@@ -135,7 +156,7 @@ describe('navegação', () => {
     fireEvent.click(nav().getByRole('button', { name: 'Ir para Crédito' }));
     expect(await screen.findByRole('heading', { name: 'Crédito' })).toBeTruthy();
     expect(nav().getByRole('button', { name: 'Ir para Crédito' }).getAttribute('aria-current')).toBe('page');
-    const products = within(screen.getByRole('region', { name: 'Produtos de crédito' }));
+    const products = within(await screen.findByRole('region', { name: 'Produtos de crédito' }));
     expect(products.getByRole('button',{name:/Cartão de crédito/})).toBeTruthy();
     expect(products.getByRole('button',{name:/Empréstimo/})).toBeTruthy();
     expect(products.getByRole('button',{name:/Nimbo Score/})).toBeTruthy();
@@ -193,7 +214,7 @@ describe('navegação', () => {
     expect(title()).toBe('Gerar QR Code');
     expect(mutations().map(([url]) => url)).toEqual([LOGIN]);
 
-    fireEvent.change(screen.getByLabelText('Valor'), { target: { value: '7,50' } });
+    fireEvent.change(await screen.findByLabelText('Valor'), { target: { value: '7,50' } });
     await act(async () => click('Gerar QR Code'));
     expect(await screen.findByLabelText('Código Pix Copia e Cola')).toBeTruthy();
     expect(mutations().map(([url]) => url)).toEqual([LOGIN, `/api/accounts/${ME}/pix-keys/random`]);

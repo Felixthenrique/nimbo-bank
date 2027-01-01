@@ -69,7 +69,7 @@ describe('Minhas chaves Pix', () => {
   it('avisa para usar só dados fictícios e mostra o estado vazio', async () => {
     fakeApi();
     render(<PixKeys accountId={ME} onBack={vi.fn()} />);
-    expect(screen.getByText(/use apenas dados fictícios/)).toBeTruthy();
+    expect(screen.getByText(/use apenas dados fictícios/i)).toBeTruthy();
     expect(await screen.findByText(/Nenhuma chave cadastrada/)).toBeTruthy();
   });
 

@@ -43,7 +43,7 @@ export function LoanScreen({ accountId, onBack, onSettled, onScore }: { accountI
       summary: <section className="card stack">
         <h2>Você receberá</h2><strong className="credit-value">{formatBRL(selected.principalCents)}</strong>
         <dl className="details"><div><dt>Parcelas</dt><dd>{selected.months}x de {formatBRL(selected.installmentCents)}</dd></div><div><dt>Juros</dt><dd>{creditRate(selected.rateBps)}</dd></div><div><dt>Total a pagar</dt><dd>{formatBRL(selected.totalCents)}</dd></div></dl>
-        <p className="hint">Contratação simulada sem IOF ou tarifas adicionais.</p>
+        <p className="hint">Sem IOF ou tarifas adicionais.</p>
       </section>,
       run: async token => { const result = await contractLoan(accountId, selected.quoteId, selected.principalCents, token); setSuccess(result); setQuote(null); settled('Empréstimo contratado.'); },
     });
@@ -60,7 +60,7 @@ export function LoanScreen({ accountId, onBack, onSettled, onScore }: { accountI
   if (success) return <main className="screen credit-screen">
     <TopBar title="Empréstimo concluído" onBack={() => setSuccess(null)} />
     <div className="card stack credit-success"><Mascot mood="happy" size={130} /><span className="success-pill"><Icon name="check" size={18} /> Contratado</span>
-      <h2>Dinheiro na conta!</h2><strong className="credit-value">{formatBRL(success.principalCents)}</strong><p className="muted">Seu empréstimo fictício foi contratado e o crédito já está no saldo.</p>
+      <h2>Dinheiro na conta!</h2><strong className="credit-value">{formatBRL(success.principalCents)}</strong><p className="muted">Seu empréstimo foi contratado. O valor já está no saldo.</p>
       <dl className="details">
         <div><dt>Parcelas</dt><dd>{success.months}x de {formatBRL(success.installmentCents)}</dd></div>
         <div><dt>Primeiro vencimento</dt><dd>{creditDate(success.installments[0].dueDate)}</dd></div>
@@ -116,7 +116,6 @@ export function LoanScreen({ accountId, onBack, onSettled, onScore }: { accountI
           </article>;
         })}
       </section>
-      <p className="hint center">Crédito fictício para fins de demonstração. Nenhum empréstimo real é contratado.</p>
     </>}
   </main>;
 }

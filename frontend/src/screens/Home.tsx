@@ -89,6 +89,7 @@ export function Home({ accountId, guestExpiresAt, statement, error, loading, upd
           <h2 id="recent-title">Últimas movimentações</h2>
           {recent.length > 0 && <button className="btn btn--text text-link" onClick={() => onNavigate('statement')}>Ver extrato</button>}
         </div>
+        {!statement && <p className="hint" role="status">{error ? "Movimentações indisponíveis." : "Carregando movimentações…"}</p>}
         {statement && recent.length === 0 && (
           <div className="empty empty--inline">
             <Mascot mood="calm" size={56} />

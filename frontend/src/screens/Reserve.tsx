@@ -98,7 +98,7 @@ export function ReserveScreen({ accountId, onBack, onSettled }: {
         <section className="card stack reserve-info">
           <div className="section-head"><h2>Um pouco hoje, muito amanhã.</h2></div>
           <p className="muted">Separe o dinheiro que você não quer gastar agora. Ele fica fora do saldo usado para Pix e pagamentos, e você pode resgatar quando quiser.</p>
-          <p className="hint">Reserva de saldo simulada, sem rendimento. Não é uma aplicação financeira real.</p>
+          <p className="hint">Sem rendimento.</p>
         </section>
       </> : <section className="card stack">
         <h2>{mode === 'save' ? 'Quanto você quer guardar?' : 'Quanto você quer resgatar?'}</h2>
@@ -112,7 +112,6 @@ export function ReserveScreen({ accountId, onBack, onSettled }: {
         <button className="btn btn--secondary" disabled={checking} onClick={() => void recover()}>{checking ? 'Conferindo…' : 'Consultar comprovante'}</button>
         {notice && <p className="hint">{notice}</p>}
       </section>}
-      {!mode && <p className="hint center">A reserva não altera o patrimônio total da sua conta.</p>}
     </>}
   </main>;
 }
