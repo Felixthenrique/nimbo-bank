@@ -17,6 +17,7 @@ import {
   registerPixKey,
   removePixKey,
   authorizeWithPin,
+  authorizeRecentPurchase,
   createPin,
   getSecurity,
   sendPix as rawSendPix,
@@ -25,6 +26,7 @@ import {
   type MovementOperation,
   getCreditProfile, getCreditCard, getCardAccess, issueCreditCard, revealCardDetails, makeCardPurchase, getRandomCreditPurchase,
   listCreditInvoices, payCreditInvoice, setCreditCardLock, quoteLoan, contractLoan,
+  getAnticipationOptions, quoteAnticipation, payAnticipation,
   listCreditLoans, payLoanInstallment, getReserve, saveReserve, redeemReserve,
 } from './api';
 
@@ -242,6 +244,29 @@ describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
     expect((await getStatement(account)).transactions).toHaveLength(53);
   });
 
+  it('anticipates the last future installments with a discount and restores the nominal limit', async () => {
+    const account = await createAccount();
+    await deposit(account, 100000);
+    const card = await issueCreditCard(account, await tokenFor(account, {type:'CARD_ISSUE'}));
+    const purchase = {type:'CARD_PURCHASE', amountCents:12000, description:'Loja fictícia', installments:3} as const;
+    await makeCardPurchase(account, purchase.amountCents, purchase.description, purchase.installments, await tokenFor(account, purchase));
+    const options = await getAnticipationOptions(account);
+    expect(options.availableInstallments).toBe(2);
+    const quote = await quoteAnticipation(account, 2);
+    expect(quote.lines.map(line => line.installmentNumber)).toEqual([3,2]);
+    expect(quote.nominalCents).toBe(8000);
+    expect(quote.discountCents).toBe(120);
+    expect(quote.amountCents).toBe(7880);
+    const balance = await getBalance(account);
+    const token = await tokenFor(account, {type:'CARD_ANTICIPATION',amountCents:quote.amountCents,toAccountId:quote.quoteId});
+    const paid = await payAnticipation(account, quote.quoteId, quote.amountCents, token);
+    expect(paid.discountCents).toBe(120);
+    expect(await getBalance(account)).toBe(balance-7880);
+    expect((await getCreditCard(account)).availableLimitCents).toBe(card.availableLimitCents!-4000);
+    expect((await getAnticipationOptions(account)).availableInstallments).toBe(0);
+    expect((await getStatement(account)).transactions.some(t=>t.type==='CARD_ANTICIPATION')).toBe(true);
+  });
+
   it('draws read-only catalog scenarios, then purchases only the exact selected scenario confirmed by the user',async()=>{
     const account=await createAccount();
     await issueCreditCard(account,await tokenFor(account,{type:'CARD_ISSUE'}));
@@ -253,8 +278,11 @@ describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
     expect(picked.amountCents).toBeLessThanOrEqual(20000);
     expect((await getCreditCard(account)).usedLimitCents).toBe(0);
     const installments=Math.min(2,picked.maxInstallments);
-    const op:MovementOperation={type:'CARD_PURCHASE',amountCents:picked.amountCents,description:picked.merchant,installments,toAccountId:picked.catalogId};
-    const bought=await makeCardPurchase(account,picked.amountCents,picked.merchant,installments,await tokenFor(account,op),picked.catalogId);
+    const op:Extract<MovementOperation,{type:'CARD_PURCHASE'}>={type:'CARD_PURCHASE',amountCents:picked.amountCents,description:picked.merchant,installments,toAccountId:picked.catalogId};
+    await tokenFor(account,op);
+    const recent=await authorizeRecentPurchase(account,op);
+    expect(recent.method).toBe('RECENT_PURCHASE');
+    const bought=await makeCardPurchase(account,picked.amountCents,picked.merchant,installments,recent.token,picked.catalogId);
     expect(bought.catalogId).toBe(picked.catalogId);
     expect(bought.itemName).toBe(picked.itemName);
     expect((await getCreditCard(account)).usedLimitCents).toBe(picked.amountCents);

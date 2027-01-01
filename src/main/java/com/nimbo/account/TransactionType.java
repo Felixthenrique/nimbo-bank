@@ -10,6 +10,7 @@ public enum TransactionType {
     LOAN_DISBURSEMENT,
     LOAN_REPAYMENT,
     CARD_PAYMENT,
+    CARD_ANTICIPATION,
     RESERVE_SAVE,
     RESERVE_REDEEM
 }

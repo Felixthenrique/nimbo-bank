@@ -86,7 +86,7 @@ class WebSecurityConfig {
                         .requestMatchers(HttpMethod.POST, account + "/deposits", account + "/withdrawals",
                                 account + "/pix-keys", account + "/pix-keys/random", account + "/pix/transfers",
                                 account + "/security/pin", account + "/security/pin/verification",
-                                account + "/security/authorizations",
+                                account + "/security/authorizations", account + "/security/purchase-authorizations",
                                 account + "/security/webauthn/registration-options",
                                 account + "/security/webauthn/registrations",
                                 account + "/security/webauthn/authentication-options",
@@ -95,9 +95,10 @@ class WebSecurityConfig {
                         .requestMatchers(HttpMethod.GET, account + "/reserve").access(owner)
                         .requestMatchers(HttpMethod.POST, account + "/reserve/saves", account + "/reserve/redemptions").access(owner)
                         .requestMatchers(HttpMethod.GET, account + "/credit", account + "/credit/card", account + "/credit/card/access", account + "/credit/card/catalog",
-                                account + "/credit/card/invoices", account + "/credit/loans").access(owner)
+                                account + "/credit/card/invoices", account + "/credit/card/anticipation", account + "/credit/loans").access(owner)
                         .requestMatchers(HttpMethod.POST, account + "/credit/card", account + "/credit/card/details",
                                 account + "/credit/card/lock", account + "/credit/card/purchases", account + "/credit/card/invoices/{month}/payments",
+                                account + "/credit/card/anticipation/quote", account + "/credit/card/anticipation/payments",
                                 account + "/credit/loans/quote", account + "/credit/loans",
                                 account + "/credit/loans/{loanId}/installments/{number}/payments").access(owner)
                         .requestMatchers(HttpMethod.PUT, account + "/security/pin").access(owner)

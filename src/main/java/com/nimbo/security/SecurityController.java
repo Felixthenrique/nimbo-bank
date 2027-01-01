@@ -31,13 +31,15 @@ public class SecurityController {
     private final PinService pins;
     private final MovementAuthorizations authorizations;
     private final WebAuthnService webauthn;
+    private final RecentPurchaseAccess recentPurchases;
 
     public SecurityController(AccountService accounts, PinService pins, MovementAuthorizations authorizations,
-                              WebAuthnService webauthn) {
+                              WebAuthnService webauthn, RecentPurchaseAccess recentPurchases) {
         this.accounts = accounts;
         this.pins = pins;
         this.authorizations = authorizations;
         this.webauthn = webauthn;
+        this.recentPurchases = recentPurchases;
     }
 
     @GetMapping("/accounts/{accountId}/security")
@@ -77,8 +79,22 @@ public class SecurityController {
                                                   @RequestBody PinAuthorizationRequest request) {
         accounts.requireExisting(accountId);
         MovementIntent intent = toIntent(accountId, request.operation());
-        pins.verify(accountId, request.pin());
+        if (intent.kind() == Kind.CARD_PURCHASE && intent.toAccountId() != null) {
+            recentPurchases.grant(accountId, pins.verifyForPurchase(accountId, request.pin()));
+        } else {
+            pins.verify(accountId, request.pin());
+        }
         return AuthorizationResponse.of(authorizations.issue(intent), "PIN");
+    }
+
+    /** A separate, intent-bound one-use token after a recent PIN-confirmed catalog purchase. */
+    @PostMapping("/accounts/{accountId}/security/purchase-authorizations")
+    @ResponseStatus(HttpStatus.CREATED)
+    public AuthorizationResponse authorizeRecentPurchase(@PathVariable("accountId") UUID accountId,
+                                                         @RequestBody OperationEnvelope request) {
+        accounts.requireExisting(accountId);
+        MovementIntent intent = toIntent(accountId, request.operation());
+        return AuthorizationResponse.of(authorizations.issueRecentPurchase(intent), "RECENT_PURCHASE");
     }
 
     @PostMapping("/accounts/{accountId}/security/webauthn/registration-options")
@@ -130,7 +146,7 @@ public class SecurityController {
             case TRANSFER -> MovementIntent.transfer(accountId, operation.toAccountId(), operation.amountCents());
             case WITHDRAWAL -> MovementIntent.withdrawal(accountId, operation.amountCents());
             case RESERVE_SAVE, RESERVE_REDEEM -> MovementIntent.reserve(accountId, operation.type(), operation.amountCents());
-            case CARD_ISSUE, CARD_DETAILS, CARD_LOCK, CARD_UNLOCK, CARD_PURCHASE, CARD_PAYMENT, LOAN_CONTRACT, LOAN_REPAYMENT ->
+            case CARD_ISSUE, CARD_DETAILS, CARD_LOCK, CARD_UNLOCK, CARD_PURCHASE, CARD_PAYMENT, CARD_ANTICIPATION, LOAN_CONTRACT, LOAN_REPAYMENT ->
                     MovementIntent.credit(accountId, operation.type(), operation.amountCents(), operation.toAccountId(),
                             operation.description(), operation.installments());
         };

@@ -10,6 +10,7 @@ import { Logo, Mascot } from '../components/Cloud';
 import { Icon } from '../components/Icon';
 import { TopBar } from '../components/TopBar';
 import { Dropdown } from '../components/Dropdown';
+import { CardAnticipation } from '../components/CardAnticipation';
 import { CreditConfirmation, CreditLoadState, PendingCreditNotice, CreditSummary, creditDate, creditMonth, useCreditResource, type CreditAction } from '../components/CreditFlow';
 
 const statusLabel = { OPEN: 'Em aberto', CLOSED: 'Fechada', PAID: 'Paga', OVERDUE: 'Em atraso' } as const;
@@ -30,8 +31,9 @@ export function suggestedInstallments(item: CreditCatalogItem): number {
   return Math.max(1, Math.min(suggested, item.maxInstallments));
 }
 
-function PurchaseDialog({ item, loading, error, limit, blocked, onAccept, onDecline, onRetry }: {
+function PurchaseDialog({ item, loading, error, limit, blocked, term, onTermChange, onAccept, onDecline, onRetry }: {
   item: CreditCatalogItem | null; loading: boolean; error: string; limit: number; blocked: boolean;
+  term: number; onTermChange: (term: number) => void;
   onAccept: () => void; onDecline: () => void; onRetry: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -41,7 +43,6 @@ function PurchaseDialog({ item, loading, error, limit, blocked, onAccept, onDecl
     if (typeof dialog.showModal === 'function') dialog.showModal();
     if (!dialog.open) dialog.setAttribute('open', '');
   }, []);
-  const term = item ? suggestedInstallments(item) : 1;
   const fits = item && item.amountCents <= limit && !blocked;
   return <dialog className="purchase-dialog" ref={ref} aria-labelledby="purchase-title" onCancel={event => {
     event.preventDefault(); onDecline();
@@ -57,7 +58,13 @@ function PurchaseDialog({ item, loading, error, limit, blocked, onAccept, onDecl
             <h3>{item.itemName}</h3><p>{item.story}</p>
             <div><small>{item.merchant}</small><strong className="credit-value">{formatBRL(item.amountCents)}</strong></div>
           </div>
-          <p className="purchase-dialog__terms">{term === 1 ? '1x no crédito' : term + 'x de até ' + formatBRL(Math.ceil(item.amountCents / term)) + ' sem juros'}</p>
+          {item.maxInstallments > 1 ? <Dropdown label="Em quantas parcelas?" value={String(term)}
+            onChange={value => onTermChange(Number(value))}
+            options={Array.from({length: Math.min(item.maxInstallments, item.amountCents)}, (_, i) => {
+              const parts = i + 1;
+              return { value: String(parts), label: parts === 1 ? '1x no crédito · ' + formatBRL(item.amountCents) :
+                parts + (item.amountCents % parts ? 'x de até ' : 'x de ') + formatBRL(Math.ceil(item.amountCents / parts)) + ' sem juros' };
+            })} /> : <p className="purchase-dialog__terms">1x no crédito</p>}
           <button className="btn btn--primary" onClick={onAccept}>Está no meu orçamento</button>
         </>}
       {error && <button className="btn btn--primary" onClick={onRetry}>Tentar novamente</button>}
@@ -108,6 +115,7 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [catalogItem, setCatalogItem] = useState<CreditCatalogItem | null>(null);
+  const [purchaseTerm, setPurchaseTerm] = useState(1);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState('');
   const pickingCatalog = useRef(false);
@@ -254,6 +262,7 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
     try {
       const drawn = await getRandomCreditPurchase(accountId, previousCatalog.current);
       previousCatalog.current = drawn.catalogId;
+      setPurchaseTerm(suggestedInstallments(drawn));
       setCatalogItem(drawn);
     } catch (e) {
       setCatalogError(asApiError(e).message);
@@ -266,10 +275,11 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
 
   function submitPurchase() {
     const chosen = catalogItem;
-    if (!chosen || catalogLoading || card?.blocked || chosen.amountCents > (card?.availableLimitCents ?? 0)) {
+    if (!chosen || catalogLoading || card?.blocked || chosen.amountCents > (card?.availableLimitCents ?? 0) ||
+        !Number.isInteger(purchaseTerm) || purchaseTerm < 1 || purchaseTerm > Math.min(chosen.maxInstallments, chosen.amountCents)) {
       setFormError('Escolha uma compra dentro do seu limite e das condições disponíveis.'); return;
     }
-    const amount = chosen.amountCents, shop = chosen.merchant, term = suggestedInstallments(chosen);
+    const amount = chosen.amountCents, shop = chosen.merchant, term = purchaseTerm;
     setPurchaseOpen(false);
     start({ title: 'Confirmar compra', label: 'Confirmar compra',
       operation: { type: 'CARD_PURCHASE', amountCents: amount, description: shop, installments: term, toAccountId: chosen.catalogId },
@@ -327,9 +337,11 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
           <button className="btn btn--secondary" onClick={lock} disabled={loading}><Icon name="lock" size={18} />{card.locked ? 'Desbloquear cartão' : 'Bloquear cartão'}</button>
           {purchaseOpen && <PurchaseDialog item={catalogItem} loading={catalogLoading}
             error={catalogError || formError} limit={card.availableLimitCents ?? 0} blocked={card.blocked || loading}
-            onAccept={submitPurchase} onDecline={() => { setPurchaseOpen(false); setCatalogItem(null); }}
+            term={purchaseTerm} onTermChange={setPurchaseTerm} onAccept={submitPurchase} onDecline={() => { setPurchaseOpen(false); setCatalogItem(null); }}
             onRetry={() => void drawPurchase()} />}
         </section>
+        {invoices.some(invoice => invoice.dueDate > card.dueDate && invoice.remainingCents > 0) &&
+          <CardAnticipation accountId={accountId} onReview={start} onSettled={settled} disabled={loading} />}
         <section className="card stack">
           <h2>Minhas faturas</h2>
           {!invoices.length && <p className="muted">Nenhuma fatura registrada. Suas compras aparecerão aqui.</p>}
@@ -339,8 +351,8 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
               options={invoices.map(i => ({ value: i.month, label: creditMonth(i.month) }))} />
             <span className={'credit-invoice-status status-' + selected.status.toLowerCase()}>{statusLabel[selected.status]}</span>
             <strong className="credit-value">{money(selected.remainingCents)}</strong>
-            <dl className="details"><div><dt>Total</dt><dd>{money(selected.totalCents)}</dd></div><div><dt>Pago</dt><dd>{money(selected.paidCents)}</dd></div><div><dt>Vencimento</dt><dd>{creditDate(selected.dueDate)}</dd></div></dl>
-            <ul className="credit-purchases">{selected.purchases.map(p => <li key={p.purchaseId + ':' + p.installmentNumber}><span><strong>{p.itemName ?? p.merchant}</strong><small>{p.itemName ? p.merchant + ' · ' : ''}Parcela {p.installmentNumber}/{p.installments}</small></span><strong>{money(p.amountCents)}</strong></li>)}</ul>
+            <dl className="details"><div><dt>Total</dt><dd>{money(selected.totalCents)}</dd></div><div><dt>Pago</dt><dd>{money(selected.paidCents - (selected.discountCents ?? 0))}</dd></div>{!!selected.discountCents && <div><dt>Desconto na antecipação</dt><dd>{money(selected.discountCents)}</dd></div>}<div><dt>Vencimento</dt><dd>{creditDate(selected.dueDate)}</dd></div></dl>
+            <ul className="credit-purchases">{selected.purchases.map(p => <li key={p.purchaseId + ':' + p.installmentNumber}><span><strong>{p.itemName ?? p.merchant}</strong><small>{p.itemName ? p.merchant + ' · ' : ''}Parcela {p.installmentNumber}/{p.installments}</small>{!!p.anticipatedCents && <small>{p.anticipatedCents === p.amountCents ? 'Antecipada' : 'Antecipado: ' + money(p.anticipatedCents)}</small>}</span><strong>{money(p.amountCents)}</strong></li>)}</ul>
             {selected.remainingCents > 0 && <button className="btn btn--primary" disabled={loading} onClick={() => { hideDetails(); setPaymentOpen(true); setPurchaseOpen(false); setPaymentAmount(formatAmount(selected.remainingCents)); setFormError(''); }}>Pagar fatura</button>}
             {paymentOpen && selected.remainingCents > 0 && <form className="stack credit-form" onSubmit={e => submitPayment(e, selected)}>
               <h3>Quanto deseja pagar?</h3><label className="field"><span className="field__label">Valor do pagamento</span><input inputMode="decimal" value={paymentAmount} onChange={e => setPaymentAmount(e.target.value)} /></label>

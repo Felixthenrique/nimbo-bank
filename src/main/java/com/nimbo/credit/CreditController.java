@@ -55,6 +55,21 @@ class CreditController {
                @RequestHeader(value=MovementAuthorizations.HEADER,required=false) String token) {
         return credits.purchase(accountId,key,token,request.amountCents(),request.merchant(),request.installments(),request.catalogId());
     }
+    @GetMapping("/card/anticipation")
+    AnticipationOptions anticipation(@PathVariable UUID accountId) { return credits.anticipationOptions(accountId); }
+    record AnticipationQuoteRequest(Integer installments) {}
+    @PostMapping("/card/anticipation/quote")
+    AnticipationQuote anticipationQuote(@PathVariable UUID accountId,@RequestBody AnticipationQuoteRequest request,
+               @RequestHeader(value=MovementIdempotency.HEADER,required=false) String key) {
+        return credits.quoteAnticipation(accountId,request.installments(),key);
+    }
+    record AnticipationPaymentRequest(UUID quoteId,Integer amountCents) {}
+    @PostMapping("/card/anticipation/payments")
+    AnticipationPayment anticipationPayment(@PathVariable UUID accountId,@RequestBody AnticipationPaymentRequest request,
+               @RequestHeader(value=MovementIdempotency.HEADER,required=false) String key,
+               @RequestHeader(value=MovementAuthorizations.HEADER,required=false) String token) {
+        return credits.payAnticipation(accountId,request.quoteId(),request.amountCents(),key,token);
+    }
     @GetMapping("/card/invoices")
     List<Invoice> invoices(@PathVariable UUID accountId) { return credits.invoices(accountId); }
     record PaymentRequest(Integer amountCents) {}

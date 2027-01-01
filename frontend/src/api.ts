@@ -2,7 +2,7 @@ import { MAX_CENTS, formatBRL } from './money';
 import type { PixKeyType } from './pix';
 import { rememberPendingPix, forgetPendingPix, pendingPixRecord } from './pendingPix';
 
-export type TransactionType = 'INITIAL_BALANCE' | 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER_OUT' | 'TRANSFER_IN' | 'LOAN_DISBURSEMENT' | 'LOAN_REPAYMENT' | 'CARD_PAYMENT' | 'RESERVE_SAVE' | 'RESERVE_REDEEM';
+export type TransactionType = 'INITIAL_BALANCE' | 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER_OUT' | 'TRANSFER_IN' | 'LOAN_DISBURSEMENT' | 'LOAN_REPAYMENT' | 'CARD_PAYMENT' | 'CARD_ANTICIPATION' | 'RESERVE_SAVE' | 'RESERVE_REDEEM';
 
 export interface Transaction {
   transactionId: string;
@@ -133,6 +133,7 @@ export type MovementOperation =
   | { type: 'CARD_ISSUE' | 'CARD_DETAILS' | 'CARD_LOCK' | 'CARD_UNLOCK' }
   | { type: 'CARD_PURCHASE'; amountCents: number; description: string; installments: number; toAccountId?: string }
   | { type: 'CARD_PAYMENT'; amountCents: number; description: string }
+  | { type: 'CARD_ANTICIPATION'; amountCents: number; toAccountId: string }
   | { type: 'LOAN_CONTRACT'; amountCents: number; toAccountId: string }
   | { type: 'LOAN_REPAYMENT'; amountCents: number; toAccountId: string; installments: number };
 
@@ -152,7 +153,7 @@ export interface SecurityStatus {
 export interface Authorization {
   token: string;
   expiresAt: string;
-  method: 'PIN' | 'WEBAUTHN';
+  method: 'PIN' | 'WEBAUTHN' | 'RECENT_PURCHASE';
 }
 
 /** Opções do WebAuthn geradas pelo servidor (JSON, binários em base64url). */
@@ -418,6 +419,8 @@ function describeError(status: number, code: string, body: unknown, mutation: bo
     case 'PIN_CONFIRMATION_MISMATCH':
       return new ApiError('pin_invalid', 'Os dois PINs digitados não são iguais.', false, detail);
     // A autorização não serviu: o servidor recusou antes de mexer no saldo.
+    case 'RECENT_PURCHASE_REQUIRED':
+      return new ApiError('authorization', 'Confirme sua primeira compra com o PIN.', false, detail);
     case 'AUTHORIZATION_REQUIRED':
     case 'AUTHORIZATION_INVALID':
     case 'AUTHORIZATION_MISMATCH':
@@ -489,6 +492,11 @@ export function changePin(
 /** Confere o PIN e recebe um token que vale só para esta movimentação, uma vez. */
 export function authorizeWithPin(accountId: string, pin: string, operation: MovementOperation): Promise<Authorization> {
   return post<Authorization>(`/accounts/${accountId}/security/authorizations`, { pin, operation });
+}
+
+/** Requests a one-use token only for a purchase already accepted in the budget dialog. */
+export function authorizeRecentPurchase(accountId: string, operation: Extract<MovementOperation, {type: 'CARD_PURCHASE'}>): Promise<Authorization> {
+  return post<Authorization>(`/accounts/${accountId}/security/purchase-authorizations`, { operation });
 }
 
 export function deviceRegistrationOptions(accountId: string, pin: string): Promise<DeviceOptions> {
@@ -576,7 +584,7 @@ export function acknowledgeCreditPending(accountId: string) {
 }
 function creditMutationAccount(path: string): string | null {
   const match = /^\/accounts\/([^/]+)\/credit\/(.+)$/.exec(path);
-  return match && match[2] !== 'loans/quote' ? match[1] : null;
+  return match && !['loans/quote', 'card/anticipation/quote'].includes(match[2]) ? match[1] : null;
 }
 
 
@@ -843,6 +851,7 @@ export interface CardPurchase {
 }
 export interface InvoicePurchase extends CardPurchase {
   installmentNumber: number;
+  anticipatedCents?: number;
 }
 export interface CreditInvoice {
   month: string;
@@ -853,6 +862,24 @@ export interface CreditInvoice {
   remainingCents: number;
   status: 'OPEN' | 'CLOSED' | 'PAID' | 'OVERDUE';
   purchases: InvoicePurchase[];
+  discountCents?: number;
+}
+export interface AnticipationOptions {
+  availableInstallments: number;
+  maxInstallments: number;
+  discountRateBps: number;
+}
+export interface AnticipationLine {
+  purchaseId: string; installmentNumber: number; installments: number; merchant: string;
+  itemName?: string | null; month: string; nominalCents: number; discountCents: number; amountCents: number;
+}
+export interface AnticipationQuote {
+  quoteId: string; installments: number; nominalCents: number; discountCents: number;
+  amountCents: number; expiresAt: string; lines: AnticipationLine[]; simulated: boolean;
+}
+export interface AnticipationPayment {
+  quoteId: string; installments: number; nominalCents: number; discountCents: number;
+  amountCents: number; transaction: Transaction;
 }
 export interface LoanQuote {
   quoteId: string;
@@ -915,6 +942,12 @@ export const makeCardPurchase = (accountId: string, amountCents: number, merchan
   movementPost<CardPurchase>(creditPath(accountId) + '/card/purchases', { amountCents, merchant, installments, ...(catalogId ? { catalogId } : {}) }, token);
 export const payCreditInvoice = (accountId: string, month: string, amountCents: number, token: string) =>
   movementPost<InvoicePayment>(creditPath(accountId) + '/card/invoices/' + month + '/payments', { amountCents }, token);
+export const getAnticipationOptions = (accountId: string) =>
+  request<AnticipationOptions>(creditPath(accountId) + '/card/anticipation');
+export const quoteAnticipation = (accountId: string, installments: number) =>
+  movementPost<AnticipationQuote>(creditPath(accountId) + '/card/anticipation/quote', { installments });
+export const payAnticipation = (accountId: string, quoteId: string, amountCents: number, token: string) =>
+  movementPost<AnticipationPayment>(creditPath(accountId) + '/card/anticipation/payments', { quoteId, amountCents }, token);
 export const quoteLoan = (accountId: string, principalCents: number, months: number) =>
   movementPost<LoanQuote>(creditPath(accountId) + '/loans/quote', { principalCents, months });
 export const contractLoan = (accountId: string, quoteId: string, principalCents: number, token: string) =>

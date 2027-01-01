@@ -227,7 +227,7 @@ public class CreditService {
         // Early payments during an open billing cycle do not prevent subsequent purchases from entering the same invoice.
         String status=remaining==0?"PAID":day.isAfter(due)?"OVERDUE":day.isBefore(close)?"OPEN":"CLOSED";
         return new Invoice(YearMonth.from(row.month()).toString(),close,due,row.total(),row.paid(),
-                remaining,status,List.copyOf(purchases));
+                remaining,status,List.copyOf(purchases),row.discount());
     }
 
     @Transactional
@@ -250,6 +250,79 @@ public class CreditService {
                 store.updateLimit(account,rounded);
             }
             return new InvoicePayment(month,intent.amountCents(),payment);
+        });
+    }
+
+    private static final int ANTICIPATION_RATE_BPS=100;
+    private static final int MAX_ANTICIPATION_INSTALLMENTS=24;
+
+    @Transactional
+    public AnticipationOptions anticipationOptions(UUID account) {
+        accounts.lockForRelatedChanges(account);
+        requireCard(account);
+        int count=store.anticipationCandidates(account,purchaseMonth(today())).size();
+        return new AnticipationOptions(count,Math.min(count,MAX_ANTICIPATION_INSTALLMENTS),ANTICIPATION_RATE_BPS);
+    }
+
+    private List<AnticipationLine> anticipationLines(UUID account,int count) {
+        LocalDate current=purchaseMonth(today());
+        List<AnticipationCandidate> candidates=store.anticipationCandidates(account,current);
+        if(count>candidates.size()) throw CreditException.conflict("Future installments changed. Simulate again.");
+        return candidates.stream().limit(count).map(row->{
+            long months=ChronoUnit.MONTHS.between(current,row.dueMonth());
+            // Simulated, linear 1% per billing month, floor cents. Never extinguish debt for zero cash.
+            long discount=Math.min(row.remaining()-1L,(long)row.remaining()*Math.min(9900L,months*ANTICIPATION_RATE_BPS)/10_000);
+            return new AnticipationLine(row.purchaseId(),row.number(),row.installments(),row.merchant(),row.itemName(),
+                    YearMonth.from(row.dueMonth()).toString(),row.remaining(),(int)discount,row.remaining()-(int)discount);
+        }).toList();
+    }
+
+    private record AnticipationQuoteRequest(String type,int installments) {}
+    @Transactional
+    public AnticipationQuote quoteAnticipation(UUID account,Integer count,String key) {
+        accounts.lockForRelatedChanges(account);
+        requireCard(account);
+        if(count==null || count<1 || count>MAX_ANTICIPATION_INSTALLMENTS)
+            throw CreditException.invalid("Choose between 1 and 24 future installments.");
+        return once(account,key,new AnticipationQuoteRequest("CARD_ANTICIPATION_QUOTE",count),AnticipationQuote.class,()->{
+            List<AnticipationLine> lines=anticipationLines(account,count);
+            int nominal=lines.stream().mapToInt(AnticipationLine::nominalCents).sum();
+            int discount=lines.stream().mapToInt(AnticipationLine::discountCents).sum();
+            AnticipationQuote quote=new AnticipationQuote(UUID.randomUUID(),count,nominal,discount,nominal-discount,
+                    now().plusSeconds(600),lines,true);
+            try {
+                store.anticipationQuote(account,quote,json.writeValueAsString(quote));
+            } catch(JsonProcessingException e) { throw new IllegalStateException("Cannot store anticipation quote.",e); }
+            return quote;
+        });
+    }
+
+    @Transactional
+    public AnticipationPayment payAnticipation(UUID account,UUID quoteId,Integer amount,String key,String token) {
+        accounts.lockForRelatedChanges(account);
+        MovementIntent intent=MovementIntent.credit(account,Kind.CARD_ANTICIPATION,amount,quoteId,null,null);
+        return once(account,key,intent,AnticipationPayment.class,()->{
+            authorizations.consume(token,intent);
+            requireCard(account);
+            String saved=store.anticipationQuote(account,quoteId);
+            if(saved==null) throw CreditException.missing("Anticipation quote not found.");
+            AnticipationQuote quote;
+            try { quote=json.readValue(saved,AnticipationQuote.class); }
+            catch(JsonProcessingException e) { throw new IllegalStateException("Cannot read anticipation quote.",e); }
+            if(!now().isBefore(quote.expiresAt()) || intent.amountCents()!=quote.amountCents()
+                    || store.paidAnticipation(account,quoteId)
+                    || !anticipationLines(account,quote.installments()).equals(quote.lines()))
+                throw CreditException.conflict("Anticipation quote expired or installments changed. Simulate again.");
+            Transaction payment=accounts.creditMovement(account,TransactionType.CARD_ANTICIPATION,
+                    quote.amountCents(),"Antecipacao de parcelas Nimbo");
+            store.settleAnticipation(account,quote,today(),payment.transactionId());
+            // Release the entire nominal debt, not just cash debited; normalize a legacy limit when possible.
+            StoredCard old=requireCard(account);
+            int rounded=CreditPolicy.roundedLimit(old.limit());
+            if(rounded>0 && rounded<old.limit() && store.invoices(account).stream().mapToLong(i->i.total()-i.paid()).sum()<=rounded)
+                store.updateLimit(account,rounded);
+            return new AnticipationPayment(quote.quoteId(),quote.installments(),quote.nominalCents(),quote.discountCents(),
+                    quote.amountCents(),payment);
         });
     }
 

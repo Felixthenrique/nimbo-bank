@@ -1994,3 +1994,6 @@ body { background: linear-gradient(160deg, #edf5fa, #dceefa); }
   color: var(--night); text-align: left; font-weight: 500; }
 .nimbo-dropdown__options button:is(:hover,:focus-visible) { background: var(--fog-soft); }
 .nimbo-dropdown__options button.is-selected { background: var(--fog); font-weight: 700; }
+
+/* Keep the installment list inside the modal's scroll area. */
+.purchase-dialog .nimbo-dropdown__options { position: static; max-height: min(200px, 26dvh); margin-top: 4px; }

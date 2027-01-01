@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 
@@ -110,6 +111,35 @@ public class PinService {
         } finally {
             wipe(pin);
         }
+    }
+
+    private record PurchaseProof(String version, AuthException failure) {}
+
+    /** Verify the PIN and bind the proof to that exact credential version, under the same row lock. */
+    String verifyForPurchase(UUID accountId, char[] pin) {
+        try {
+            requireFormat(pin);
+            PurchaseProof result = transaction.execute(status -> {
+                PinCredential credential = pins.findForUpdate(accountId).orElse(null);
+                AuthException failure = check(credential, pin);
+                return new PurchaseProof(failure == null ? version(credential) : null, failure);
+            });
+            throwIfPresent(result.failure());
+            return result.version();
+        } finally {
+            wipe(pin);
+        }
+    }
+
+    /** A changed PIN or an active lock invalidates recent purchase access in every login session. */
+    String purchaseVersion(UUID accountId) {
+        return pins.findById(accountId).filter(pin -> !isLocked(pin, clock.instant()))
+                .map(PinService::version).orElse(null);
+    }
+
+    private static String version(PinCredential credential) {
+        // A fresh, random salt is generated for every PIN change. It never leaves the server.
+        return Base64.getEncoder().encodeToString(credential.pin().salt());
     }
 
     /**

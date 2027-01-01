@@ -24,6 +24,7 @@ let loans: unknown[]=[];
 let currentCard: CreditCard;
 let currentInvoice: typeof invoice;
 let accessExpiry=0;
+let recentPurchaseExpiry=0;
 let catalogIndex=0;
 const catalog=[
   {catalogId:'a1',itemName:'Café com uma amiga',merchant:'Cafeteria do Bairro',category:'Alimentação',story:'Você saiu para tomar café com uma amiga.',amountCents:4790,maxInstallments:1},
@@ -32,13 +33,20 @@ const catalog=[
 ];
 beforeEach(()=>{
   localStorage.clear(); forgetCsrf();
-  score=600; loans=[]; currentCard={...card}; currentInvoice={...invoice}; accessExpiry=0; catalogIndex=0;
+  score=600; loans=[]; currentCard={...card}; currentInvoice={...invoice}; accessExpiry=0; recentPurchaseExpiry=0; catalogIndex=0;
   Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});
   fetchMock=vi.fn(async (path: string, init?: RequestInit) => {
     const method=init?.method??'GET';
     const data=typeof init?.body==='string'?JSON.parse(init.body):{};
     if(path===BASE+'/security')return response(authState);
-    if(path===BASE+'/security/authorizations')return response({token:'one-use-token',method:'PIN',expiresAt:'2099-01-01T00:00:00Z'},201);
+    if(path===BASE+'/security/authorizations'){
+      if(data.operation.type==='CARD_PURCHASE') recentPurchaseExpiry=Date.now()+300_000;
+      return response({token:'one-use-token',method:'PIN',expiresAt:'2099-01-01T00:00:00Z'},201);
+    }
+    if(path===BASE+'/security/purchase-authorizations'){
+      if(recentPurchaseExpiry<=Date.now())return response({code:'RECENT_PURCHASE_REQUIRED'},403);
+      return response({token:'recent-use-token',method:'RECENT_PURCHASE',expiresAt:new Date(recentPurchaseExpiry).toISOString()},201);
+    }
     if(path===BASE+'/credit/card'&&method==='GET')return response(currentCard);
     if(path===BASE+'/credit/card/access')return response({expiresAt:accessExpiry>Date.now()?new Date(accessExpiry).toISOString():null,remainingSeconds:Math.max(0,Math.ceil((accessExpiry-Date.now())/1000))});
     if(path===BASE+'/credit/card'&&method==='POST'){
@@ -173,15 +181,38 @@ describe('Credit products',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Simular compra'}));
     expect(await screen.findByText('Camisa para entrevista')).toBeTruthy();
     expect(screen.queryByText('Pacote de férias')).toBeNull();
-    expect(screen.getByText('2x de até R$ 84,95 sem juros')).toBeTruthy();
+    expect(screen.getByText('2x de R$ 84,95 sem juros')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:/Em quantas parcelas/}));
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+    fireEvent.click(screen.getByRole('option',{name:/3x de até R\$\s56,64 sem juros/}));
     fireEvent.click(screen.getByRole('button',{name:'Está no meu orçamento'}));
     expect(calls('/credit/card/purchases')).toHaveLength(0);
     await confirm('Confirmar compra');
     expect(await screen.findByText('Compra simulada aprovada!')).toBeTruthy();
     const intent=JSON.parse(calls('/security/authorizations')[0][1].body).operation;
-    expect(intent).toEqual({type:'CARD_PURCHASE',amountCents:16990,description:'Loja Casual',installments:2,toAccountId:'c3'});
-    expect(JSON.parse(calls('/credit/card/purchases')[0][1].body)).toEqual({amountCents:16990,merchant:'Loja Casual',installments:2,catalogId:'c3'});
+    expect(intent).toEqual({type:'CARD_PURCHASE',amountCents:16990,description:'Loja Casual',installments:3,toAccountId:'c3'});
+    expect(JSON.parse(calls('/credit/card/purchases')[0][1].body)).toEqual({amountCents:16990,merchant:'Loja Casual',installments:3,catalogId:'c3'});
     expect(settled).toHaveBeenCalledOnce();
+  });
+  it('accepts another catalog purchase without asking for PIN inside the fixed window',async()=>{
+    render(<CreditCardScreen accountId={ID} onBack={vi.fn()} onSettled={vi.fn()}/>);
+    fireEvent.click(await screen.findByRole('button',{name:'Simular compra'}));
+    fireEvent.click(await screen.findByRole('button',{name:'Está no meu orçamento'}));
+    await confirm('Confirmar compra');
+    await screen.findByText('Compra simulada aprovada!');
+    fireEvent.click(await screen.findByRole('button',{name:'Simular compra'}));
+    fireEvent.click(await screen.findByRole('button',{name:'Está no meu orçamento'}));
+    await screen.findByText('Compra simulada aprovada!');
+    expect(screen.queryByLabelText('PIN de movimentação')).toBeNull();
+    expect(calls('/security/authorizations')).toHaveLength(1);
+    expect(calls('/security/purchase-authorizations')).toHaveLength(2);
+    expect(calls('/credit/card/purchases')).toHaveLength(2);
+    expect(calls('/credit/card/purchases')[1][1].headers['X-Nimbo-Authorization']).toBe('recent-use-token');
+    recentPurchaseExpiry=0;
+    fireEvent.click(await screen.findByRole('button',{name:'Simular compra'}));
+    fireEvent.click(await screen.findByRole('button',{name:'Está no meu orçamento'}));
+    expect(await screen.findByLabelText('PIN de movimentação')).toBeTruthy();
+    expect(calls('/credit/card/purchases')).toHaveLength(2);
   });
   it('shows no card purchase when no catalog item fits the remaining limit',async()=>{
     currentCard={...card,availableLimitCents:100};

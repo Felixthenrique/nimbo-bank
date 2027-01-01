@@ -25,9 +25,16 @@ public final class CreditModels {
     public record CardPurchase(UUID purchaseId, String merchant, int amountCents, int installments, Instant purchasedAt,
                                UUID catalogId,String itemName) {}
     public record PurchaseLine(UUID purchaseId, String merchant, int installmentNumber, int installments,
-                               int amountCents, Instant purchasedAt, UUID catalogId,String itemName) {}
+                               int amountCents, Instant purchasedAt, UUID catalogId,String itemName, long anticipatedCents) {}
     public record Invoice(String month, LocalDate closingDate, LocalDate dueDate, long totalCents, long paidCents,
-                          long remainingCents, String status, List<PurchaseLine> purchases) {}
+                          long remainingCents, String status, List<PurchaseLine> purchases, long discountCents) {}
+    public record AnticipationLine(UUID purchaseId, int installmentNumber, int installments, String merchant,
+                                   String itemName, String month, int nominalCents, int discountCents, int amountCents) {}
+    public record AnticipationOptions(int availableInstallments, int maxInstallments, int discountRateBps) {}
+    public record AnticipationQuote(UUID quoteId, int installments, int nominalCents, int discountCents, int amountCents,
+                                    Instant expiresAt, List<AnticipationLine> lines, boolean simulated) {}
+    public record AnticipationPayment(UUID quoteId, int installments, int nominalCents, int discountCents,
+                                      int amountCents, Transaction transaction) {}
     public record InvoicePayment(String month, int amountCents, Transaction transaction) {}
     public record Quote(UUID quoteId, int principalCents, int months, int rateBps, int installmentCents,
                         int totalCents, int totalInterestCents, Instant expiresAt, boolean simulated) {}

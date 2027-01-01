@@ -15,6 +15,7 @@ export const typeLabel: Record<Transaction['type'], string> = {
   LOAN_DISBURSEMENT: 'Empréstimo contratado',
   LOAN_REPAYMENT: 'Parcela de empréstimo',
   CARD_PAYMENT: 'Pagamento de fatura',
+  CARD_ANTICIPATION: 'Antecipação de parcelas',
   RESERVE_SAVE: 'Guardado no Nimbo Reserva',
   RESERVE_REDEEM: 'Resgate do Nimbo Reserva',
 };

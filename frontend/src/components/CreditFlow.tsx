@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { acknowledgeCreditPending, hasPendingCredit, type MovementOperation } from '../api';
+import { acknowledgeCreditPending, authorizeRecentPurchase, hasPendingCredit, type MovementOperation } from '../api';
 import { asApiError } from '../useStatement';
 import { ConfirmMovement } from './ConfirmMovement';
 import { Mascot } from './Cloud';
@@ -17,6 +17,8 @@ export function CreditConfirmation({ accountId, action, onCancel, onDone }: {
   accountId: string; action: CreditAction; onCancel: () => void; onDone: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [checkingRecent, setCheckingRecent] = useState(action.operation.type === 'CARD_PURCHASE' && !!action.operation.toAccountId);
+  const recentAttempted = useRef(false);
   const [failure, setFailure] = useState<{ message: string; uncertain: boolean } | null>(null);
   const running = useRef(false);
   const alive = useRef(true);
@@ -37,9 +39,20 @@ export function CreditConfirmation({ accountId, action, onCancel, onDone }: {
       if (alive.current) setBusy(false);
     }
   }
+  useEffect(() => {
+    if (!checkingRecent || recentAttempted.current || action.operation.type !== 'CARD_PURCHASE' || !action.operation.toAccountId) return;
+    recentAttempted.current = true;
+    void authorizeRecentPurchase(accountId, action.operation).then(({token}) => {
+      if (alive.current) return run(token);
+    }).catch(() => {
+      // No movement has been sent; safely fall back to the explicit PIN flow.
+    }).finally(() => {
+      if (alive.current) setCheckingRecent(false);
+    });
+  }, [accountId, action, checkingRecent]);
   return <main className="screen credit-screen">
-    <TopBar title={action.title} onBack={onCancel} disabled={busy} />
-    {busy ? <div className="empty credit-loading" role="status"><Mascot mood="busy" size={96} /><p>Confirmando sua operação…</p></div> : <>
+    <TopBar title={action.title} onBack={onCancel} disabled={busy || checkingRecent} />
+    {busy || checkingRecent ? <div className="empty credit-loading" role="status"><Mascot mood="busy" size={96} /><p>Confirmando sua operação…</p></div> : <>
       {failure && <div className="alert alert--error" role="alert"><strong>{failure.uncertain ? 'Resultado ainda não confirmado' : 'Operação não concluída'}</strong><p>{failure.uncertain ? 'Confira o resultado. Se preferir confirmar novamente aqui, a mesma operação será recuperada sem uma nova cobrança.' : failure.message}</p></div>}
       <ConfirmMovement accountId={accountId} operation={action.operation} summary={action.summary}
         actionLabel={failure ? 'Confirmar novamente' : action.label} onAuthorized={token => void run(token)} />
