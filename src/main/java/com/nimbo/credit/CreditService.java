@@ -180,9 +180,11 @@ public class CreditService {
 
     @Transactional(readOnly=true)
     public CatalogItem randomCatalogItem(UUID account, UUID exclude) {
-        requireCard(account);
-        CatalogItem item=store.randomCatalogItem(exclude);
-        if(item==null) throw CreditException.missing("No simulated purchase available.");
+        Card card=cardView(account);
+        if(!card.issued()) throw CreditException.missing("Card not issued.");
+        if(card.blocked()) throw CreditException.denied("Card is locked or there is overdue debt.");
+        CatalogItem item=store.randomCatalogItem(exclude,card.availableLimitCents());
+        if(item==null) throw CreditException.catalogUnavailable();
         return item;
     }
 

@@ -2,7 +2,7 @@
 import { lazy } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LazyScreen } from './LazyScreen';
+import { LazyScreen, prefetchableScreen } from './LazyScreen';
 
 afterEach(() => {
   cleanup();
@@ -10,6 +10,16 @@ afterEach(() => {
 });
 
 describe('LazyScreen', () => {
+  it('shows a prefetched route immediately without a loading state on navigation', async () => {
+    const load = vi.fn(async () => ({default: ({ label }: {label: string}) => <h1>{label}</h1>}));
+    const {Screen, preload} = prefetchableScreen<{label: string}>(load);
+    await Promise.all([preload(), preload()]);
+    render(<LazyScreen title="Crédito" onBack={vi.fn()}><Screen label="Crédito" /></LazyScreen>);
+    expect(screen.getByRole('heading', {name:'Crédito'})).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(load).toHaveBeenCalledOnce();
+  });
+
   it('keeps navigation available during a slow download', () => {
     const Pending = lazy(() => new Promise<{ default: () => React.JSX.Element }>(() => {}));
     const onBack = vi.fn();

@@ -370,13 +370,30 @@ class CreditApiTest {
         JsonNode before=getJson("/accounts/"+owner.accountId()+"/statement");
         JsonNode first=getJson(base+"/card/catalog");
         assertThat(first.path("story").asText()).isNotBlank();
+        assertThat(first.path("amountCents").asInt()).isLessThanOrEqualTo(20_000);
         assertThat(first.path("catalogId").asText()).isNotBlank();
         JsonNode second=getJson(base+"/card/catalog?exclude="+first.path("catalogId").asText());
         assertThat(second.path("catalogId").asText()).isNotEqualTo(first.path("catalogId").asText());
+        assertThat(second.path("amountCents").asInt()).isLessThanOrEqualTo(20_000);
         assertThat(getJson("/accounts/"+owner.accountId()+"/statement")).isEqualTo(before);
         assertThat(getJson(base+"/card").path("usedLimitCents").asInt()).isZero();
         Owner other=TestUsers.register(mvc);
         mvc.perform(get(base+"/card/catalog").with(other.auth())).andExpect(status().isForbidden());
+    }
+
+    @Test void catalogUsesRemainingLimitAndAllowsTheOnlyAffordableItemToRepeat() throws Exception {
+        issue();
+        String token=auth(payload("type","CARD_PURCHASE","amountCents",19_350,"description","Loja","installments",1));
+        ok(base+"/card/purchases",payload("amountCents",19_350,"merchant","Loja","installments",1),UUID.randomUUID().toString(),token);
+        assertThat(getJson(base+"/card").path("availableLimitCents").asInt()).isEqualTo(650);
+        JsonNode first=getJson(base+"/card/catalog");
+        assertThat(first.path("amountCents").asInt()).isEqualTo(650);
+        JsonNode repeated=getJson(base+"/card/catalog?exclude="+first.path("catalogId").asText());
+        assertThat(repeated.path("catalogId").asText()).isEqualTo(first.path("catalogId").asText());
+        String last=auth(payload("type","CARD_PURCHASE","amountCents",650,"description","Loja","installments",1));
+        ok(base+"/card/purchases",payload("amountCents",650,"merchant","Loja","installments",1),UUID.randomUUID().toString(),last);
+        mvc.perform(get(base+"/card/catalog").with(owner.auth()))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("CREDIT_CATALOG_UNAVAILABLE"));
     }
 
     @Test void catalogAuthorizationBindsIdAndServerEnforcesPriceMerchantAndInstallmentCap() throws Exception {

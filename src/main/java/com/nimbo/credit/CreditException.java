@@ -15,5 +15,6 @@ public final class CreditException extends RuntimeException {
     static CreditException invalid(String message) { return new CreditException("CREDIT_INVALID_REQUEST", HttpStatus.BAD_REQUEST, message); }
     static CreditException denied(String message) { return new CreditException("CREDIT_DECLINED", HttpStatus.UNPROCESSABLE_ENTITY, message); }
     static CreditException missing(String message) { return new CreditException("CREDIT_NOT_FOUND", HttpStatus.NOT_FOUND, message); }
+    static CreditException catalogUnavailable() { return new CreditException("CREDIT_CATALOG_UNAVAILABLE", HttpStatus.UNPROCESSABLE_ENTITY, "No catalog purchase fits the available card limit."); }
     static CreditException conflict(String message) { return new CreditException("CREDIT_CONFLICT", HttpStatus.CONFLICT, message); }
 }

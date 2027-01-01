@@ -60,11 +60,11 @@ class CreditStore {
         return jdbc.query("select * from credit_purchase_catalog where catalog_id=?",this::readCatalog,catalogId)
                 .stream().findFirst().orElse(null);
     }
-    CatalogItem randomCatalogItem(UUID exclude) {
+    CatalogItem randomCatalogItem(UUID exclude, int availableLimit) {
         List<CatalogItem> items=exclude==null
-                ? jdbc.query("select * from credit_purchase_catalog order by random() limit 1",this::readCatalog)
-                : jdbc.query("select * from credit_purchase_catalog where catalog_id<>? order by random() limit 1",
-                             this::readCatalog,exclude);
+                ? jdbc.query("select * from credit_purchase_catalog where amount_cents<=? order by random() limit 1",this::readCatalog,availableLimit)
+                : jdbc.query("select * from credit_purchase_catalog where amount_cents<=? order by (catalog_id=?) asc,random() limit 1",
+                             this::readCatalog,availableLimit,exclude);
         return items.stream().findFirst().orElse(null);
     }
     private CatalogItem readCatalog(ResultSet rs,int row) throws SQLException {

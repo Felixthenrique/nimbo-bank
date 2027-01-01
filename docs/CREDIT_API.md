@@ -29,7 +29,7 @@ Issue a token through `POST /accounts/{accountId}/security/authorizations` with 
 `closingDate`, `dueDate`, `currentInvoiceCents`. Before issuance, `availableLimitCents`, `usedLimitCents`, and `maskedNumber` are null; `totalLimitCents` is the initial offer.
 
 **CatalogItem**: catalogId (UUID), itemName, merchant, category, story, amountCents, maxInstallments.
-The read-only catalog contains fictitious situations priced from small everyday purchases to electronics and travel.
+The read-only catalog contains fictitious situations priced from small everyday purchases to electronics and travel. Draws are filtered against the current available card limit; if only one item fits, it may repeat even with an exclusion. If none fits, the API returns CREDIT_CATALOG_UNAVAILABLE.
 An optional exclude UUID avoids returning the immediately previous item. Its selection does not reserve credit or write a movement.
 
 **Invoice**: `month` (YYYY-MM), `closingDate`, `dueDate`, `totalCents`, `paidCents`,

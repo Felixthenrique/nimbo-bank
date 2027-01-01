@@ -386,6 +386,8 @@ function describeError(status: number, code: string, body: unknown, mutation: bo
       return new ApiError('not_found', 'Cartão, fatura ou empréstimo não encontrado.', false, detail);
     case 'CREDIT_CONFLICT':
       return new ApiError('invalid', 'A condição mudou ou esta operação já foi concluída. Atualize os dados antes de continuar.', false, detail);
+    case 'CREDIT_CATALOG_UNAVAILABLE':
+      return new ApiError('limit', 'Nenhuma compra cabe no seu limite disponível.', false, detail);
     case 'CREDIT_DECLINED':
       return new ApiError('limit', 'Não foi possível liberar a operação com as condições atuais. Confira seu limite, saldo e compromissos.', false, detail);
     case 'INVALID_DESCRIPTION':

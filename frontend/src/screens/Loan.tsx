@@ -5,6 +5,7 @@ import { formatBRL, parseBRL } from '../money';
 import { Mascot } from '../components/Cloud';
 import { Icon } from '../components/Icon';
 import { TopBar } from '../components/TopBar';
+import { Dropdown } from '../components/Dropdown';
 import { CreditConfirmation, CreditLoadState, PendingCreditNotice, CreditSummary, creditDate, creditRate, useCreditResource, type CreditAction } from '../components/CreditFlow';
 
 export function LoanScreen({ accountId, onBack, onSettled, onScore }: { accountId: string; onBack: () => void; onSettled: () => void; onScore: () => void }) {
@@ -87,9 +88,9 @@ export function LoanScreen({ accountId, onBack, onSettled, onScore }: { accountI
         {profile.overdue && <p className="alert alert--error">Regularize os pagamentos em atraso para liberar novas simulações.</p>}
         <form className="stack" onSubmit={e => void simulate(e)}>
           <label className="field"><span className="field__label">Quanto você precisa?</span><span className="money-input"><span className="money-input__prefix" aria-hidden="true">R$</span><input aria-label="Quanto você precisa?" inputMode="decimal" placeholder="0,00" value={amountText} onChange={e => { setAmountText(e.target.value); setQuote(null); setFormError(''); }} disabled={quoting} /></span></label>
-          <label className="field"><span className="field__label">Em quantas parcelas?</span><select disabled={quoting} value={months} onChange={e => { setMonths(Number(e.target.value)); setQuote(null); setFormError(''); }}>
-            {Array.from({ length: 22 }, (_, i) => i + 3).map(term => <option key={term} value={term}>{term} parcelas</option>)}
-          </select></label>
+          <Dropdown label="Em quantas parcelas?" disabled={quoting} value={String(months)}
+            onChange={value => { setMonths(Number(value)); setQuote(null); setFormError(''); }}
+            options={Array.from({ length: 22 }, (_, i) => ({ value: String(i + 3), label: (i + 3) + ' parcelas' }))} />
           {formError && <p className="alert alert--error" role="alert">{formError}</p>}
           <button className="btn btn--primary" type="submit" disabled={quoting || profile.overdue || profile.installmentBudgetCents === 0}>{quoting ? 'Simulando…' : 'Simular empréstimo'}</button>
         </form>

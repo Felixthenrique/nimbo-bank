@@ -245,14 +245,11 @@ describe.runIf(enabled)('fluxo real via proxy do Vite', () => {
   it('draws read-only catalog scenarios, then purchases only the exact selected scenario confirmed by the user',async()=>{
     const account=await createAccount();
     await issueCreditCard(account,await tokenFor(account,{type:'CARD_ISSUE'}));
-    let picked=await getRandomCreditPurchase(account);
-    const another=await getRandomCreditPurchase(account,picked.catalogId);
-    expect(another.catalogId).not.toBe(picked.catalogId);
-    expect(another.story.length).toBeGreaterThan(10);
-    picked=another;
-    for(let attempt=0;picked.amountCents>20000 && attempt<100;attempt++){
-      picked=await getRandomCreditPurchase(account,picked.catalogId);
-    }
+    const first=await getRandomCreditPurchase(account);
+    expect(first.amountCents).toBeLessThanOrEqual(20000);
+    const picked=await getRandomCreditPurchase(account,first.catalogId);
+    expect(picked.catalogId).not.toBe(first.catalogId);
+    expect(picked.story.length).toBeGreaterThan(10);
     expect(picked.amountCents).toBeLessThanOrEqual(20000);
     expect((await getCreditCard(account)).usedLimitCents).toBe(0);
     const installments=Math.min(2,picked.maxInstallments);
