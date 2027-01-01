@@ -48,11 +48,6 @@ export function Profile({ accountId, email, holderName, temporaryAccess = false,
     setEditing(false);
   }
 
-  async function copyId() {
-    try { await navigator.clipboard.writeText(accountId); setMessage('ID copiado.'); }
-    catch { setError('Copie o ID da conta exibido abaixo.'); }
-  }
-
   function row(icon: IconName, label: string, detail: string, action?: () => void) {
     return <button key={label} type="button" className="menu-option" onClick={action} disabled={!action}>
       <span className="upcoming__icon"><Icon name={icon} size={22}/></span>
@@ -88,7 +83,6 @@ export function Profile({ accountId, email, holderName, temporaryAccess = false,
           <button className="btn btn--primary" type="submit">Salvar dados</button>
         </form>}
         {row('shield', 'Segurança', 'Senha de movimentação e biometria.', onSecurity)}
-        <div className="profile-id"><span className="small muted">ID da conta (referência)</span><span className="mono">{accountId}</span><button className="btn btn--text" onClick={copyId}><Icon name="copy" size={15}/>Copiar ID</button></div>
       </section>
       <section className="card menu-options" aria-label="Gerenciar conta">
         <h2>Gerenciar conta</h2>

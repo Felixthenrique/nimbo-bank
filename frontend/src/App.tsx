@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState, lazy, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { currentUser, logout, onSessionEnd, forgetCsrf, type SessionUser } from './api';
 import { Mascot } from './components/Cloud';
-import { LazyScreen } from './components/LazyScreen';
+import { LazyScreen, prefetchableScreen } from './components/LazyScreen';
 import type { ExitTo } from './components/Result';
 import { Home } from './screens/Home';
 import { BottomNav, type MainTab } from './components/BottomNav';
@@ -36,13 +36,13 @@ export type View =
   | 'score'
   | 'reserve';
 
-const CreditHub = lazy(() => import('./screens/CreditHub').then(m => ({ default: m.CreditHub })));
-const CreditCardScreen = lazy(() => import('./screens/CreditCard').then(m => ({ default: m.CreditCardScreen })));
-const LoanScreen = lazy(() => import('./screens/Loan').then(m => ({ default: m.LoanScreen })));
-const ReserveScreen = lazy(() => import('./screens/Reserve').then(m => ({ default: m.ReserveScreen })));
-const ScoreScreen = lazy(() => import('./screens/Score').then(m => ({ default: m.ScoreScreen })));
-const PixScan = lazy(() => import('./screens/PixScan').then(m => ({ default: m.PixScan })));
-const PixReceive = lazy(() => import('./screens/PixReceive').then(m => ({ default: m.PixReceive })));
+const { Screen: CreditHub, preload: preloadCreditHub } = prefetchableScreen<Parameters<typeof import('./screens/CreditHub').CreditHub>[0]>(() => import('./screens/CreditHub').then(m => ({ default: m.CreditHub })));
+const { Screen: CreditCardScreen, preload: preloadCreditCardScreen } = prefetchableScreen<Parameters<typeof import('./screens/CreditCard').CreditCardScreen>[0]>(() => import('./screens/CreditCard').then(m => ({ default: m.CreditCardScreen })));
+const { Screen: LoanScreen, preload: preloadLoanScreen } = prefetchableScreen<Parameters<typeof import('./screens/Loan').LoanScreen>[0]>(() => import('./screens/Loan').then(m => ({ default: m.LoanScreen })));
+const { Screen: ReserveScreen, preload: preloadReserveScreen } = prefetchableScreen<Parameters<typeof import('./screens/Reserve').ReserveScreen>[0]>(() => import('./screens/Reserve').then(m => ({ default: m.ReserveScreen })));
+const { Screen: ScoreScreen, preload: preloadScoreScreen } = prefetchableScreen<Parameters<typeof import('./screens/Score').ScoreScreen>[0]>(() => import('./screens/Score').then(m => ({ default: m.ScoreScreen })));
+const { Screen: PixScan, preload: preloadPixScan } = prefetchableScreen<Parameters<typeof import('./screens/PixScan').PixScan>[0]>(() => import('./screens/PixScan').then(m => ({ default: m.PixScan })));
+const { Screen: PixReceive, preload: preloadPixReceive } = prefetchableScreen<Parameters<typeof import('./screens/PixReceive').PixReceive>[0]>(() => import('./screens/PixReceive').then(m => ({ default: m.PixReceive })));
 
 type TransferStart = { contact: PixContact } | { code: PixCode } | undefined;
 
@@ -126,6 +126,27 @@ export function App() {
     return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', expire); };
   }, [session?.accountId, session?.guestExpiresAt]);
 
+  // Preserve the lean sign-in bundle; warm all frequently used routes only
+  // after the authenticated statement arrives, during browser idle time.
+  useEffect(() => {
+    if (!accountId || !statement) return;
+    let stopped = false;
+    const warm = () => {
+      void Promise.allSettled([
+        preloadCreditHub(), preloadCreditCardScreen(), preloadLoanScreen(),
+        preloadReserveScreen(), preloadScoreScreen(),
+      ]).then(() => {
+        if (!stopped) void Promise.allSettled([preloadPixScan(), preloadPixReceive()]);
+      });
+    };
+    const id = window.requestIdleCallback ? window.requestIdleCallback(warm, { timeout: 1200 }) : window.setTimeout(warm, 150);
+    return () => {
+      stopped = true;
+      if (window.cancelIdleCallback) window.cancelIdleCallback(id);
+      else window.clearTimeout(id);
+    };
+  }, [accountId, Boolean(statement)]);
+
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [view, accountId]);
@@ -173,7 +194,7 @@ export function App() {
 
   if (endingSession) {
     return (
-      <main className="screen welcome">
+      <main className="screen welcome session-state">
         <section className="welcome__hero" aria-busy={endingSession === 'pending'}>
           <Mascot mood={endingSession === 'pending' ? 'busy' : 'calm'} size={112} />
           {endingSession === 'pending' ? (
@@ -191,7 +212,7 @@ export function App() {
 
   if (session === undefined) {
     return (
-      <main className="screen welcome">
+      <main className="screen welcome session-state">
         <section className="welcome__hero" aria-busy={!bootError}>
           <Mascot mood={bootError ? 'calm' : 'busy'} size={112} />
           {bootError ? (

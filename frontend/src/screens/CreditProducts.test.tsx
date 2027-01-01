@@ -6,9 +6,11 @@ import { LoanScreen } from './Loan';
 import { ScoreScreen, scoreAppearance } from './Score';
 import { forgetCsrf, makeCardPurchase, hasPendingCredit, type CreditProfile, type CreditCard } from '../api';
 import { withCsrf } from '../testing/csrf';
+import { illustrativeCardDetails } from '../demoCard';
 
 const ID='11111111-1111-4111-8111-111111111111';
 const BASE='/api/accounts/'+ID;
+const DEMO_DISPLAY = illustrativeCardDetails('NIMBO-DEMO-A123', ID);
 const card: CreditCard={issued:true,holderName:'Lia Cirro',totalLimitCents:150000,availableLimitCents:138000,usedLimitCents:12000,maskedNumber:'NIMBO •••• A123',blocked:false,locked:false,closingDate:'2027-01-20',dueDate:'2027-02-05',currentInvoiceCents:12000};
 const profile: CreditProfile={score:600,riskTier:'MEDIUM',simulatedIncomeCents:300000,referenceBalanceCents:500000,starterLimitCents:150000,outstandingDebtCents:12000,monthlyCommitmentCents:12000,monthlyCapacityCents:75000,installmentBudgetCents:63000,loanRateBps:300,maximumLoan12MonthsCents:412345,overdue:false,paidLate:0,paidOnTime:3};
 const invoice={month:'2027-02',closingDate:'2027-01-20',dueDate:'2027-02-05',totalCents:12000,paidCents:0,remainingCents:12000,status:'OPEN',purchases:[{purchaseId:'purchase',merchant:'Mercado',amountCents:12000,installments:1,installmentNumber:1,purchasedAt:'2027-01-10T10:00:00Z'}]};
@@ -55,8 +57,10 @@ beforeEach(()=>{
       return response({month:invoice.month,amountCents:data.amountCents,transaction:{}});
     }
     if(path.startsWith(BASE+'/credit/card/catalog')){
-      const item=catalog[catalogIndex++%catalog.length];
-      if(catalogIndex>1)expect(path).toContain('exclude='+catalog[(catalogIndex-2)%catalog.length].catalogId);
+      const affordable=catalog.filter(item=>item.amountCents<=(currentCard.availableLimitCents??0));
+      if(!affordable.length)return response({code:'CREDIT_CATALOG_UNAVAILABLE'},422);
+      const item=affordable[catalogIndex++%affordable.length];
+      if(catalogIndex>1)expect(path).toContain('exclude='+affordable[(catalogIndex-2)%affordable.length].catalogId);
       return response(item);
     }
     if(path===BASE+'/credit/card/purchases')return response({purchaseId:'new',merchant:data.merchant,amountCents:data.amountCents,installments:data.installments,purchasedAt:'2026-12-29T10:00:00Z',catalogId:data.catalogId});
@@ -80,12 +84,13 @@ describe('Credit products',()=>{
   it('confirms once, reuses the temporary access without a new PIN, and clears revealed details when hidden or backgrounded',async()=>{
     render(<CreditCardScreen accountId={ID} onBack={vi.fn()} onSettled={vi.fn()}/>);
     const eye=await screen.findByRole('button',{name:'Mostrar dados do cartão'});
-    expect(screen.queryByText('NIMBO-DEMO-A123')).toBeNull();
+    expect(screen.queryByText(DEMO_DISPLAY.number)).toBeNull();
     expect(screen.queryByText('NIMBO •••• A123')).toBeNull();
     expect(calls('/credit/card/details')).toHaveLength(0);
     fireEvent.click(eye);
     await confirm('Mostrar dados');
-    expect(await screen.findByText('NIMBO-DEMO-A123')).toBeTruthy();
+    expect(await screen.findByText(DEMO_DISPLAY.number)).toBeTruthy();
+    expect(screen.getByText(DEMO_DISPLAY.cvv)).toBeTruthy();
     const auth=calls('/security/authorizations')[0][1];
     expect(JSON.parse(auth.body)).toEqual({pin:'246810',operation:{type:'CARD_DETAILS'}});
     const reveal=calls('/credit/card/details')[0][1];
@@ -94,15 +99,15 @@ describe('Credit products',()=>{
     expect(localStorage.length).toBe(0);
     expect(document.querySelector('.credit-card-flipper.is-flipped')).not.toBeNull();
     fireEvent.click(screen.getByRole('button',{name:'Ocultar dados do cartão'}));
-    expect(screen.queryByText('NIMBO-DEMO-A123')).toBeNull();
+    expect(screen.queryByText(DEMO_DISPLAY.number)).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:'Mostrar dados do cartão'}));
-    expect(await screen.findByText('NIMBO-DEMO-A123')).toBeTruthy();
+    expect(await screen.findByText(DEMO_DISPLAY.number)).toBeTruthy();
     expect(calls('/security/authorizations')).toHaveLength(1);
     expect(calls('/credit/card/details')[1][1].headers['X-Nimbo-Authorization']).toBeUndefined();
     expect(screen.getByText(/Dados disponíveis por/)).toBeTruthy();
     Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
     fireEvent(document,new Event('visibilitychange'));
-    await waitFor(()=>expect(screen.queryByText('NIMBO-DEMO-A123')).toBeNull());
+    await waitFor(()=>expect(screen.queryByText(DEMO_DISPLAY.number)).toBeNull());
     expect(document.querySelector('.credit-card-flipper.is-flipped')).toBeNull();
   });
   it('recognizes a fresh, unexpired server access window even before the countdown effect runs',()=>{
@@ -124,7 +129,7 @@ describe('Credit products',()=>{
     accessExpiry=0;
     fireEvent.click(eye);
     expect(await screen.findByLabelText('PIN de movimentação')).toBeTruthy();
-    expect(screen.queryByText('NIMBO-DEMO-A123')).toBeNull();
+    expect(screen.queryByText(DEMO_DISPLAY.number)).toBeNull();
     expect(calls('/credit/card/details')).toHaveLength(1);
     expect(calls('/credit/card/details')[0][1].headers['X-Nimbo-Authorization']).toBeUndefined();
   });
@@ -136,11 +141,11 @@ describe('Credit products',()=>{
     fireEvent.click(await screen.findByRole('button',{name:'Emitir cartão'}));
     await confirm('Emitir cartão');
     fireEvent.click(await screen.findByRole('button',{name:'Mostrar dados do cartão'}));
-    expect(await screen.findByText('NIMBO-DEMO-A123')).toBeTruthy();
+    expect(await screen.findByText(DEMO_DISPLAY.number)).toBeTruthy();
     expect(calls('/security/authorizations')).toHaveLength(1);
     expect(calls('/credit/card/details')[0][1].headers['X-Nimbo-Authorization']).toBeUndefined();
     act(()=>vi.advanceTimersByTime(300_001));
-    expect(screen.queryByText('NIMBO-DEMO-A123')).toBeNull();
+    expect(screen.queryByText(DEMO_DISPLAY.number)).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:'Mostrar dados do cartão'}));
     expect(await screen.findByLabelText('PIN de movimentação')).toBeTruthy();
     expect(calls('/security/authorizations')).toHaveLength(1);
@@ -159,18 +164,17 @@ describe('Credit products',()=>{
     expect(await screen.findByText('Você saiu para tomar café com uma amiga.')).toBeTruthy();
     expect(screen.getByText('R$ 47,90')).toBeTruthy();
     expect(screen.getByText('1x no crédito')).toBeTruthy();
-    expect(screen.queryByLabelText('Como deseja pagar?')).toBeNull();
+    const dialog=screen.getByRole('dialog',{name:'Uma compra do dia a dia'});
+    expect(within(dialog).getAllByRole('button')).toHaveLength(2);
     expect(calls('/credit/card/purchases')).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button',{name:'Sortear outra compra'}));
-    expect(await screen.findByText('Pacote de férias')).toBeTruthy();
-    expect(screen.getByText('Limite insuficiente')).toBeTruthy();
-    expect((screen.getByRole('button',{name:'Revisar compra'}) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button',{name:'Sortear outra compra'}));
+    fireEvent.click(within(dialog).getByRole('button',{name:'Não está'}));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls('/credit/card/purchases')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button',{name:'Simular compra'}));
     expect(await screen.findByText('Camisa para entrevista')).toBeTruthy();
-    const select=screen.getByLabelText('Como deseja pagar?') as HTMLSelectElement;
-    expect(Array.from(select.options).map(o=>Number(o.value))).toEqual([1,2,3]);
-    fireEvent.change(select,{target:{value:'2'}});
-    fireEvent.click(screen.getByRole('button',{name:'Revisar compra'}));
+    expect(screen.queryByText('Pacote de férias')).toBeNull();
+    expect(screen.getByText('2x de até R$ 84,95 sem juros')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Está no meu orçamento'}));
     expect(calls('/credit/card/purchases')).toHaveLength(0);
     await confirm('Confirmar compra');
     expect(await screen.findByText('Compra simulada aprovada!')).toBeTruthy();
@@ -179,6 +183,15 @@ describe('Credit products',()=>{
     expect(JSON.parse(calls('/credit/card/purchases')[0][1].body)).toEqual({amountCents:16990,merchant:'Loja Casual',installments:2,catalogId:'c3'});
     expect(settled).toHaveBeenCalledOnce();
   });
+  it('shows no card purchase when no catalog item fits the remaining limit',async()=>{
+    currentCard={...card,availableLimitCents:100};
+    render(<CreditCardScreen accountId={ID} onBack={vi.fn()} onSettled={vi.fn()}/>);
+    fireEvent.click(await screen.findByRole('button',{name:'Simular compra'}));
+    expect(await screen.findByText('Nenhuma compra cabe no seu limite disponível.')).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Está no meu orçamento'})).toBeNull();
+    expect(calls('/credit/card/purchases')).toHaveLength(0);
+  });
+
   it('pays a partial invoice with exact authorization, settled callback, and refreshed limit',async()=>{
     const settled=vi.fn();
     render(<CreditCardScreen accountId={ID} onBack={vi.fn()} onSettled={settled}/>);
@@ -197,9 +210,10 @@ describe('Credit products',()=>{
   it('offers every term 3–24, obtains a quote, contracts only after PIN, and shows the happy receipt',async()=>{
     const settled=vi.fn();
     render(<LoanScreen accountId={ID} onBack={vi.fn()} onSettled={settled} onScore={vi.fn()}/>);
-    const term=await screen.findByLabelText('Em quantas parcelas?') as HTMLSelectElement;
-    expect(Array.from(term.options).map(option=>Number(option.value))).toEqual(Array.from({length:22},(_,i)=>i+3));
-    fireEvent.change(term,{target:{value:'24'}});
+    const term=await screen.findByRole('button',{name:/Em quantas parcelas/});
+    fireEvent.click(term);
+    expect(screen.getAllByRole('option')).toHaveLength(22);
+    fireEvent.click(screen.getByRole('option',{name:'24 parcelas'}));
     fireEvent.change(screen.getByLabelText('Quanto você precisa?'),{target:{value:'400,00'}});
     fireEvent.click(screen.getByRole('button',{name:'Simular empréstimo'}));
     await screen.findByRole('button',{name:'Contratar empréstimo'});

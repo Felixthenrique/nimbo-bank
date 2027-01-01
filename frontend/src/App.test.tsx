@@ -126,6 +126,8 @@ describe('navegação', () => {
     await enter();
     click('Abrir perfil');
     expect(title()).toBe('Meu perfil');
+    expect(screen.queryByText(ME)).toBeNull();
+    expect(screen.queryByRole('button', {name: 'Copiar ID'})).toBeNull();
     click(/Editar dados/);
     fireEvent.change(screen.getByLabelText('Apelido (opcional)'), { target: { value: 'Lia Horizonte' } });
     click('Salvar dados');

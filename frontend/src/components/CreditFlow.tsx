@@ -39,7 +39,7 @@ export function CreditConfirmation({ accountId, action, onCancel, onDone }: {
   }
   return <main className="screen credit-screen">
     <TopBar title={action.title} onBack={onCancel} disabled={busy} />
-    {busy ? <div className="empty" role="status"><Mascot mood="busy" size={96} /><p>Confirmando sua operação…</p></div> : <>
+    {busy ? <div className="empty credit-loading" role="status"><Mascot mood="busy" size={96} /><p>Confirmando sua operação…</p></div> : <>
       {failure && <div className="alert alert--error" role="alert"><strong>{failure.uncertain ? 'Resultado ainda não confirmado' : 'Operação não concluída'}</strong><p>{failure.uncertain ? 'Confira o resultado. Se preferir confirmar novamente aqui, a mesma operação será recuperada sem uma nova cobrança.' : failure.message}</p></div>}
       <ConfirmMovement accountId={accountId} operation={action.operation} summary={action.summary}
         actionLabel={failure ? 'Confirmar novamente' : action.label} onAuthorized={token => void run(token)} />
@@ -76,7 +76,7 @@ export function useCreditResource<T>(load: () => Promise<T>) {
 
 export function CreditLoadState({ loading, error, onRetry }: { loading: boolean; error: string; onRetry: () => void }) {
   if (error) return <div className="card stack"><p role="alert" className="alert alert--error">{error}</p><button className="btn btn--secondary" onClick={onRetry}>Tentar novamente</button></div>;
-  if (loading) return <div className="empty" role="status"><Mascot mood="busy" size={86} /><p>Carregando…</p></div>;
+  if (loading) return <div className="empty credit-loading" role="status"><Mascot mood="busy" size={86} /><p>Carregando…</p></div>;
   return null;
 }
 
