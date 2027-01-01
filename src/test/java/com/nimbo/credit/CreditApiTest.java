@@ -498,6 +498,46 @@ class CreditApiTest {
                 .contentType(MediaType.APPLICATION_JSON).content(payload("installments",1))).andExpect(status().isForbidden());
     }
 
+    @Test void anticipationLineCannotReferenceAnotherAccountsPurchase() throws Exception {
+        issue();
+        String buy = auth(payload("type", "CARD_PURCHASE", "amountCents", 9000, "description", "Loja", "installments", 3));
+        ok(base + "/card/purchases", payload("amountCents", 9000, "merchant", "Loja", "installments", 3),
+                UUID.randomUUID().toString(), buy);
+        JsonNode quote = ok(base + "/card/anticipation/quote", payload("installments", 1), UUID.randomUUID().toString(), null);
+        UUID quoteId = UUID.fromString(quote.path("quoteId").asText());
+        int amount = quote.path("amountCents").asInt();
+        String token = auth(payload("type", "CARD_ANTICIPATION", "toAccountId", quoteId, "amountCents", amount));
+        ok(base + "/card/anticipation/payments", payload("quoteId", quoteId, "amountCents", amount),
+                UUID.randomUUID().toString(), token);
+        UUID originalOwner = owner.accountId();
+        UUID originalPurchase = UUID.fromString(quote.path("lines").get(0).path("purchaseId").asText());
+
+        owner = TestUsers.register(mvc);
+        base = "/accounts/" + owner.accountId() + "/credit";
+        mvc.perform(post("/accounts/" + owner.accountId() + "/security/pin").with(owner.auth())
+                .contentType(MediaType.APPLICATION_JSON).content(payload("pin", PIN, "pinConfirmation", PIN)))
+                .andExpect(status().isCreated());
+        issue();
+        String otherBuy = auth(payload("type", "CARD_PURCHASE", "amountCents", 9000, "description", "Loja", "installments", 3));
+        ok(base + "/card/purchases", payload("amountCents", 9000, "merchant", "Loja", "installments", 3),
+                UUID.randomUUID().toString(), otherBuy);
+        UUID otherPurchase = jdbc.queryForObject("select purchase_id from credit_card_purchases where account_id = ?", UUID.class, owner.accountId());
+        int number = quote.path("lines").get(0).path("installmentNumber").asInt();
+        assertThat(jdbc.queryForObject("select count(*) from credit_card_installments where purchase_id=? and installment_number=?",
+                Integer.class, otherPurchase, number)).isEqualTo(1);
+
+        // The anticipation header and installment both exist: only the ownership constraint can reject this update.
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.update("""
+                update credit_card_anticipation_lines set purchase_id=?
+                where account_id=? and quote_id=? and purchase_id=? and installment_number=?
+                """, otherPurchase, originalOwner, quoteId, originalPurchase, number))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class)
+                .hasRootCauseInstanceOf(org.postgresql.util.PSQLException.class)
+                .hasMessageContaining("credit_anticipation_purchase_owner_fk");
+        assertThat(jdbc.queryForObject("select purchase_id from credit_card_anticipation_lines where account_id=? and quote_id=?",
+                UUID.class, originalOwner, quoteId)).isEqualTo(originalPurchase);
+    }
+
     @Test void anticipationRevalidatesQuoteAfterOrdinaryPaymentAndExpiry() throws Exception {
         issue();
         String buy=auth(payload("type","CARD_PURCHASE","amountCents",9000,"description","Loja","installments",3));
