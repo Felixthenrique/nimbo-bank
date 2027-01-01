@@ -1,5 +1,12 @@
 package com.nimbo.security;
 
+import com.nimbo.security.AuthException.Code;
+import com.nimbo.security.PinHasher.PinHash;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -8,27 +15,20 @@ import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
-
-import com.nimbo.security.AuthException.Code;
-import com.nimbo.security.PinHasher.PinHash;
-
 /**
- * Six-digit fictitious transaction PINs, persisted in PostgreSQL only as PBKDF2 hashes with random salts,
- * together with failed-attempt counters and lock expiry.
+ * Six-digit fictitious transaction PINs, persisted in PostgreSQL only as PBKDF2 hashes with random
+ * salts, together with failed-attempt counters and lock expiry.
  *
- * <p>Verification locks the PIN row ({@code SELECT ... FOR UPDATE}) so concurrent incorrect attempts are
- * counted individually and cannot bypass the limit, even across server instances. Reaching the limit
- * temporarily locks the account.
+ * <p>Verification locks the PIN row ({@code SELECT ... FOR UPDATE}) so concurrent incorrect
+ * attempts are counted individually and cannot bypass the limit, even across server instances.
+ * Reaching the limit temporarily locks the account.
  *
- * <p>An incorrect PIN must persist the failed attempt while returning an error. Verification therefore runs
- * inside a {@link TransactionTemplate} that returns an error rather than throwing it; the counter commits
- * before the exception is raised.
+ * <p>An incorrect PIN must persist the failed attempt while returning an error. Verification
+ * therefore runs inside a {@link TransactionTemplate} that returns an error rather than throwing
+ * it; the counter commits before the exception is raised.
  *
- * <p>PIN recovery is not supported. Changing an existing PIN requires the current PIN. Persisted credentials
- * prevent a restart from permitting another registration.
+ * <p>PIN recovery is not supported. Changing an existing PIN requires the current PIN. Persisted
+ * credentials prevent a restart from permitting another registration.
  */
 @Service
 public class PinService {
@@ -40,8 +40,11 @@ public class PinService {
     private final PinCredentialRepository pins;
     private final TransactionTemplate transaction;
 
-    public PinService(SecurityProperties properties, Clock clock, PinCredentialRepository pins,
-                      PlatformTransactionManager transactionManager) {
+    public PinService(
+            SecurityProperties properties,
+            Clock clock,
+            PinCredentialRepository pins,
+            PlatformTransactionManager transactionManager) {
         this.hasher = new PinHasher(properties.pinIterations());
         this.clock = clock;
         this.maxFailedAttempts = properties.maxFailedAttempts();
@@ -50,17 +53,21 @@ public class PinService {
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
-    public record PinStatus(boolean configured, boolean locked, Long retryAfterSeconds, int remainingAttempts) {
-    }
+    public record PinStatus(
+            boolean configured, boolean locked, Long retryAfterSeconds, int remainingAttempts) {}
 
     public PinStatus status(UUID accountId) {
         Instant now = clock.instant();
         return pins.findById(accountId)
-                .map(pin -> {
-                    boolean locked = isLocked(pin, now);
-                    return new PinStatus(true, locked, locked ? secondsUntil(pin.lockedUntil(), now) : null,
-                            locked ? 0 : maxFailedAttempts - pin.failedAttempts());
-                })
+                .map(
+                        pin -> {
+                            boolean locked = isLocked(pin, now);
+                            return new PinStatus(
+                                    true,
+                                    locked,
+                                    locked ? secondsUntil(pin.lockedUntil(), now) : null,
+                                    locked ? 0 : maxFailedAttempts - pin.failedAttempts());
+                        })
                 .orElseGet(() -> new PinStatus(false, false, null, maxFailedAttempts));
     }
 
@@ -73,10 +80,17 @@ public class PinService {
         try {
             requireNewPin(pin, confirmation);
             PinHash hash = hasher.hash(pin);
-            Integer inserted = transaction.execute(status ->
-                    pins.insertIfAbsent(accountId, hash.salt(), hash.iterations(), hash.hash()));
+            Integer inserted =
+                    transaction.execute(
+                            status ->
+                                    pins.insertIfAbsent(
+                                            accountId,
+                                            hash.salt(),
+                                            hash.iterations(),
+                                            hash.hash()));
             if (inserted == null || inserted == 0) {
-                throw new AuthException(Code.PIN_ALREADY_CONFIGURED,
+                throw new AuthException(
+                        Code.PIN_ALREADY_CONFIGURED,
                         "This account already has a PIN. Change it with the current PIN.");
             }
         } finally {
@@ -90,14 +104,16 @@ public class PinService {
             requireNewPin(newPin, confirmation);
             requireFormat(currentPin);
             PinHash next = hasher.hash(newPin);
-            throwIfPresent(transaction.execute(status -> {
-                PinCredential pin = pins.findForUpdate(accountId).orElse(null);
-                AuthException failure = check(pin, currentPin);
-                if (failure == null) {
-                    pin.replacePin(next);
-                }
-                return failure;
-            }));
+            throwIfPresent(
+                    transaction.execute(
+                            status -> {
+                                PinCredential pin = pins.findForUpdate(accountId).orElse(null);
+                                AuthException failure = check(pin, currentPin);
+                                if (failure == null) {
+                                    pin.replacePin(next);
+                                }
+                                return failure;
+                            }));
         } finally {
             wipe(currentPin, newPin, confirmation);
         }
@@ -107,7 +123,9 @@ public class PinService {
     public void verify(UUID accountId, char[] pin) {
         try {
             requireFormat(pin);
-            throwIfPresent(transaction.execute(status -> check(pins.findForUpdate(accountId).orElse(null), pin)));
+            throwIfPresent(
+                    transaction.execute(
+                            status -> check(pins.findForUpdate(accountId).orElse(null), pin)));
         } finally {
             wipe(pin);
         }
@@ -115,15 +133,21 @@ public class PinService {
 
     private record PurchaseProof(String version, AuthException failure) {}
 
-    /** Verify the PIN and bind the proof to that exact credential version, under the same row lock. */
+    /**
+     * Verify the PIN and bind the proof to that exact credential version, under the same row lock.
+     */
     String verifyForPurchase(UUID accountId, char[] pin) {
         try {
             requireFormat(pin);
-            PurchaseProof result = transaction.execute(status -> {
-                PinCredential credential = pins.findForUpdate(accountId).orElse(null);
-                AuthException failure = check(credential, pin);
-                return new PurchaseProof(failure == null ? version(credential) : null, failure);
-            });
+            PurchaseProof result =
+                    transaction.execute(
+                            status -> {
+                                PinCredential credential =
+                                        pins.findForUpdate(accountId).orElse(null);
+                                AuthException failure = check(credential, pin);
+                                return new PurchaseProof(
+                                        failure == null ? version(credential) : null, failure);
+                            });
             throwIfPresent(result.failure());
             return result.version();
         } finally {
@@ -131,10 +155,14 @@ public class PinService {
         }
     }
 
-    /** A changed PIN or an active lock invalidates recent purchase access in every login session. */
+    /**
+     * A changed PIN or an active lock invalidates recent purchase access in every login session.
+     */
     String purchaseVersion(UUID accountId) {
-        return pins.findById(accountId).filter(pin -> !isLocked(pin, clock.instant()))
-                .map(PinService::version).orElse(null);
+        return pins.findById(accountId)
+                .filter(pin -> !isLocked(pin, clock.instant()))
+                .map(PinService::version)
+                .orElse(null);
     }
 
     private static String version(PinCredential credential) {
@@ -143,12 +171,13 @@ public class PinService {
     }
 
     /**
-     * Verifies the PIN while its row is already locked and updates the counter. Returns the error to be thrown
-     * after commit, or null on success.
+     * Verifies the PIN while its row is already locked and updates the counter. Returns the error
+     * to be thrown after commit, or null on success.
      */
     private AuthException check(PinCredential stored, char[] pin) {
         if (stored == null) {
-            return new AuthException(Code.PIN_NOT_CONFIGURED,
+            return new AuthException(
+                    Code.PIN_NOT_CONFIGURED,
                     "Create a movement PIN in Profile > Security before confirming operations.");
         }
         Instant now = clock.instant();
@@ -168,7 +197,9 @@ public class PinService {
         }
         stored.failedAttempts(failures);
         int remaining = maxFailedAttempts - failures;
-        return new AuthException(Code.PIN_INCORRECT, "Incorrect PIN. " + remaining + " attempt(s) left.",
+        return new AuthException(
+                Code.PIN_INCORRECT,
+                "Incorrect PIN. " + remaining + " attempt(s) left.",
                 Map.of("remainingAttempts", remaining));
     }
 
@@ -184,7 +215,8 @@ public class PinService {
 
     private static AuthException locked(Instant until, Instant now) {
         long seconds = secondsUntil(until, now);
-        return new AuthException(Code.PIN_LOCKED,
+        return new AuthException(
+                Code.PIN_LOCKED,
                 "Too many incorrect PINs. Try again in " + seconds + " second(s).",
                 Map.of("retryAfterSeconds", seconds));
     }
@@ -196,10 +228,12 @@ public class PinService {
     private static void requireNewPin(char[] pin, char[] confirmation) {
         requireFormat(pin);
         if (confirmation == null || !Arrays.equals(pin, confirmation)) {
-            throw new AuthException(Code.PIN_CONFIRMATION_MISMATCH, "The PIN and its confirmation do not match.");
+            throw new AuthException(
+                    Code.PIN_CONFIRMATION_MISMATCH, "The PIN and its confirmation do not match.");
         }
         if (isWeak(pin)) {
-            throw new AuthException(Code.WEAK_PIN,
+            throw new AuthException(
+                    Code.WEAK_PIN,
                     "Avoid identical digits, straight sequences and repeated blocks or pairs.");
         }
     }

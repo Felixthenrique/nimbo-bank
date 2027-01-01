@@ -1,23 +1,23 @@
 package com.nimbo.security;
 
-import java.security.SecureRandom;
-import java.util.Base64;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
 
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpSession;
+import java.security.SecureRandom;
+import java.util.Base64;
 
 /**
- * Random scope for the login session, binding movement tokens and WebAuthn challenges to the requesting
- * session. Stored as an HttpSession attribute, removed on logout or expiry, and regenerated at every login
- * ({@link #renew}).
+ * Random scope for the login session, binding movement tokens and WebAuthn challenges to the
+ * requesting session. Stored as an HttpSession attribute, removed on logout or expiry, and
+ * regenerated at every login ({@link #renew}).
  *
- * <p>The value stays server-side rather than being sent to the browser. Outside an HTTP request, such as in
- * unit tests, a fixed scope is used that never matches a real session.
+ * <p>The value stays server-side rather than being sent to the browser. Outside an HTTP request,
+ * such as in unit tests, a fixed scope is used that never matches a real session.
  */
 @Component
 public class SessionScope {
@@ -34,7 +34,8 @@ public class SessionScope {
         }
         HttpSession session = request.getSession(false);
         if (session == null) {
-            // With no session there is nothing to verify later, so use a fresh value that cannot be reused.
+            // With no session there is nothing to verify later, so use a fresh value that cannot be
+            // reused.
             return random();
         }
         synchronized (this) {

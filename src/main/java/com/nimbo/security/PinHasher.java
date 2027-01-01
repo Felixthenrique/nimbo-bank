@@ -11,9 +11,9 @@ import javax.crypto.spec.PBEKeySpec;
 /**
  * Derives and verifies transaction PINs using PBKDF2-HMAC-SHA256.
  *
- * <p>Each PIN receives a random 16-byte salt from {@link SecureRandom}. Store each hash's iteration count with
- * it so configuration changes do not invalidate existing PINs. Plaintext PINs are never persisted; callers wipe
- * the received array after verification.
+ * <p>Each PIN receives a random 16-byte salt from {@link SecureRandom}. Store each hash's iteration
+ * count with it so configuration changes do not invalidate existing PINs. Plaintext PINs are never
+ * persisted; callers wipe the received array after verification.
  */
 final class PinHasher {
 
@@ -28,8 +28,7 @@ final class PinHasher {
         this.iterations = iterations;
     }
 
-    record PinHash(byte[] salt, int iterations, byte[] hash) {
-    }
+    record PinHash(byte[] salt, int iterations, byte[] hash) {}
 
     PinHash hash(char[] pin) {
         byte[] salt = new byte[SALT_BYTES];

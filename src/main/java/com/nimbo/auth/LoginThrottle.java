@@ -1,25 +1,25 @@
 package com.nimbo.auth;
 
+import com.nimbo.auth.LoginException.Code;
+
+import org.springframework.stereotype.Component;
+
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import org.springframework.stereotype.Component;
-
-import com.nimbo.auth.LoginException.Code;
-
 /**
  * Bounded in-memory attempt limiter.
  *
- * <p>Login: at most {@code max-failed-logins} failures per email, whether registered or not, and {@code
- * max-failed-logins-per-client} per source address within {@code login-lock-duration}. Registration: at most
- * {@code max-registrations-per-client} per window.
+ * <p>Login: at most {@code max-failed-logins} failures per email, whether registered or not, and
+ * {@code max-failed-logins-per-client} per source address within {@code login-lock-duration}.
+ * Registration: at most {@code max-registrations-per-client} per window.
  *
- * <p>Known limitations: counters reset on server restart, are not shared across instances, and behind Vite
- * every browser appears as 127.0.0.1, making the per-client limit global. Intended for the local demonstration,
- * not production protection.
+ * <p>Known limitations: counters reset on server restart, are not shared across instances, and
+ * behind Vite every browser appears as 127.0.0.1, making the per-client limit global. Intended for
+ * the local demonstration, not production protection.
  */
 @Component
 public class LoginThrottle {
@@ -36,12 +36,13 @@ public class LoginThrottle {
         this.properties = properties;
         int cap = properties.maxTrackedKeys();
         // Access order: evict the least recently used key when capacity is exceeded.
-        this.windows = new LinkedHashMap<>(256, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<String, Window> eldest) {
-                return size() > cap;
-            }
-        };
+        this.windows =
+                new LinkedHashMap<>(256, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<String, Window> eldest) {
+                        return size() > cap;
+                    }
+                };
     }
 
     private static final class Window {
@@ -54,18 +55,27 @@ public class LoginThrottle {
     }
 
     /**
-     * Reserves a login attempt before password verification, checking the limit and counting a failure
-     * atomically. Concurrent attempts therefore cannot exceed the limit while BCrypt is running. A successful
-     * login releases the reservation via {@link #loginSucceeded}; a failed attempt requires no additional
-     * bookkeeping.
+     * Reserves a login attempt before password verification, checking the limit and counting a
+     * failure atomically. Concurrent attempts therefore cannot exceed the limit while BCrypt is
+     * running. A successful login releases the reservation via {@link #loginSucceeded}; a failed
+     * attempt requires no additional bookkeeping.
      */
     public synchronized void beginLogin(String email, String client) {
-        long wait = Math.max(
-                secondsBlocked(emailKey(email), properties.maxFailedLogins(), properties.loginLockDuration()),
-                secondsBlocked(clientKey(client), properties.maxFailedLoginsPerClient(), properties.loginLockDuration()));
+        long wait =
+                Math.max(
+                        secondsBlocked(
+                                emailKey(email),
+                                properties.maxFailedLogins(),
+                                properties.loginLockDuration()),
+                        secondsBlocked(
+                                clientKey(client),
+                                properties.maxFailedLoginsPerClient(),
+                                properties.loginLockDuration()));
         if (wait > 0) {
-            throw new LoginException(Code.LOGIN_THROTTLED,
-                    "Too many failed sign-in attempts. Wait before trying again.", wait);
+            throw new LoginException(
+                    Code.LOGIN_THROTTLED,
+                    "Too many failed sign-in attempts. Wait before trying again.",
+                    wait);
         }
         hit(emailKey(email), properties.loginLockDuration());
         hit(clientKey(client), properties.loginLockDuration());
@@ -83,10 +93,16 @@ public class LoginThrottle {
     /** Counts a client's registration, rejecting attempts that exceed its rate-limit window. */
     public synchronized void registrationAttempt(String client) {
         String key = "register:" + cut(client);
-        long wait = secondsBlocked(key, properties.maxRegistrationsPerClient(), properties.registrationWindow());
+        long wait =
+                secondsBlocked(
+                        key,
+                        properties.maxRegistrationsPerClient(),
+                        properties.registrationWindow());
         if (wait > 0) {
-            throw new LoginException(Code.REGISTRATION_THROTTLED,
-                    "Too many accounts created from this client. Wait before trying again.", wait);
+            throw new LoginException(
+                    Code.REGISTRATION_THROTTLED,
+                    "Too many accounts created from this client. Wait before trying again.",
+                    wait);
         }
         hit(key, properties.registrationWindow());
     }

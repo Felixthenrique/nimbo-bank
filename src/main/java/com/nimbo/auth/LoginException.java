@@ -3,8 +3,8 @@ package com.nimbo.auth;
 import org.springframework.http.HttpStatus;
 
 /**
- * Registration or login error. Messages never include passwords or reveal whether an email has an account:
- * unknown email and incorrect password both return INVALID_CREDENTIALS at login.
+ * Registration or login error. Messages never include passwords or reveal whether an email has an
+ * account: unknown email and incorrect password both return INVALID_CREDENTIALS at login.
  */
 public class LoginException extends RuntimeException {
 

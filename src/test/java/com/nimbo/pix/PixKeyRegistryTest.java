@@ -3,6 +3,18 @@ package com.nimbo.pix;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.nimbo.account.AccountNotFoundException;
+import com.nimbo.account.AccountService;
+import com.nimbo.pix.PixException.Code;
+
+import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -14,34 +26,19 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import org.junit.jupiter.api.RepeatedTest;
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.support.TransactionTemplate;
-
-import com.nimbo.account.AccountNotFoundException;
-import com.nimbo.account.AccountService;
-import com.nimbo.pix.PixException.Code;
-
-// Key registry in the PostgreSQL test database. Each test creates new accounts and values because the database
+// Key registry in the PostgreSQL test database. Each test creates new accounts and values because
+// the database
 // retains all records between runs; nothing is deleted afterward.
 @SpringBootTest
 class PixKeyRegistryTest {
 
-    @Autowired
-    PixKeyRegistry registry;
+    @Autowired PixKeyRegistry registry;
 
-    @Autowired
-    AccountService accounts;
+    @Autowired AccountService accounts;
 
-    @Autowired
-    JdbcTemplate jdbc;
+    @Autowired JdbcTemplate jdbc;
 
-    @Autowired
-    TransactionTemplate transaction;
+    @Autowired TransactionTemplate transaction;
 
     private UUID newAccount() {
         return accounts.open("Titular Teste").accountId();
@@ -73,7 +70,8 @@ class PixKeyRegistryTest {
         PixKey random = registry.registerRandom(alice);
         registry.register(bob, PixKeyType.PHONE, FreshKeys.phone());
 
-        assertThat(registry.keysOf(alice)).extracting(PixKey::type)
+        assertThat(registry.keysOf(alice))
+                .extracting(PixKey::type)
                 .containsExactlyInAnyOrder(PixKeyType.CPF, PixKeyType.RANDOM);
         assertThat(random.value()).matches("[0-9a-f-]{36}");
         assertThat(registry.find(random.value())).contains(random);
@@ -109,7 +107,8 @@ class PixKeyRegistryTest {
         assertThat(registry.find(email)).isEmpty();
         PixKey again = registry.register(bob, PixKeyType.EMAIL, email);
         assertThat(again.type()).isEqualTo(PixKeyType.EMAIL);
-        // Re-registration produces another keyId, so Pix confirmed against the old registration is rejected.
+        // Re-registration produces another keyId, so Pix confirmed against the old registration is
+        // rejected.
         assertThat(again.keyId()).isNotEqualTo(key.keyId());
     }
 
@@ -127,9 +126,13 @@ class PixKeyRegistryTest {
     @Test
     void unknownAccountCannotRegisterKeys() {
         UUID ghost = UUID.randomUUID();
-        assertThatThrownBy(() -> registry.register(ghost, PixKeyType.EMAIL, FreshKeys.email("fantasma")))
+        assertThatThrownBy(
+                        () ->
+                                registry.register(
+                                        ghost, PixKeyType.EMAIL, FreshKeys.email("fantasma")))
                 .isInstanceOf(AccountNotFoundException.class);
-        assertThatThrownBy(() -> registry.registerRandom(ghost)).isInstanceOf(AccountNotFoundException.class);
+        assertThatThrownBy(() -> registry.registerRandom(ghost))
+                .isInstanceOf(AccountNotFoundException.class);
     }
 
     @Test
@@ -142,7 +145,8 @@ class PixKeyRegistryTest {
         assertThat(read.createdAt()).isBeforeOrEqualTo(Instant.now());
     }
 
-    // Uniqueness is enforced by the database, not just application code: a direct INSERT with a duplicate value is rejected.
+    // Uniqueness is enforced by the database, not just application code: a direct INSERT with a
+    // duplicate value is rejected.
     @Test
     void databaseRejectsDuplicateValueEvenOutsideTheRegistry() {
         UUID alice = newAccount();
@@ -150,14 +154,20 @@ class PixKeyRegistryTest {
         String email = FreshKeys.email("direto");
         registry.register(alice, PixKeyType.EMAIL, email);
 
-        assertThatThrownBy(() -> jdbc.update(
-                "insert into pix_keys (key_id, account_id, type, key_value, created_at) values (?, ?, 'EMAIL', ?, now())",
-                UUID.randomUUID(), bob, email))
+        assertThatThrownBy(
+                        () ->
+                                jdbc.update(
+                                        "insert into pix_keys (key_id, account_id, type, key_value,"
+                                            + " created_at) values (?, ?, 'EMAIL', ?, now())",
+                                        UUID.randomUUID(),
+                                        bob,
+                                        email))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(registry.keysOf(bob)).isEmpty();
     }
 
-    // A duplicate value does not invalidate the transaction; the caller can try another value and commit.
+    // A duplicate value does not invalidate the transaction; the caller can try another value and
+    // commit.
     @Test
     void conflictInsideATransactionDoesNotForceRollback() {
         UUID alice = newAccount();
@@ -166,10 +176,13 @@ class PixKeyRegistryTest {
         registry.register(alice, PixKeyType.EMAIL, taken);
         String free = FreshKeys.email("livre");
 
-        PixKey saved = transaction.execute(status -> {
-            assertThat(registry.tryRegister(bob, PixKeyType.EMAIL, taken)).isEmpty();
-            return registry.tryRegister(bob, PixKeyType.EMAIL, free).orElseThrow();
-        });
+        PixKey saved =
+                transaction.execute(
+                        status -> {
+                            assertThat(registry.tryRegister(bob, PixKeyType.EMAIL, taken))
+                                    .isEmpty();
+                            return registry.tryRegister(bob, PixKeyType.EMAIL, free).orElseThrow();
+                        });
 
         assertThat(registry.keysOf(bob)).containsExactly(saved);
         assertThat(registry.find(taken).orElseThrow().accountId()).isEqualTo(alice);
@@ -185,20 +198,32 @@ class PixKeyRegistryTest {
         AtomicInteger accepted = new AtomicInteger();
         AtomicInteger refused = new AtomicInteger();
 
-        runConcurrently(owners.stream().<Runnable>map(owner -> () -> {
-            try {
-                registry.register(owner, PixKeyType.EMAIL, disputed);
-                accepted.incrementAndGet();
-            } catch (PixException e) {
-                assertThat(e.getCode()).isEqualTo(Code.PIX_KEY_ALREADY_REGISTERED);
-                refused.incrementAndGet();
-            }
-        }).toList());
+        runConcurrently(
+                owners.stream()
+                        .<Runnable>map(
+                                owner ->
+                                        () -> {
+                                            try {
+                                                registry.register(
+                                                        owner, PixKeyType.EMAIL, disputed);
+                                                accepted.incrementAndGet();
+                                            } catch (PixException e) {
+                                                assertThat(e.getCode())
+                                                        .isEqualTo(Code.PIX_KEY_ALREADY_REGISTERED);
+                                                refused.incrementAndGet();
+                                            }
+                                        })
+                        .toList());
 
         assertThat(accepted).hasValue(1);
         assertThat(refused).hasValue(owners.size() - 1);
-        assertThat(owners.stream().mapToInt(owner -> registry.keysOf(owner).size()).sum()).isEqualTo(1);
-        assertThat(jdbc.queryForObject("select count(*) from pix_keys where key_value = ?", Integer.class, disputed))
+        assertThat(owners.stream().mapToInt(owner -> registry.keysOf(owner).size()).sum())
+                .isEqualTo(1);
+        assertThat(
+                        jdbc.queryForObject(
+                                "select count(*) from pix_keys where key_value = ?",
+                                Integer.class,
+                                disputed))
                 .isEqualTo(1);
     }
 
@@ -208,25 +233,31 @@ class PixKeyRegistryTest {
         List<Runnable> tasks = new ArrayList<>();
         for (int i = 0; i < 40; i++) {
             String value = FreshKeys.email("chave" + i);
-            tasks.add(() -> {
-                try {
-                    registry.register(alice, PixKeyType.EMAIL, value);
-                } catch (PixException e) {
-                    assertThat(e.getCode()).isEqualTo(Code.PIX_KEY_LIMIT_REACHED);
-                }
-            });
-            tasks.add(() -> {
-                try {
-                    registry.registerRandom(alice);
-                } catch (PixException e) {
-                    assertThat(e.getCode()).isEqualTo(Code.PIX_KEY_LIMIT_REACHED);
-                }
-            });
+            tasks.add(
+                    () -> {
+                        try {
+                            registry.register(alice, PixKeyType.EMAIL, value);
+                        } catch (PixException e) {
+                            assertThat(e.getCode()).isEqualTo(Code.PIX_KEY_LIMIT_REACHED);
+                        }
+                    });
+            tasks.add(
+                    () -> {
+                        try {
+                            registry.registerRandom(alice);
+                        } catch (PixException e) {
+                            assertThat(e.getCode()).isEqualTo(Code.PIX_KEY_LIMIT_REACHED);
+                        }
+                    });
         }
         runConcurrently(tasks);
 
         assertThat(registry.keysOf(alice)).hasSize(PixKeyRegistry.MAX_KEYS_PER_ACCOUNT);
-        assertThat(jdbc.queryForObject("select count(*) from pix_keys where account_id = ?", Integer.class, alice))
+        assertThat(
+                        jdbc.queryForObject(
+                                "select count(*) from pix_keys where account_id = ?",
+                                Integer.class,
+                                alice))
                 .isEqualTo(PixKeyRegistry.MAX_KEYS_PER_ACCOUNT);
     }
 
@@ -236,14 +267,15 @@ class PixKeyRegistryTest {
         List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
         try {
             for (Runnable task : tasks) {
-                pool.execute(() -> {
-                    try {
-                        start.await();
-                        task.run();
-                    } catch (Throwable error) {
-                        failures.add(error);
-                    }
-                });
+                pool.execute(
+                        () -> {
+                            try {
+                                start.await();
+                                task.run();
+                            } catch (Throwable error) {
+                                failures.add(error);
+                            }
+                        });
             }
             start.countDown();
             pool.shutdown();

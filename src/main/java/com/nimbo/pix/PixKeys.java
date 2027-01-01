@@ -1,17 +1,18 @@
 package com.nimbo.pix;
 
+import com.nimbo.pix.PixException.Code;
+
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-import com.nimbo.pix.PixException.Code;
-
 /**
  * Identifies the Pix key type and converts the value to the canonical registration form.
  *
- * <p>Validation checks format only; the simulator does not verify ownership or consult external services.
- * Canonical forms: lowercase email, 11-digit CPF, mobile phone as {@code +55DDD9XXXXXXXX}, and random keys as
- * lowercase UUIDs. Matches the frontend rules in {@code pix.ts}.
+ * <p>Validation checks format only; the simulator does not verify ownership or consult external
+ * services. Canonical forms: lowercase email, 11-digit CPF, mobile phone as {@code
+ * +55DDD9XXXXXXXX}, and random keys as lowercase UUIDs. Matches the frontend rules in {@code
+ * pix.ts}.
  */
 public final class PixKeys {
 
@@ -19,29 +20,32 @@ public final class PixKeys {
     static final int MAX_EMAIL_LENGTH = 77;
 
     // Accept only domains reserved for testing (RFC 2606 and RFC 6761) to avoid real personal data.
-    private static final List<String> TEST_DOMAIN_SUFFIXES = List.of(".test", ".example", ".invalid", ".localhost");
-    private static final List<String> TEST_DOMAINS = List.of("example.com", "example.net", "example.org");
+    private static final List<String> TEST_DOMAIN_SUFFIXES =
+            List.of(".test", ".example", ".invalid", ".localhost");
+    private static final List<String> TEST_DOMAINS =
+            List.of("example.com", "example.net", "example.org");
 
-    private static final Pattern EMAIL = Pattern.compile(
-            "^[a-z0-9._%+-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$");
-    private static final Pattern UUID_FORMAT = Pattern.compile(
-            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
-    private static final Pattern CPF_FORMATTED = Pattern.compile("^\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}$");
+    private static final Pattern EMAIL =
+            Pattern.compile(
+                    "^[a-z0-9._%+-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$");
+    private static final Pattern UUID_FORMAT =
+            Pattern.compile(
+                    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+    private static final Pattern CPF_FORMATTED =
+            Pattern.compile("^\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}$");
     private static final Pattern CPF_DIGITS = Pattern.compile("^\\d{11}$");
     private static final Pattern NUMERIC = Pattern.compile("^[\\d\\s().+-]+$");
     // Two-digit area code from digits 1–9, followed by a nine-digit mobile number starting with 9.
     private static final Pattern MOBILE = Pattern.compile("^[1-9]{2}9\\d{8}$");
 
-    private PixKeys() {
-    }
+    private PixKeys() {}
 
     /** Validated key in canonical form. */
-    public record ParsedKey(PixKeyType type, String value) {
-    }
+    public record ParsedKey(PixKeyType type, String value) {}
 
     /**
-     * Possible types for the input text. Returns empty when none match, and two types when 11 unformatted
-     * digits may represent either a CPF or a mobile number.
+     * Possible types for the input text. Returns empty when none match, and two types when 11
+     * unformatted digits may represent either a CPF or a mobile number.
      */
     public static List<PixKeyType> detect(String raw) {
         String text = raw == null ? "" : raw.strip();
@@ -80,7 +84,10 @@ public final class PixKeys {
         return List.of();
     }
 
-    /** Validates and normalizes a key. If no type is supplied, detects it and rejects ambiguous inputs. */
+    /**
+     * Validates and normalizes a key. If no type is supplied, detects it and rejects ambiguous
+     * inputs.
+     */
     public static ParsedKey parse(String raw, PixKeyType type) {
         if (raw == null || raw.isBlank()) {
             throw new PixException(Code.INVALID_PIX_KEY, "Pix key is required.");
@@ -88,12 +95,15 @@ public final class PixKeys {
         if (type == null) {
             List<PixKeyType> candidates = detect(raw);
             if (candidates.isEmpty()) {
-                throw new PixException(Code.INVALID_PIX_KEY,
+                throw new PixException(
+                        Code.INVALID_PIX_KEY,
                         "Unrecognized Pix key. Use an e-mail, CPF, mobile phone or random key.");
             }
             if (candidates.size() > 1) {
-                throw new PixException(Code.AMBIGUOUS_PIX_KEY,
-                        "These 11 digits are a valid CPF and a valid mobile phone. Inform the key type.");
+                throw new PixException(
+                        Code.AMBIGUOUS_PIX_KEY,
+                        "These 11 digits are a valid CPF and a valid mobile phone. Inform the key"
+                            + " type.");
             }
             type = candidates.getFirst();
         }
@@ -115,10 +125,13 @@ public final class PixKeys {
             throw invalid("Invalid e-mail key.");
         }
         String domain = email.substring(email.indexOf('@') + 1);
-        boolean testDomain = TEST_DOMAINS.contains(domain)
-                || TEST_DOMAIN_SUFFIXES.stream().anyMatch(domain::endsWith);
+        boolean testDomain =
+                TEST_DOMAINS.contains(domain)
+                        || TEST_DOMAIN_SUFFIXES.stream().anyMatch(domain::endsWith);
         if (!testDomain) {
-            throw invalid("Only test domains are accepted (for example name@nimbo.test). Do not use real e-mails.");
+            throw invalid(
+                    "Only test domains are accepted (for example name@nimbo.test). Do not use real"
+                        + " e-mails.");
         }
         return email;
     }
@@ -145,7 +158,8 @@ public final class PixKeys {
         } else if (digits.length() == 11 && !text.startsWith("+")) {
             national = digits;
         } else {
-            throw invalid("Mobile phone must be +55, area code and 9 digits, as +55 11 90000-0000.");
+            throw invalid(
+                    "Mobile phone must be +55, area code and 9 digits, as +55 11 90000-0000.");
         }
         if (!MOBILE.matcher(national).matches()) {
             throw invalid("Mobile phone must have a valid area code and 9 digits starting with 9.");

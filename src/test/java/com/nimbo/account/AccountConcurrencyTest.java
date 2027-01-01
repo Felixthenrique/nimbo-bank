@@ -2,6 +2,9 @@ package com.nimbo.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -11,9 +14,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-
-import org.junit.jupiter.api.RepeatedTest;
-import org.junit.jupiter.api.Test;
 
 // Start tasks simultaneously to simulate concurrent requests. The timeout helps detect deadlocks.
 class AccountConcurrencyTest {
@@ -48,15 +48,18 @@ class AccountConcurrencyTest {
 
         List<Runnable> tasks = new ArrayList<>();
         for (int i = 0; i < 100; i++) {
-            tasks.add(() -> {
-                try {
-                    account.withdraw(100);
-                    accepted.incrementAndGet();
-                } catch (OperationRejectedException e) {
-                    assertThat(e.getReason()).isEqualTo(OperationRejectedException.Reason.INSUFFICIENT_FUNDS);
-                    refused.incrementAndGet();
-                }
-            });
+            tasks.add(
+                    () -> {
+                        try {
+                            account.withdraw(100);
+                            accepted.incrementAndGet();
+                        } catch (OperationRejectedException e) {
+                            assertThat(e.getReason())
+                                    .isEqualTo(
+                                            OperationRejectedException.Reason.INSUFFICIENT_FUNDS);
+                            refused.incrementAndGet();
+                        }
+                    });
         }
         runConcurrently(tasks);
 
@@ -91,16 +94,18 @@ class AccountConcurrencyTest {
 
         List<Runnable> tasks = new ArrayList<>();
         for (int i = 0; i < 20_000; i++) {
-            tasks.add(() -> {
-                ThreadLocalRandom random = ThreadLocalRandom.current();
-                Account from = accounts.get(random.nextInt(accountCount));
-                Account to = accounts.get(random.nextInt(accountCount));
-                try {
-                    from.transferTo(to, 1 + random.nextInt(500));
-                } catch (OperationRejectedException expected) {
-                    // Insufficient funds or self-transfer are valid rejection outcomes as long as nothing changes.
-                }
-            });
+            tasks.add(
+                    () -> {
+                        ThreadLocalRandom random = ThreadLocalRandom.current();
+                        Account from = accounts.get(random.nextInt(accountCount));
+                        Account to = accounts.get(random.nextInt(accountCount));
+                        try {
+                            from.transferTo(to, 1 + random.nextInt(500));
+                        } catch (OperationRejectedException expected) {
+                            // Insufficient funds or self-transfer are valid rejection outcomes as
+                            // long as nothing changes.
+                        }
+                    });
         }
         runConcurrently(tasks);
 
@@ -111,13 +116,18 @@ class AccountConcurrencyTest {
             // Verify that summing ledger entries gives the current balance.
             long replayed = initialCents;
             for (Transaction entry : statement.transactions()) {
-                replayed += entry.type() == TransactionType.TRANSFER_IN ? entry.amountCents() : -entry.amountCents();
+                replayed +=
+                        entry.type() == TransactionType.TRANSFER_IN
+                                ? entry.amountCents()
+                                : -entry.amountCents();
                 assertThat(entry.balanceAfterCents()).isEqualTo((int) replayed);
             }
             assertThat(replayed).isEqualTo(statement.balanceCents());
             total += statement.balanceCents();
         }
-        assertThat(total).as("dinheiro não é criado nem destruído").isEqualTo((long) initialCents * accountCount);
+        assertThat(total)
+                .as("dinheiro não é criado nem destruído")
+                .isEqualTo((long) initialCents * accountCount);
     }
 
     private static void runConcurrently(List<Runnable> tasks) throws InterruptedException {
@@ -126,19 +136,21 @@ class AccountConcurrencyTest {
         List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
         try {
             for (Runnable task : tasks) {
-                pool.execute(() -> {
-                    try {
-                        start.await();
-                        task.run();
-                    } catch (Throwable error) {
-                        failures.add(error);
-                    }
-                });
+                pool.execute(
+                        () -> {
+                            try {
+                                start.await();
+                                task.run();
+                            } catch (Throwable error) {
+                                failures.add(error);
+                            }
+                        });
             }
             start.countDown();
             pool.shutdown();
             assertThat(pool.awaitTermination(30, TimeUnit.SECONDS))
-                    .as("tarefas terminaram (timeout aqui indica deadlock)").isTrue();
+                    .as("tarefas terminaram (timeout aqui indica deadlock)")
+                    .isTrue();
         } finally {
             pool.shutdownNow();
         }

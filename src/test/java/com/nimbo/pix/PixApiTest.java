@@ -9,7 +9,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.util.UUID;
+import com.jayway.jsonpath.JsonPath;
+import com.nimbo.auth.TestUsers;
+import com.nimbo.security.TestAuth;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,14 +20,11 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.web.context.WebApplicationContext;
 
-import com.jayway.jsonpath.JsonPath;
-import com.nimbo.auth.TestUsers;
-import com.nimbo.security.TestAuth;
+import java.util.UUID;
 
 // Exercises simulated Pix through the API: keys, recipient lookup, transfer, and statement.
 // Each test uses distinct values because the Spring context and key registry are shared.
@@ -33,8 +32,7 @@ import com.nimbo.security.TestAuth;
 @SpringBootTest
 class PixApiTest {
 
-    @Autowired
-    WebApplicationContext context;
+    @Autowired WebApplicationContext context;
 
     MockMvc mvc;
 
@@ -64,8 +62,15 @@ class PixApiTest {
                 .andExpect(jsonPath("$.value").value(cpf));
 
         String phone = freshPhone();
-        registerKey(id, "{\"key\": \"+55 (" + phone.substring(0, 2) + ") " + phone.substring(2, 7) + "-"
-                + phone.substring(7) + "\"}")
+        registerKey(
+                        id,
+                        "{\"key\": \"+55 ("
+                                + phone.substring(0, 2)
+                                + ") "
+                                + phone.substring(2, 7)
+                                + "-"
+                                + phone.substring(7)
+                                + "\"}")
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.type").value("PHONE"))
                 .andExpect(jsonPath("$.value").value("+55" + phone));
@@ -94,15 +99,18 @@ class PixApiTest {
     }
 
     @ParameterizedTest
-    @CsvSource(delimiter = '|', value = {
-            "{\"key\": \"ana@gmail.com\"}|INVALID_PIX_KEY",
-            "{\"key\": \"123.456.789-00\"}|INVALID_PIX_KEY",
-            "{\"key\": \"texto qualquer\"}|INVALID_PIX_KEY",
-            "{\"key\": \"\"}|INVALID_PIX_KEY",
-            "{}|INVALID_PIX_KEY",
-            "{\"key\": \"56dbb96e-b8ce-4cf8-a540-88bef44d51de\"}|INVALID_PIX_KEY",
-            "{\"key\": \"x@nimbo.test\", \"type\": \"RANDOM\"}|INVALID_PIX_KEY",
-            "{\"key\": \"x@nimbo.test\", \"type\": \"BANANA\"}|MALFORMED_REQUEST"})
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "{\"key\": \"ana@gmail.com\"}|INVALID_PIX_KEY",
+                "{\"key\": \"123.456.789-00\"}|INVALID_PIX_KEY",
+                "{\"key\": \"texto qualquer\"}|INVALID_PIX_KEY",
+                "{\"key\": \"\"}|INVALID_PIX_KEY",
+                "{}|INVALID_PIX_KEY",
+                "{\"key\": \"56dbb96e-b8ce-4cf8-a540-88bef44d51de\"}|INVALID_PIX_KEY",
+                "{\"key\": \"x@nimbo.test\", \"type\": \"RANDOM\"}|INVALID_PIX_KEY",
+                "{\"key\": \"x@nimbo.test\", \"type\": \"BANANA\"}|MALFORMED_REQUEST"
+            })
     void rejectsInvalidKeys(String body, String code) throws Exception {
         UUID id = createAccount();
         registerKey(id, body)
@@ -127,17 +135,25 @@ class PixApiTest {
     @Test
     void generatesRandomKeyOnServerAndRemovesKeys() throws Exception {
         UUID id = createAccount();
-        String body = mvc.perform(post("/accounts/{id}/pix-keys/random", id))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.type").value("RANDOM"))
-                .andExpect(jsonPath("$.value", matchesPattern("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}")))
-                .andReturn().getResponse().getContentAsString();
+        String body =
+                mvc.perform(post("/accounts/{id}/pix-keys/random", id))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.type").value("RANDOM"))
+                        .andExpect(
+                                jsonPath(
+                                        "$.value",
+                                        matchesPattern(
+                                                "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}")))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
         String keyId = JsonPath.read(body, "$.keyId");
 
         mvc.perform(delete("/accounts/{id}/pix-keys/{keyId}", createAccount(), keyId))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("PIX_KEY_NOT_FOUND"));
-        mvc.perform(delete("/accounts/{id}/pix-keys/{keyId}", id, keyId)).andExpect(status().isNoContent());
+        mvc.perform(delete("/accounts/{id}/pix-keys/{keyId}", id, keyId))
+                .andExpect(status().isNoContent());
         mvc.perform(get("/accounts/{id}/pix-keys", id)).andExpect(jsonPath("$", hasSize(0)));
     }
 
@@ -156,9 +172,12 @@ class PixApiTest {
     void keyEndpointsRequireExistingAccount() throws Exception {
         // Unknown accounts receive the same 403 as accounts owned by someone else.
         UUID ghost = UUID.randomUUID();
-        mvc.perform(get("/accounts/{id}/pix-keys", ghost)).andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
-        registerKey(ghost, "{\"key\": \"x" + tag() + "@nimbo.test\"}").andExpect(status().isForbidden());
-        mvc.perform(post("/accounts/{id}/pix-keys/random", ghost)).andExpect(status().isForbidden());
+        mvc.perform(get("/accounts/{id}/pix-keys", ghost))
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+        registerKey(ghost, "{\"key\": \"x" + tag() + "@nimbo.test\"}")
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/accounts/{id}/pix-keys/random", ghost))
+                .andExpect(status().isForbidden());
     }
 
     // Recipient lookup.
@@ -169,8 +188,13 @@ class PixApiTest {
         UUID payee = createAccount();
         String email = "nina." + tag() + "@nimbo.test";
         registerKey(payee, "{\"key\": \"" + email + "\"}");
-        String keyId = JsonPath.read(mvc.perform(get("/accounts/{id}/pix-keys", payee))
-                .andReturn().getResponse().getContentAsString(), "$[0].keyId");
+        String keyId =
+                JsonPath.read(
+                        mvc.perform(get("/accounts/{id}/pix-keys", payee))
+                                .andReturn()
+                                .getResponse()
+                                .getContentAsString(),
+                        "$[0].keyId");
         mvc.perform(post("/accounts/{id}/pix-keys/random", payee));
         String holder = holderName(payee);
 
@@ -180,8 +204,12 @@ class PixApiTest {
                 .andExpect(jsonPath("$.holderName").value(holder))
                 .andExpect(jsonPath("$.keyType").value("EMAIL"))
                 .andExpect(jsonPath("$.key").value(email))
-                .andExpect(content().string(org.hamcrest.Matchers.not(
-                        org.hamcrest.Matchers.containsString(payee.toString()))))
+                .andExpect(
+                        content()
+                                .string(
+                                        org.hamcrest.Matchers.not(
+                                                org.hamcrest.Matchers.containsString(
+                                                        payee.toString()))))
                 .andExpect(jsonPath("$.keys").doesNotExist())
                 .andExpect(jsonPath("$.accountId").doesNotExist());
     }
@@ -192,7 +220,9 @@ class PixApiTest {
         String own = "eu." + tag() + "@nimbo.test";
         registerKey(payer, "{\"key\": \"" + own + "\"}");
 
-        mvc.perform(get("/accounts/{id}/pix/recipient", payer).param("key", "ninguem." + tag() + "@nimbo.test"))
+        mvc.perform(
+                        get("/accounts/{id}/pix/recipient", payer)
+                                .param("key", "ninguem." + tag() + "@nimbo.test"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("PIX_KEY_NOT_FOUND"));
         mvc.perform(get("/accounts/{id}/pix/recipient", payer).param("key", own))
@@ -215,11 +245,17 @@ class PixApiTest {
         String digits = freshAmbiguous();
         registerKey(payee, "{\"key\": \"" + digits + "\", \"type\": \"CPF\"}");
 
-        mvc.perform(get("/accounts/{id}/pix/recipient", payer).param("key", digits).param("type", "CPF"))
+        mvc.perform(
+                        get("/accounts/{id}/pix/recipient", payer)
+                                .param("key", digits)
+                                .param("type", "CPF"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.keyType").value("CPF"));
         // The same digits interpreted as a phone number represent another unregistered key.
-        mvc.perform(get("/accounts/{id}/pix/recipient", payer).param("key", digits).param("type", "PHONE"))
+        mvc.perform(
+                        get("/accounts/{id}/pix/recipient", payer)
+                                .param("key", digits)
+                                .param("type", "PHONE"))
                 .andExpect(status().isNotFound());
     }
 
@@ -235,8 +271,13 @@ class PixApiTest {
         registerKey(payee, "{\"key\": \"" + email + "\"}");
         registerKey(payee, "{\"key\": \"" + cpf + "\"}");
         registerKey(payee, "{\"key\": \"" + phone + "\", \"type\": \"PHONE\"}");
-        String random = JsonPath.read(mvc.perform(post("/accounts/{id}/pix-keys/random", payee))
-                .andReturn().getResponse().getContentAsString(), "$.value");
+        String random =
+                JsonPath.read(
+                        mvc.perform(post("/accounts/{id}/pix-keys/random", payee))
+                                .andReturn()
+                                .getResponse()
+                                .getContentAsString(),
+                        "$.value");
         String payerName = holderName(payer);
         String payeeName = holderName(payee);
 
@@ -245,16 +286,25 @@ class PixApiTest {
                 .andExpect(jsonPath("$.type").value("TRANSFER_OUT"))
                 .andExpect(jsonPath("$.balanceAfterCents").value(99_000))
                 .andExpect(jsonPath("$.counterpartyName").value(payeeName))
-                .andExpect(jsonPath("$.counterpartyAccountId").value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(content().string(org.hamcrest.Matchers.not(
-                        org.hamcrest.Matchers.containsString(payee.toString()))))
+                .andExpect(
+                        jsonPath("$.counterpartyAccountId")
+                                .value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(
+                        content()
+                                .string(
+                                        org.hamcrest.Matchers.not(
+                                                org.hamcrest.Matchers.containsString(
+                                                        payee.toString()))))
                 .andExpect(jsonPath("$.pixKeyType").value("EMAIL"))
                 .andExpect(jsonPath("$.pixKey").value(email))
                 .andExpect(jsonPath("$.description").value("Almoço de sexta"));
-        pix(payer, formatCpf(cpf), null, 2_000, null).andExpect(jsonPath("$.pixKeyType").value("CPF"));
-        pix(payer, "+55" + phone, null, 3_000, "  ").andExpect(jsonPath("$.pixKeyType").value("PHONE"))
+        pix(payer, formatCpf(cpf), null, 2_000, null)
+                .andExpect(jsonPath("$.pixKeyType").value("CPF"));
+        pix(payer, "+55" + phone, null, 3_000, "  ")
+                .andExpect(jsonPath("$.pixKeyType").value("PHONE"))
                 .andExpect(jsonPath("$.description").doesNotExist());
-        pix(payer, random.toUpperCase(), null, 4_000, "Presente").andExpect(jsonPath("$.pixKey").value(random));
+        pix(payer, random.toUpperCase(), null, 4_000, "Presente")
+                .andExpect(jsonPath("$.pixKey").value(random));
 
         mvc.perform(get("/accounts/{id}/statement", payer))
                 .andExpect(jsonPath("$.balanceCents").value(90_000))
@@ -266,7 +316,9 @@ class PixApiTest {
                 .andExpect(jsonPath("$.transactions", hasSize(4)))
                 .andExpect(jsonPath("$.transactions[0].type").value("TRANSFER_IN"))
                 .andExpect(jsonPath("$.transactions[0].counterpartyName").value(payerName))
-                .andExpect(jsonPath("$.transactions[0].counterpartyAccountId").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(
+                        jsonPath("$.transactions[0].counterpartyAccountId")
+                                .value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.transactions[0].description").value("Almoço de sexta"))
                 .andExpect(jsonPath("$.transactions[3].description").value("Presente"));
     }
@@ -275,8 +327,15 @@ class PixApiTest {
     @ValueSource(strings = {"0", "-5", "null"})
     void transferRejectsInvalidAmount(String amount) throws Exception {
         Pair pair = pairWithEmail(1_000);
-        postJson("/accounts/" + pair.payer + "/pix/transfers", "{\"key\": \"" + pair.email + "\", \"keyId\": \""
-                + lookupKeyId(pair.payer, pair.email) + "\", \"amountCents\": " + amount + "}")
+        postJson(
+                        "/accounts/" + pair.payer + "/pix/transfers",
+                        "{\"key\": \""
+                                + pair.email
+                                + "\", \"keyId\": \""
+                                + lookupKeyId(pair.payer, pair.email)
+                                + "\", \"amountCents\": "
+                                + amount
+                                + "}")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_AMOUNT"));
         assertBalances(pair, 1_000, 0);
@@ -285,8 +344,13 @@ class PixApiTest {
     @Test
     void transferRejectsFractionalAmount() throws Exception {
         Pair pair = pairWithEmail(1_000);
-        postJson("/accounts/" + pair.payer + "/pix/transfers", "{\"key\": \"" + pair.email + "\", \"keyId\": \""
-                + lookupKeyId(pair.payer, pair.email) + "\", \"amountCents\": 10.5}")
+        postJson(
+                        "/accounts/" + pair.payer + "/pix/transfers",
+                        "{\"key\": \""
+                                + pair.email
+                                + "\", \"keyId\": \""
+                                + lookupKeyId(pair.payer, pair.email)
+                                + "\", \"amountCents\": 10.5}")
                 .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
         assertBalances(pair, 1_000, 0);
     }
@@ -298,24 +362,39 @@ class PixApiTest {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("INSUFFICIENT_FUNDS"));
         assertBalances(pair, 1_000, 0);
-        mvc.perform(get("/accounts/{id}/statement", pair.payee)).andExpect(jsonPath("$.transactions", hasSize(0)));
+        mvc.perform(get("/accounts/{id}/statement", pair.payee))
+                .andExpect(jsonPath("$.transactions", hasSize(0)));
     }
 
     @Test
     void transferRejectsUnknownKeySelfAndBadDescription() throws Exception {
         Pair pair = pairWithEmail(1_000);
         String own = "proprio." + tag() + "@nimbo.test";
-        String ownKeyId = JsonPath.read(registerKey(pair.payer, "{\"key\": \"" + own + "\"}")
-                .andReturn().getResponse().getContentAsString(), "$.keyId");
+        String ownKeyId =
+                JsonPath.read(
+                        registerKey(pair.payer, "{\"key\": \"" + own + "\"}")
+                                .andReturn()
+                                .getResponse()
+                                .getContentAsString(),
+                        "$.keyId");
 
         // Without a registration to compare, the key is treated as changed since lookup.
-        pixWithKeyId(pair.payer, "ninguem." + tag() + "@nimbo.test", UUID.randomUUID().toString(), 100)
+        pixWithKeyId(
+                        pair.payer,
+                        "ninguem." + tag() + "@nimbo.test",
+                        UUID.randomUUID().toString(),
+                        100)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PIX_KEY_CHANGED"));
         pixWithKeyId(pair.payer, own, ownKeyId, 100)
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("SELF_TRANSFER"));
-        pix(pair.payer, pair.email, null, 100, "x".repeat(PixDescription.MAX_DESCRIPTION_LENGTH + 1))
+        pix(
+                        pair.payer,
+                        pair.email,
+                        null,
+                        100,
+                        "x".repeat(PixDescription.MAX_DESCRIPTION_LENGTH + 1))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_DESCRIPTION"));
         pix(pair.payer, pair.email, null, 100, "linha\\nquebrada")
@@ -340,8 +419,13 @@ class PixApiTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
         // Another keyId belonging to the same holder is also rejected.
-        String otherKeyId = JsonPath.read(mvc.perform(post("/accounts/{id}/pix-keys/random", pair.payee))
-                .andReturn().getResponse().getContentAsString(), "$.keyId");
+        String otherKeyId =
+                JsonPath.read(
+                        mvc.perform(post("/accounts/{id}/pix-keys/random", pair.payee))
+                                .andReturn()
+                                .getResponse()
+                                .getContentAsString(),
+                        "$.keyId");
         pixWithKeyId(pair.payer, pair.email, otherKeyId, 100)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PIX_KEY_CHANGED"));
@@ -389,7 +473,8 @@ class PixApiTest {
         Pair pair = pairWithEmail(1_000);
         String lookedUp = lookupKeyId(pair.payer, pair.email);
         removeOnlyKey(pair.payee);
-        registerKey(pair.payee, "{\"key\": \"" + pair.email + "\"}").andExpect(status().isCreated());
+        registerKey(pair.payee, "{\"key\": \"" + pair.email + "\"}")
+                .andExpect(status().isCreated());
 
         pixWithKeyId(pair.payer, pair.email, lookedUp, 100)
                 .andExpect(status().isConflict())
@@ -402,28 +487,36 @@ class PixApiTest {
 
     @Test
     void demoRecipientCanReceiveRightAway() throws Exception {
-        String body = mvc.perform(post("/pix/demo-recipients"))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.holderName").isString())
-                .andExpect(jsonPath("$.keys", hasSize(2)))
-                .andExpect(jsonPath("$.keys[0].type").value("EMAIL"))
-                .andExpect(jsonPath("$.keys[0].value", matchesPattern("[a-z0-9.]+\\.\\d{4}@nimbo\\.test")))
-                .andExpect(jsonPath("$.keys[1].type").value("RANDOM"))
-                .andExpect(jsonPath("$.accountId").doesNotExist())
-                .andReturn().getResponse().getContentAsString();
+        String body =
+                mvc.perform(post("/pix/demo-recipients"))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.holderName").isString())
+                        .andExpect(jsonPath("$.keys", hasSize(2)))
+                        .andExpect(jsonPath("$.keys[0].type").value("EMAIL"))
+                        .andExpect(
+                                jsonPath(
+                                        "$.keys[0].value",
+                                        matchesPattern("[a-z0-9.]+\\.\\d{4}@nimbo\\.test")))
+                        .andExpect(jsonPath("$.keys[1].type").value("RANDOM"))
+                        .andExpect(jsonPath("$.accountId").doesNotExist())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
         String email = JsonPath.read(body, "$.keys[0].value");
         String name = JsonPath.read(body, "$.holderName");
 
         UUID payer = createAccountWith(500);
         mvc.perform(get("/accounts/{id}/pix/recipient", payer).param("key", email))
                 .andExpect(jsonPath("$.holderName").value(name));
-        pix(payer, email, PixKeyType.EMAIL, 500, "Teste").andExpect(status().isOk())
+        pix(payer, email, PixKeyType.EMAIL, 500, "Teste")
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.balanceAfterCents").value(0));
     }
 
     @Test
     void createdAccountsGetFictitiousNameAndLegacyResponseStays() throws Exception {
-        // The fictitious name now comes from registration; the old route returns 410 without creating an account.
+        // The fictitious name now comes from registration; the old route returns 410 without
+        // creating an account.
         mvc.perform(post("/accounts"))
                 .andExpect(status().isGone())
                 .andExpect(jsonPath("$.code").value("ACCOUNT_CREATION_MOVED"));
@@ -435,8 +528,7 @@ class PixApiTest {
 
     // Test helpers.
 
-    private record Pair(UUID payer, UUID payee, String email) {
-    }
+    private record Pair(UUID payer, UUID payee, String email) {}
 
     private Pair pairWithEmail(int payerCents) throws Exception {
         UUID payer = createAccountWith(payerCents);
@@ -447,21 +539,32 @@ class PixApiTest {
     }
 
     private void assertBalances(Pair pair, int payer, int payee) throws Exception {
-        mvc.perform(get("/accounts/{id}", pair.payer)).andExpect(content().string(Integer.toString(payer)));
-        mvc.perform(get("/accounts/{id}", pair.payee)).andExpect(content().string(Integer.toString(payee)));
+        mvc.perform(get("/accounts/{id}", pair.payer))
+                .andExpect(content().string(Integer.toString(payer)));
+        mvc.perform(get("/accounts/{id}", pair.payee))
+                .andExpect(content().string(Integer.toString(payee)));
     }
 
-    // Balances and statements remain unchanged: only the sender's opening credit, nothing for the recipient.
+    // Balances and statements remain unchanged: only the sender's opening credit, nothing for the
+    // recipient.
     private void assertUntouched(Pair pair) throws Exception {
         assertBalances(pair, 1_000, 0);
-        mvc.perform(get("/accounts/{id}/statement", pair.payer)).andExpect(jsonPath("$.transactions", hasSize(1)));
-        mvc.perform(get("/accounts/{id}/statement", pair.payee)).andExpect(jsonPath("$.transactions", hasSize(0)));
+        mvc.perform(get("/accounts/{id}/statement", pair.payer))
+                .andExpect(jsonPath("$.transactions", hasSize(1)));
+        mvc.perform(get("/accounts/{id}/statement", pair.payee))
+                .andExpect(jsonPath("$.transactions", hasSize(0)));
     }
 
     private void removeOnlyKey(UUID account) throws Exception {
-        String keyId = JsonPath.read(mvc.perform(get("/accounts/{id}/pix-keys", account))
-                .andReturn().getResponse().getContentAsString(), "$[0].keyId");
-        mvc.perform(delete("/accounts/{id}/pix-keys/{keyId}", account, keyId)).andExpect(status().isNoContent());
+        String keyId =
+                JsonPath.read(
+                        mvc.perform(get("/accounts/{id}/pix-keys", account))
+                                .andReturn()
+                                .getResponse()
+                                .getContentAsString(),
+                        "$[0].keyId");
+        mvc.perform(delete("/accounts/{id}/pix-keys/{keyId}", account, keyId))
+                .andExpect(status().isNoContent());
     }
 
     private String lookupKeyId(UUID payer, String key) throws Exception {
@@ -473,25 +576,39 @@ class PixApiTest {
         if (type != null) {
             request.param("type", type.name());
         }
-        return JsonPath.read(mvc.perform(request).andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString(), "$.keyId");
+        return JsonPath.read(
+                mvc.perform(request)
+                        .andExpect(status().isOk())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "$.keyId");
     }
 
     // Follow the app's flow: look up the recipient and send Pix with the returned keyId.
-    private ResultActions pix(UUID payer, String key, PixKeyType type, int cents, String description) throws Exception {
+    private ResultActions pix(
+            UUID payer, String key, PixKeyType type, int cents, String description)
+            throws Exception {
         return pixWithKeyId(payer, key, type, lookupKeyId(payer, key, type), cents, description);
     }
 
-    private ResultActions pixWithKeyId(UUID payer, String key, String keyId, int cents) throws Exception {
+    private ResultActions pixWithKeyId(UUID payer, String key, String keyId, int cents)
+            throws Exception {
         return pixWithKeyId(payer, key, null, keyId, cents, null);
     }
 
-    private ResultActions pixWithKeyId(UUID payer, String key, PixKeyType type, String keyId, int cents,
-                                       String description) throws Exception {
-        String json = "{\"key\": \"" + key + "\", \"amountCents\": " + cents
-                + (type == null ? "" : ", \"keyType\": \"" + type + "\"")
-                + (keyId == null ? "" : ", \"keyId\": \"" + keyId + "\"")
-                + (description == null ? "" : ", \"description\": \"" + description + "\"") + "}";
+    private ResultActions pixWithKeyId(
+            UUID payer, String key, PixKeyType type, String keyId, int cents, String description)
+            throws Exception {
+        String json =
+                "{\"key\": \""
+                        + key
+                        + "\", \"amountCents\": "
+                        + cents
+                        + (type == null ? "" : ", \"keyType\": \"" + type + "\"")
+                        + (keyId == null ? "" : ", \"keyId\": \"" + keyId + "\"")
+                        + (description == null ? "" : ", \"description\": \"" + description + "\"")
+                        + "}";
         return postJson("/accounts/" + payer + "/pix/transfers", json);
     }
 
@@ -500,8 +617,12 @@ class PixApiTest {
     }
 
     private String holderName(UUID id) throws Exception {
-        return JsonPath.read(mvc.perform(get("/accounts/{id}/statement", id))
-                .andReturn().getResponse().getContentAsString(), "$.holderName");
+        return JsonPath.read(
+                mvc.perform(get("/accounts/{id}/statement", id))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(),
+                "$.holderName");
     }
 
     private UUID createAccount() throws Exception {
@@ -510,7 +631,8 @@ class PixApiTest {
 
     private UUID createAccountWith(int cents) throws Exception {
         UUID id = createAccount();
-        postJson("/accounts/" + id + "/deposits", "{\"amountCents\": " + cents + "}").andExpect(status().isOk());
+        postJson("/accounts/" + id + "/deposits", "{\"amountCents\": " + cents + "}")
+                .andExpect(status().isOk());
         return id;
     }
 
@@ -527,7 +649,11 @@ class PixApiTest {
 
     private static String freshCpf() {
         while (true) {
-            String base = String.format("%09d", java.util.concurrent.ThreadLocalRandom.current().nextInt(1_000_000_000));
+            String base =
+                    String.format(
+                            "%09d",
+                            java.util.concurrent.ThreadLocalRandom.current()
+                                    .nextInt(1_000_000_000));
             String cpf = withCheckDigits(base);
             if (PixKeys.detect(cpf).equals(java.util.List.of(PixKeyType.CPF))) {
                 return cpf;
@@ -537,7 +663,12 @@ class PixApiTest {
 
     private static String freshPhone() {
         while (true) {
-            String phone = "119" + String.format("%08d", java.util.concurrent.ThreadLocalRandom.current().nextInt(100_000_000));
+            String phone =
+                    "119"
+                            + String.format(
+                                    "%08d",
+                                    java.util.concurrent.ThreadLocalRandom.current()
+                                            .nextInt(100_000_000));
             if (PixKeys.detect(phone).equals(java.util.List.of(PixKeyType.PHONE))) {
                 return phone;
             }
@@ -546,7 +677,12 @@ class PixApiTest {
 
     private static String freshAmbiguous() {
         while (true) {
-            String base = "119" + String.format("%06d", java.util.concurrent.ThreadLocalRandom.current().nextInt(1_000_000));
+            String base =
+                    "119"
+                            + String.format(
+                                    "%06d",
+                                    java.util.concurrent.ThreadLocalRandom.current()
+                                            .nextInt(1_000_000));
             String digits = withCheckDigits(base);
             if (PixKeys.detect(digits).size() == 2) {
                 return digits;
@@ -569,6 +705,12 @@ class PixApiTest {
     }
 
     private static String formatCpf(String cpf) {
-        return cpf.substring(0, 3) + "." + cpf.substring(3, 6) + "." + cpf.substring(6, 9) + "-" + cpf.substring(9);
+        return cpf.substring(0, 3)
+                + "."
+                + cpf.substring(3, 6)
+                + "."
+                + cpf.substring(6, 9)
+                + "-"
+                + cpf.substring(9);
     }
 }

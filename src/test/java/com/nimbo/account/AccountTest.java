@@ -4,12 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
 
+import com.nimbo.account.OperationRejectedException.Reason;
+import com.nimbo.pix.PixKeyType;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-
-import com.nimbo.account.OperationRejectedException.Reason;
-import com.nimbo.pix.PixKeyType;
 
 class AccountTest {
 
@@ -64,9 +64,12 @@ class AccountTest {
         Account account = new Account(1_000);
         Account other = new Account(0);
 
-        assertThatThrownBy(() -> account.deposit(amount)).isInstanceOf(InvalidAmountException.class);
-        assertThatThrownBy(() -> account.withdraw(amount)).isInstanceOf(InvalidAmountException.class);
-        assertThatThrownBy(() -> account.transferTo(other, amount)).isInstanceOf(InvalidAmountException.class);
+        assertThatThrownBy(() -> account.deposit(amount))
+                .isInstanceOf(InvalidAmountException.class);
+        assertThatThrownBy(() -> account.withdraw(amount))
+                .isInstanceOf(InvalidAmountException.class);
+        assertThatThrownBy(() -> account.transferTo(other, amount))
+                .isInstanceOf(InvalidAmountException.class);
 
         assertThat(account.getBalanceCents()).isEqualTo(1_000);
         assertThat(other.getBalanceCents()).isZero();
@@ -118,14 +121,18 @@ class AccountTest {
                 .extracting(e -> ((OperationRejectedException) e).getReason())
                 .isEqualTo(Reason.INSUFFICIENT_FUNDS);
 
-        assertThat(alice.statement()).satisfies(statement -> {
-            assertThat(statement.balanceCents()).isEqualTo(1_000);
-            assertThat(statement.transactions()).isEmpty();
-        });
-        assertThat(bob.statement()).satisfies(statement -> {
-            assertThat(statement.balanceCents()).isZero();
-            assertThat(statement.transactions()).isEmpty();
-        });
+        assertThat(alice.statement())
+                .satisfies(
+                        statement -> {
+                            assertThat(statement.balanceCents()).isEqualTo(1_000);
+                            assertThat(statement.transactions()).isEmpty();
+                        });
+        assertThat(bob.statement())
+                .satisfies(
+                        statement -> {
+                            assertThat(statement.balanceCents()).isZero();
+                            assertThat(statement.transactions()).isEmpty();
+                        });
     }
 
     @Test
@@ -161,7 +168,8 @@ class AccountTest {
     @Test
     void transferRejectsNullDestination() {
         Account alice = new Account(1_000);
-        assertThatThrownBy(() -> alice.transferTo(null, 100)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> alice.transferTo(null, 100))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThat(alice.getBalanceCents()).isEqualTo(1_000);
     }
 
@@ -183,7 +191,8 @@ class AccountTest {
 
         assertThat(statement.balanceCents()).isEqualTo(550);
         assertThat(statement.transactions())
-                .extracting(Transaction::type, Transaction::amountCents, Transaction::balanceAfterCents)
+                .extracting(
+                        Transaction::type, Transaction::amountCents, Transaction::balanceAfterCents)
                 .containsExactly(
                         tuple(TransactionType.DEPOSIT, 1_000, 1_000),
                         tuple(TransactionType.WITHDRAWAL, 300, 700),
@@ -199,8 +208,11 @@ class AccountTest {
         Account alice = new Account(5_000, "Lia Cirro");
         Account bob = new Account(0, "Tomás Cúmulo");
 
-        Transaction debit = alice.transferTo(bob, 1_200,
-                new TransferNote(PixKeyType.EMAIL, "tomas@nimbo.test", "Almoço de sexta"));
+        Transaction debit =
+                alice.transferTo(
+                        bob,
+                        1_200,
+                        new TransferNote(PixKeyType.EMAIL, "tomas@nimbo.test", "Almoço de sexta"));
 
         assertThat(debit.counterpartyName()).isEqualTo("Tomás Cúmulo");
         assertThat(debit.pixKeyType()).isEqualTo(PixKeyType.EMAIL);

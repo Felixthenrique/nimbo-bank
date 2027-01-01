@@ -1,15 +1,15 @@
 package com.nimbo.security;
 
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
 import java.time.Duration;
 import java.util.Set;
-
-import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * Movement confirmation configuration with the {@code nimbo.security} prefix.
  *
- * <p>Defaults are intended for the local demonstration. Tests reduce only PBKDF2 iterations to keep hash
- * derivation fast; algorithms and rules are unchanged.
+ * <p>Defaults are intended for the local demonstration. Tests reduce only PBKDF2 iterations to keep
+ * hash derivation fast; algorithms and rules are unchanged.
  */
 @ConfigurationProperties(prefix = "nimbo.security")
 public record SecurityProperties(
@@ -31,20 +31,24 @@ public record SecurityProperties(
         challengeTtl = challengeTtl == null ? Duration.ofMinutes(2) : challengeTtl;
         webauthn = webauthn == null ? new WebAuthn(null, null, null, null) : webauthn;
         if (pinIterations < 1_000 || maxFailedAttempts < 1) {
-            throw new IllegalArgumentException("nimbo.security: pin-iterations >= 1000 and max-failed-attempts >= 1.");
+            throw new IllegalArgumentException(
+                    "nimbo.security: pin-iterations >= 1000 and max-failed-attempts >= 1.");
         }
     }
 
     /**
-     * WebAuthn relying party settings. Yubico's library compares the RP ID and origins exactly: no wildcards,
-     * alternate ports, or subdomains.
+     * WebAuthn relying party settings. Yubico's library compares the RP ID and origins exactly: no
+     * wildcards, alternate ports, or subdomains.
      */
     public record WebAuthn(Boolean enabled, String rpId, String rpName, Set<String> origins) {
         public WebAuthn {
             enabled = enabled == null || enabled;
             rpId = rpId == null || rpId.isBlank() ? "localhost" : rpId.strip();
             rpName = rpName == null || rpName.isBlank() ? "Nimbo (simulador)" : rpName.strip();
-            origins = origins == null || origins.isEmpty() ? Set.of("http://localhost:5173") : Set.copyOf(origins);
+            origins =
+                    origins == null || origins.isEmpty()
+                            ? Set.of("http://localhost:5173")
+                            : Set.copyOf(origins);
         }
     }
 }

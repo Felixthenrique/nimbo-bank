@@ -1,8 +1,5 @@
 package com.nimbo.security;
 
-import java.time.Instant;
-import java.util.UUID;
-
 import com.nimbo.security.PinHasher.PinHash;
 
 import jakarta.persistence.Column;
@@ -10,9 +7,13 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import java.time.Instant;
+import java.util.UUID;
+
 /**
- * Maps a {@code pin_credentials} row: PBKDF2 salt, iteration count, hash, failed-attempt counter, and lock
- * expiry. Persisting these fields prevents a server restart from allowing a new PIN or clearing a lockout.
+ * Maps a {@code pin_credentials} row: PBKDF2 salt, iteration count, hash, failed-attempt counter,
+ * and lock expiry. Persisting these fields prevents a server restart from allowing a new PIN or
+ * clearing a lockout.
  */
 @Entity
 @Table(name = "pin_credentials")
@@ -70,7 +71,12 @@ class PinCredential {
     @Override
     public String toString() {
         // Neither the salt nor hash appears in logs.
-        return "PinCredential[accountId=" + accountId + ", failedAttempts=" + failedAttempts
-                + ", lockedUntil=" + lockedUntil + "]";
+        return "PinCredential[accountId="
+                + accountId
+                + ", failedAttempts="
+                + failedAttempts
+                + ", lockedUntil="
+                + lockedUntil
+                + "]";
     }
 }

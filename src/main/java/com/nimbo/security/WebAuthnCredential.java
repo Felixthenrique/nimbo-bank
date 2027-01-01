@@ -1,16 +1,16 @@
 package com.nimbo.security;
 
-import java.time.Instant;
-import java.util.UUID;
-
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import java.time.Instant;
+import java.util.UUID;
+
 /**
- * Registered device: base64url credential ID, COSE public key, and latest accepted signature counter. The
- * public key is not secret; the private key never leaves the device.
+ * Registered device: base64url credential ID, COSE public key, and latest accepted signature
+ * counter. The public key is not secret; the private key never leaves the device.
  */
 @Entity
 @Table(name = "webauthn_credentials")

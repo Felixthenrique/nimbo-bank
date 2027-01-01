@@ -4,15 +4,19 @@ import org.springframework.security.authentication.AuthenticationCredentialsNotF
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
-/** Authenticated user of the current request. Without a valid sign-in, the JSON authentication entry point returns 401. */
+/**
+ * Authenticated user of the current request. Without a valid sign-in, the JSON authentication entry
+ * point returns 401.
+ */
 public final class CurrentUser {
 
-    private CurrentUser() {
-    }
+    private CurrentUser() {}
 
     public static NimboUser require() {
-        Authentication authentication = SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
-        if (authentication != null && authentication.isAuthenticated()
+        Authentication authentication =
+                SecurityContextHolder.getContextHolderStrategy().getContext().getAuthentication();
+        if (authentication != null
+                && authentication.isAuthenticated()
                 && authentication.getPrincipal() instanceof NimboUser user) {
             return user;
         }

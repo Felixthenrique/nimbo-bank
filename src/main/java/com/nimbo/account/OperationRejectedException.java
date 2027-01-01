@@ -1,8 +1,8 @@
 package com.nimbo.account;
 
 /**
- * Operation rejected by a business rule (HTTP 422). The error code lets the frontend distinguish the reason
- * without relying on message text.
+ * Operation rejected by a business rule (HTTP 422). The error code lets the frontend distinguish
+ * the reason without relying on message text.
  */
 public class OperationRejectedException extends RuntimeException {
 

@@ -1,5 +1,5 @@
-import { formatAmount, formatBRL } from '../money';
-import { MoneyInput } from './MoneyInput';
+import { formatAmount, formatBRL } from "../money";
+import { MoneyInput } from "./MoneyInput";
 
 const QUICK_AMOUNTS = [2000, 5000, 10000];
 
@@ -19,7 +19,9 @@ export function AmountField({
     <>
       <label className="field">
         <span className="field__label">Valor</span>
-        <span className={`money-input ${error ? 'is-invalid' : ''} ${locked ? 'is-locked' : ''}`}>
+        <span
+          className={`money-input ${error ? "is-invalid" : ""} ${locked ? "is-locked" : ""}`}
+        >
           <span className="money-input__prefix">R$</span>
           <MoneyInput
             value={value}
@@ -46,7 +48,12 @@ export function AmountField({
       {!locked && (
         <div className="quick">
           {QUICK_AMOUNTS.map((v) => (
-            <button key={v} type="button" className="chip chip--light" onClick={() => onChange(formatAmount(v))}>
+            <button
+              key={v}
+              type="button"
+              className="chip chip--light"
+              onClick={() => onChange(formatAmount(v))}
+            >
               {formatBRL(v)}
             </button>
           ))}

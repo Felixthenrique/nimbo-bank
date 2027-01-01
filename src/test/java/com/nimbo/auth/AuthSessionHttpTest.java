@@ -2,29 +2,29 @@ package com.nimbo.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.net.HttpCookie;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.util.UUID;
+import com.nimbo.LiveApi;
+import com.nimbo.LiveApi.Session;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
-import com.nimbo.LiveApi;
-import com.nimbo.LiveApi.Session;
+import java.net.HttpCookie;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.UUID;
 
 /**
- * Real Tomcat session exercised over HTTP like a browser: cookie attributes, session ID rotation at login,
- * server-side invalidation on logout, and inactivity expiry (two seconds only in this test).
+ * Real Tomcat session exercised over HTTP like a browser: cookie attributes, session ID rotation at
+ * login, server-side invalidation on logout, and inactivity expiry (two seconds only in this test).
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "nimbo.auth.session-timeout=2s")
 class AuthSessionHttpTest {
 
-    @LocalServerPort
-    int port;
+    @LocalServerPort int port;
 
     LiveApi api;
 
@@ -35,14 +35,21 @@ class AuthSessionHttpTest {
 
     @Test
     void sessionCookieIsHttpOnlySameSiteStrictAndNeverInTheUrl() {
-        HttpResponse<String> csrf = api.send(HttpRequest.newBuilder(api.uri("/auth/csrf")).GET(), null);
-        String cookie = csrf.headers().allValues("set-cookie").stream()
-                .filter(value -> value.startsWith(LiveApi.COOKIE + "=")).findFirst().orElseThrow();
+        HttpResponse<String> csrf =
+                api.send(HttpRequest.newBuilder(api.uri("/auth/csrf")).GET(), null);
+        String cookie =
+                csrf.headers().allValues("set-cookie").stream()
+                        .filter(value -> value.startsWith(LiveApi.COOKIE + "="))
+                        .findFirst()
+                        .orElseThrow();
         assertThat(cookie).contains("HttpOnly").contains("SameSite=Strict").contains("Path=/");
-        // Simulator default on http://localhost: no Secure flag, since browsers would reject the cookie over HTTP.
+        // Simulator default on http://localhost: no Secure flag, since browsers would reject the
+        // cookie over HTTP.
         // NIMBO_COOKIE_SECURE=true causes the attribute to be sent.
         assertThat(cookie).doesNotContainIgnoringCase("Secure");
-        assertThat(csrf.body()).doesNotContainIgnoringCase("jsessionid").doesNotContain(LiveApi.sessionCookie(csrf).get());
+        assertThat(csrf.body())
+                .doesNotContainIgnoringCase("jsessionid")
+                .doesNotContain(LiveApi.sessionCookie(csrf).get());
         assertThat(csrf.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
     }
 
@@ -52,8 +59,16 @@ class AuthSessionHttpTest {
         UUID accountId = api.register(email, TestUsers.PASSWORD).accountId();
         Session anonymous = api.anonymous();
 
-        HttpResponse<String> login = api.send(api.jsonPost("/auth/login", "{\"email\": \"" + email
-                + "\", \"password\": \"" + TestUsers.PASSWORD + "\"}"), anonymous);
+        HttpResponse<String> login =
+                api.send(
+                        api.jsonPost(
+                                "/auth/login",
+                                "{\"email\": \""
+                                        + email
+                                        + "\", \"password\": \""
+                                        + TestUsers.PASSWORD
+                                        + "\"}"),
+                        anonymous);
         assertThat(login.statusCode()).isEqualTo(200);
         String newId = LiveApi.sessionCookie(login).orElseThrow();
         assertThat(newId).isNotEqualTo(anonymous.cookie());
@@ -69,9 +84,18 @@ class AuthSessionHttpTest {
         String email = TestUsers.freshEmail("registration-fixation");
         Session anonymous = api.anonymous();
         String password = TestUsers.PASSWORD;
-        HttpResponse<String> registration = api.send(api.jsonPost("/auth/register",
-                "{\"email\":\"" + email + "\",\"holderName\":\"Lia Cirro\",\"password\":\"" + password
-                        + "\",\"passwordConfirmation\":\"" + password + "\"}"), anonymous);
+        HttpResponse<String> registration =
+                api.send(
+                        api.jsonPost(
+                                "/auth/register",
+                                "{\"email\":\""
+                                        + email
+                                        + "\",\"holderName\":\"Lia Cirro\",\"password\":\""
+                                        + password
+                                        + "\",\"passwordConfirmation\":\""
+                                        + password
+                                        + "\"}"),
+                        anonymous);
         assertThat(registration.statusCode()).isEqualTo(201);
         String newId = LiveApi.sessionCookie(registration).orElseThrow();
         assertThat(newId).isNotEqualTo(anonymous.cookie());
@@ -85,13 +109,20 @@ class AuthSessionHttpTest {
         HttpResponse<String> logout = api.send(api.jsonPost("/auth/logout", ""), session);
         assertThat(logout.statusCode()).isEqualTo(204);
         assertThat(logout.headers().allValues("set-cookie"))
-                .anyMatch(value -> value.startsWith(LiveApi.COOKIE + "=;") && HttpCookie.parse(value).stream().anyMatch(HttpCookie::hasExpired));
+                .anyMatch(
+                        value ->
+                                value.startsWith(LiveApi.COOKIE + "=;")
+                                        && HttpCookie.parse(value).stream()
+                                                .anyMatch(HttpCookie::hasExpired));
 
         // A saved old cookie cannot regain access.
         assertThat(me(session.cookie()).statusCode()).isEqualTo(401);
-        HttpResponse<String> statement = get("/accounts/" + session.accountId() + "/statement", session.cookie());
+        HttpResponse<String> statement =
+                get("/accounts/" + session.accountId() + "/statement", session.cookie());
         assertThat(statement.statusCode()).isEqualTo(401);
-        assertThat(statement.body()).contains("AUTHENTICATION_REQUIRED").doesNotContain("transactions");
+        assertThat(statement.body())
+                .contains("AUTHENTICATION_REQUIRED")
+                .doesNotContain("transactions");
     }
 
     @Test
@@ -115,6 +146,8 @@ class AuthSessionHttpTest {
     }
 
     private HttpResponse<String> get(String path, String cookie) {
-        return api.send(HttpRequest.newBuilder(api.uri(path)).GET(), new Session(null, null, cookie, null, null));
+        return api.send(
+                HttpRequest.newBuilder(api.uri(path)).GET(),
+                new Session(null, null, cookie, null, null));
     }
 }

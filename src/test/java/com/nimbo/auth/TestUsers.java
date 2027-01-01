@@ -1,15 +1,12 @@
 package com.nimbo.auth;
 
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbo.account.FictitiousNames;
 
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -19,18 +16,22 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.nimbo.account.FictitiousNames;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Test users created through the real API: {@code GET /auth/csrf}, {@code POST /auth/register} with the real
- * CSRF header, then {@code GET /auth/csrf} again because the token rotates on login. Nothing bypasses security:
- * every request carries an actual owner's session and token.
+ * Test users created through the real API: {@code GET /auth/csrf}, {@code POST /auth/register} with
+ * the real CSRF header, then {@code GET /auth/csrf} again because the token rotates on login.
+ * Nothing bypasses security: every request carries an actual owner's session and token.
  *
- * <p>{@link #routedMvc} supports older tests written before login was added. Each request uses the session
- * owning the path account ({@code /accounts/{id}/...}) or the source of {@code POST /transfers}. A fabricated
- * ID with no known owner is requested using a third party's session and receives 403.
+ * <p>{@link #routedMvc} supports older tests written before login was added. Each request uses the
+ * session owning the path account ({@code /accounts/{id}/...}) or the source of {@code POST
+ * /transfers}. A fabricated ID with no known owner is requested using a third party's session and
+ * receives 403.
  */
 public final class TestUsers {
 
@@ -41,20 +42,27 @@ public final class TestUsers {
     private static final Map<UUID, Owner> OWNERS = new ConcurrentHashMap<>();
     private static final Pattern ACCOUNT_PATH = Pattern.compile("^/accounts/([^/]+)");
 
-    private TestUsers() {
-    }
+    private TestUsers() {}
 
     /** Authenticated account owner's session and its current CSRF token. */
-    public record Owner(UUID accountId, String email, String holderName, MockHttpSession session, String csrfHeader,
-                        String csrfToken) {
+    public record Owner(
+            UUID accountId,
+            String email,
+            String holderName,
+            MockHttpSession session,
+            String csrfHeader,
+            String csrfToken) {
         /** Send the request as this user with a session cookie and CSRF token. */
         public RequestPostProcessor auth() {
             return request -> {
                 request.setSession(session);
                 request.addHeader(csrfHeader, csrfToken);
                 String path = request.getRequestURI();
-                if ("POST".equals(request.getMethod()) && (path.equals("/transfers")
-                        || path.endsWith("/deposits") || path.endsWith("/withdrawals") || path.endsWith("/pix/transfers"))
+                if ("POST".equals(request.getMethod())
+                        && (path.equals("/transfers")
+                                || path.endsWith("/deposits")
+                                || path.endsWith("/withdrawals")
+                                || path.endsWith("/pix/transfers"))
                         && request.getHeader("Idempotency-Key") == null) {
                     request.addHeader("Idempotency-Key", UUID.randomUUID().toString());
                 }
@@ -74,37 +82,68 @@ public final class TestUsers {
     public static Owner register(MockMvc mvc, String email, String holderName) throws Exception {
         MockHttpSession session = new MockHttpSession();
         Csrf csrf = csrf(mvc, session);
-        String body = JSON.createObjectNode().put("email", email).put("holderName", holderName)
-                .put("password", PASSWORD).put("passwordConfirmation", PASSWORD).toString();
-        MockHttpServletResponse response = mvc.perform(post("/auth/register").session(session)
-                .header(csrf.header, csrf.token).contentType(MediaType.APPLICATION_JSON).content(body))
-                .andReturn().getResponse();
+        String body =
+                JSON.createObjectNode()
+                        .put("email", email)
+                        .put("holderName", holderName)
+                        .put("password", PASSWORD)
+                        .put("passwordConfirmation", PASSWORD)
+                        .toString();
+        MockHttpServletResponse response =
+                mvc.perform(
+                                post("/auth/register")
+                                        .session(session)
+                                        .header(csrf.header, csrf.token)
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(body))
+                        .andReturn()
+                        .getResponse();
         if (response.getStatus() != 201) {
-            throw new IllegalStateException("Registration failed: " + response.getStatus() + " "
-                    + response.getContentAsString());
+            throw new IllegalStateException(
+                    "Registration failed: "
+                            + response.getStatus()
+                            + " "
+                            + response.getContentAsString());
         }
         JsonNode me = JSON.readTree(response.getContentAsString());
         return remember(mvc, session, me);
     }
 
-    /** Signs in with email and password and returns the new session (the session ID rotates on login). */
+    /**
+     * Signs in with email and password and returns the new session (the session ID rotates on
+     * login).
+     */
     public static Owner login(MockMvc mvc, String email, String password) throws Exception {
         MockHttpSession session = new MockHttpSession();
         Csrf csrf = csrf(mvc, session);
-        String body = JSON.createObjectNode().put("email", email).put("password", password).toString();
-        MockHttpServletResponse response = mvc.perform(post("/auth/login").session(session)
-                .header(csrf.header, csrf.token).contentType(MediaType.APPLICATION_JSON).content(body))
-                .andReturn().getResponse();
+        String body =
+                JSON.createObjectNode().put("email", email).put("password", password).toString();
+        MockHttpServletResponse response =
+                mvc.perform(
+                                post("/auth/login")
+                                        .session(session)
+                                        .header(csrf.header, csrf.token)
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(body))
+                        .andReturn()
+                        .getResponse();
         if (response.getStatus() != 200) {
             throw new IllegalStateException("Login failed: " + response.getStatus());
         }
         return remember(mvc, session, JSON.readTree(response.getContentAsString()));
     }
 
-    private static Owner remember(MockMvc mvc, MockHttpSession session, JsonNode me) throws Exception {
+    private static Owner remember(MockMvc mvc, MockHttpSession session, JsonNode me)
+            throws Exception {
         Csrf fresh = csrf(mvc, session);
-        Owner owner = new Owner(UUID.fromString(me.get("accountId").asText()), me.get("email").asText(),
-                me.get("holderName").asText(), session, fresh.header, fresh.token);
+        Owner owner =
+                new Owner(
+                        UUID.fromString(me.get("accountId").asText()),
+                        me.get("email").asText(),
+                        me.get("holderName").asText(),
+                        session,
+                        fresh.header,
+                        fresh.token);
         OWNERS.put(owner.accountId(), owner);
         return owner;
     }
@@ -117,23 +156,29 @@ public final class TestUsers {
         return owner;
     }
 
-    public record Csrf(String header, String token) {
-    }
+    public record Csrf(String header, String token) {}
 
     public static Csrf csrf(MockMvc mvc, MockHttpSession session) throws Exception {
-        JsonNode body = JSON.readTree(mvc.perform(get("/auth/csrf").session(session)).andReturn().getResponse()
-                .getContentAsString());
+        JsonNode body =
+                JSON.readTree(
+                        mvc.perform(get("/auth/csrf").session(session))
+                                .andReturn()
+                                .getResponse()
+                                .getContentAsString());
         return new Csrf(body.get("headerName").asText(), body.get("token").asText());
     }
 
     /**
-     * MockMvc using real Spring Security. Requests without an explicit session use the owner of the involved
-     * account (see class documentation).
+     * MockMvc using real Spring Security. Requests without an explicit session use the owner of the
+     * involved account (see class documentation).
      */
     public static MockMvc routedMvc(WebApplicationContext context) throws Exception {
         AtomicReference<Owner> bystander = new AtomicReference<>();
-        MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
-                .defaultRequest(get("/").with(asOwner(bystander))).build();
+        MockMvc mvc =
+                MockMvcBuilders.webAppContextSetup(context)
+                        .apply(springSecurity())
+                        .defaultRequest(get("/").with(asOwner(bystander)))
+                        .build();
         bystander.set(register(mvc, freshEmail("terceiro"), "Terceira Pessoa"));
         return mvc;
     }
@@ -143,7 +188,11 @@ public final class TestUsers {
             if (request.getRequestURI().startsWith("/auth/") || request.getSession(false) != null) {
                 return request;
             }
-            UUID acting = actingAccount(request.getRequestURI(), request.getMethod(), request.getContentAsByteArray());
+            UUID acting =
+                    actingAccount(
+                            request.getRequestURI(),
+                            request.getMethod(),
+                            request.getContentAsByteArray());
             Owner owner = acting == null ? null : OWNERS.get(acting);
             Owner chosen = owner != null ? owner : bystander.get();
             return chosen == null ? request : chosen.auth().postProcessRequest(request);

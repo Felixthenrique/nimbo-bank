@@ -1,22 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { decodeQrFrom } from './qrImage';
+import { useCallback, useEffect, useRef, useState } from "react";
+import { decodeQrFrom } from "./qrImage";
 
-export type CameraState = 'idle' | 'starting' | 'live' | 'error';
+export type CameraState = "idle" | "starting" | "live" | "error";
 
 const SCAN_INTERVAL_MS = 200;
 
 function cameraMessage(error: unknown): string {
-  const name = error instanceof DOMException || error instanceof Error ? error.name : '';
-  if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return 'Permissão da câmera recusada. Libere o acesso nas configurações do navegador ou carregue uma imagem do QR Code.';
+  const name =
+    error instanceof DOMException || error instanceof Error ? error.name : "";
+  if (name === "NotAllowedError" || name === "SecurityError") {
+    return "Permissão da câmera recusada. Libere o acesso nas configurações do navegador ou carregue uma imagem do QR Code.";
   }
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-    return 'Nenhuma câmera encontrada. Carregue uma imagem do QR Code.';
+  if (name === "NotFoundError" || name === "OverconstrainedError") {
+    return "Nenhuma câmera encontrada. Carregue uma imagem do QR Code.";
   }
-  if (name === 'NotReadableError') {
-    return 'A câmera está em uso por outro aplicativo. Feche-o ou carregue uma imagem do QR Code.';
+  if (name === "NotReadableError") {
+    return "A câmera está em uso por outro aplicativo. Feche-o ou carregue uma imagem do QR Code.";
   }
-  return 'Não foi possível ligar a câmera. Carregue uma imagem do QR Code.';
+  return "Não foi possível ligar a câmera. Carregue uma imagem do QR Code.";
 }
 
 /**
@@ -31,7 +32,7 @@ export function useQrCamera(onText: (text: string) => void) {
   const session = useRef(0);
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
-  const [state, setState] = useState<CameraState>('idle');
+  const [state, setState] = useState<CameraState>("idle");
   const [error, setError] = useState<string | null>(null);
 
   const release = useCallback(() => {
@@ -44,7 +45,7 @@ export function useQrCamera(onText: (text: string) => void) {
 
   const stop = useCallback(() => {
     release();
-    setState('idle');
+    setState("idle");
   }, [release]);
 
   const start = useCallback(async () => {
@@ -52,18 +53,23 @@ export function useQrCamera(onText: (text: string) => void) {
     const id = session.current;
     setError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError('Câmera indisponível neste navegador ou fora de uma conexão segura. Carregue uma imagem do QR Code.');
-      setState('error');
+      setError(
+        "Câmera indisponível neste navegador ou fora de uma conexão segura. Carregue uma imagem do QR Code.",
+      );
+      setState("error");
       return;
     }
-    setState('starting');
+    setState("starting");
     let media: MediaStream;
     try {
-      media = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      media = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
     } catch (e) {
       if (id === session.current) {
         setError(cameraMessage(e));
-        setState('error');
+        setState("error");
       }
       return;
     }
@@ -77,13 +83,18 @@ export function useQrCamera(onText: (text: string) => void) {
     video.srcObject = media;
     await video.play().catch(() => undefined);
     if (id !== session.current) return;
-    setState('live');
+    setState("live");
 
-    const canvas = document.createElement('canvas');
+    const canvas = document.createElement("canvas");
     const scan = () => {
       if (id !== session.current) return;
       if (video.readyState >= 2) {
-        const text = decodeQrFrom(video, video.videoWidth, video.videoHeight, canvas);
+        const text = decodeQrFrom(
+          video,
+          video.videoWidth,
+          video.videoHeight,
+          canvas,
+        );
         if (text) {
           stop();
           onTextRef.current(text);
@@ -100,9 +111,9 @@ export function useQrCamera(onText: (text: string) => void) {
       // Também cancela um pedido de permissão em andamento.
       if (document.hidden && session.current > 0) stop();
     };
-    document.addEventListener('visibilitychange', onHidden);
+    document.addEventListener("visibilitychange", onHidden);
     return () => {
-      document.removeEventListener('visibilitychange', onHidden);
+      document.removeEventListener("visibilitychange", onHidden);
       release();
     };
   }, [release, stop]);
