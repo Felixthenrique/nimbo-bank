@@ -34,6 +34,7 @@ class StatementQuery {
                     when 'LOAN_DISBURSEMENT' then 'Empréstimo contratado'
                     when 'LOAN_REPAYMENT' then 'Parcela de empréstimo'
                     when 'CARD_PAYMENT' then 'Pagamento de fatura'
+                    when 'CARD_ANTICIPATION' then 'Antecipação de parcelas'
                     when 'RESERVE_SAVE' then 'Guardado no Nimbo Reserva'
                     when 'RESERVE_REDEEM' then 'Resgate do Nimbo Reserva' end,
                 counterparty_name, description, pix_key,

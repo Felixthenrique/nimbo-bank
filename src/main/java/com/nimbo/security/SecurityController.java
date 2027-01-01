@@ -146,7 +146,7 @@ public class SecurityController {
             case TRANSFER -> MovementIntent.transfer(accountId, operation.toAccountId(), operation.amountCents());
             case WITHDRAWAL -> MovementIntent.withdrawal(accountId, operation.amountCents());
             case RESERVE_SAVE, RESERVE_REDEEM -> MovementIntent.reserve(accountId, operation.type(), operation.amountCents());
-            case CARD_ISSUE, CARD_DETAILS, CARD_LOCK, CARD_UNLOCK, CARD_PURCHASE, CARD_PAYMENT, LOAN_CONTRACT, LOAN_REPAYMENT ->
+            case CARD_ISSUE, CARD_DETAILS, CARD_LOCK, CARD_UNLOCK, CARD_PURCHASE, CARD_PAYMENT, CARD_ANTICIPATION, LOAN_CONTRACT, LOAN_REPAYMENT ->
                     MovementIntent.credit(accountId, operation.type(), operation.amountCents(), operation.toAccountId(),
                             operation.description(), operation.installments());
         };

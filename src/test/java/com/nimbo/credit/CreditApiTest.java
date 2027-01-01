@@ -452,6 +452,73 @@ class CreditApiTest {
                 .isEqualTo("Café com uma amiga");
     }
 
+    @Test void anticipationSettlesFarthestUnpaidInstallmentsAndReleasesNominalLimit() throws Exception {
+        issue();
+        String buy=auth(payload("type","CARD_PURCHASE","amountCents",12000,"description","Loja","installments",4));
+        ok(base+"/card/purchases",payload("amountCents",12000,"merchant","Loja","installments",4),UUID.randomUUID().toString(),buy);
+        // An ordinary partial payment of a future invoice remains valid and reduces the line available to anticipate.
+        String ordinary=auth(payload("type","CARD_PAYMENT","amountCents",1000,"description","2027-04"));
+        ok(base+"/card/invoices/2027-04/payments",payload("amountCents",1000),UUID.randomUUID().toString(),ordinary);
+        assertThat(getJson(base+"/card/anticipation").path("availableInstallments").asInt()).isEqualTo(3);
+        JsonNode quote=ok(base+"/card/anticipation/quote",payload("installments",2),UUID.randomUUID().toString(),null);
+        assertThat(quote.path("lines").get(0).path("month").asText()).isEqualTo("2027-04");
+        assertThat(quote.path("lines").get(0).path("installmentNumber").asInt()).isEqualTo(4);
+        assertThat(quote.path("lines").get(1).path("month").asText()).isEqualTo("2027-03");
+        assertThat(quote.path("nominalCents").asInt()).isEqualTo(5000);
+        assertThat(quote.path("discountCents").asInt()).isEqualTo(120);
+        assertThat(quote.path("amountCents").asInt()).isEqualTo(4880);
+        String q=quote.path("quoteId").asText();
+        String body=payload("quoteId",q,"amountCents",4880);
+        String key=UUID.randomUUID().toString();
+        mvc.perform(request(base+"/card/anticipation/payments",body,key,null)).andExpect(status().isUnauthorized());
+        String wrong=auth(payload("type","CARD_ANTICIPATION","toAccountId",q,"amountCents",4881));
+        mvc.perform(request(base+"/card/anticipation/payments",body,key,wrong)).andExpect(status().isForbidden());
+        String token=auth(payload("type","CARD_ANTICIPATION","toAccountId",q,"amountCents",4880));
+        JsonNode payment=ok(base+"/card/anticipation/payments",body,key,token);
+        assertThat(payment.path("transaction").path("type").asText()).isEqualTo("CARD_ANTICIPATION");
+        assertThat(payment.path("transaction").path("amountCents").asInt()).isEqualTo(4880);
+        assertThat(ok(base+"/card/anticipation/payments",body,key,null)).isEqualTo(payment);
+        assertThat(getJson(base+"/card").path("availableLimitCents").asInt()).isEqualTo(14000);
+        assertThat(getJson(base+"/card").path("currentInvoiceCents").asInt()).isEqualTo(3000);
+        JsonNode invoices=getJson(base+"/card/invoices");
+        assertThat(invoices.get(3).path("status").asText()).isEqualTo("PAID");
+        assertThat(invoices.get(3).path("paidCents").asInt()).isEqualTo(3000);
+        assertThat(invoices.get(3).path("discountCents").asInt()).isEqualTo(60);
+        assertThat(invoices.get(3).path("purchases").get(0).path("anticipatedCents").asInt()).isEqualTo(2000);
+        assertThat(getJson(base+"/card/anticipation").path("availableInstallments").asInt()).isEqualTo(1);
+        assertThat(getJson("/accounts/"+owner.accountId()).asInt()).isEqualTo(294120);
+        assertThat(getJson(base).path("outstandingDebtCents").asInt()).isEqualTo(6000);
+        String duplicate=auth(payload("type","CARD_ANTICIPATION","toAccountId",q,"amountCents",4880));
+        mvc.perform(request(base+"/card/anticipation/payments",body,UUID.randomUUID().toString(),duplicate))
+                .andExpect(status().isConflict());
+        assertThat(getJson("/accounts/"+owner.accountId()).asInt()).isEqualTo(294120);
+        Owner other=TestUsers.register(mvc);
+        mvc.perform(get(base+"/card/anticipation").with(other.auth())).andExpect(status().isForbidden());
+        mvc.perform(post(base+"/card/anticipation/quote").with(other.auth())
+                .contentType(MediaType.APPLICATION_JSON).content(payload("installments",1))).andExpect(status().isForbidden());
+    }
+
+    @Test void anticipationRevalidatesQuoteAfterOrdinaryPaymentAndExpiry() throws Exception {
+        issue();
+        String buy=auth(payload("type","CARD_PURCHASE","amountCents",9000,"description","Loja","installments",3));
+        ok(base+"/card/purchases",payload("amountCents",9000,"merchant","Loja","installments",3),UUID.randomUUID().toString(),buy);
+        JsonNode q=ok(base+"/card/anticipation/quote",payload("installments",1),UUID.randomUUID().toString(),null);
+        String regular=auth(payload("type","CARD_PAYMENT","description","2027-03","amountCents",500));
+        ok(base+"/card/invoices/2027-03/payments",payload("amountCents",500),UUID.randomUUID().toString(),regular);
+        String id=q.path("quoteId").asText(); int cents=q.path("amountCents").asInt();
+        String stale=auth(payload("type","CARD_ANTICIPATION","toAccountId",id,"amountCents",cents));
+        mvc.perform(request(base+"/card/anticipation/payments",payload("quoteId",id,"amountCents",cents),UUID.randomUUID().toString(),stale)).andExpect(status().isConflict());
+        JsonNode fresh=ok(base+"/card/anticipation/quote",payload("installments",1),UUID.randomUUID().toString(),null);
+        assertThat(fresh.path("nominalCents").asInt()).isEqualTo(2500);
+        clock.advanceSeconds(601);
+        String freshId=fresh.path("quoteId").asText(); int freshAmount=fresh.path("amountCents").asInt();
+        String expired=auth(payload("type","CARD_ANTICIPATION","toAccountId",freshId,"amountCents",freshAmount));
+        mvc.perform(request(base+"/card/anticipation/payments",payload("quoteId",freshId,"amountCents",freshAmount),UUID.randomUUID().toString(),expired))
+                .andExpect(status().isConflict());
+        assertThat(getJson("/accounts/"+owner.accountId()).asInt()).isEqualTo(299500);
+        assertThat(getJson(base+"/card").path("usedLimitCents").asInt()).isEqualTo(8500);
+    }
+
     void issue() throws Exception {
         String token=auth(payload("type","CARD_ISSUE"));
         ok(base+"/card","{}",UUID.randomUUID().toString(),token);

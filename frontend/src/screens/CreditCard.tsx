@@ -10,6 +10,7 @@ import { Logo, Mascot } from '../components/Cloud';
 import { Icon } from '../components/Icon';
 import { TopBar } from '../components/TopBar';
 import { Dropdown } from '../components/Dropdown';
+import { CardAnticipation } from '../components/CardAnticipation';
 import { CreditConfirmation, CreditLoadState, PendingCreditNotice, CreditSummary, creditDate, creditMonth, useCreditResource, type CreditAction } from '../components/CreditFlow';
 
 const statusLabel = { OPEN: 'Em aberto', CLOSED: 'Fechada', PAID: 'Paga', OVERDUE: 'Em atraso' } as const;
@@ -339,6 +340,8 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
             term={purchaseTerm} onTermChange={setPurchaseTerm} onAccept={submitPurchase} onDecline={() => { setPurchaseOpen(false); setCatalogItem(null); }}
             onRetry={() => void drawPurchase()} />}
         </section>
+        {invoices.some(invoice => invoice.dueDate > card.dueDate && invoice.remainingCents > 0) &&
+          <CardAnticipation accountId={accountId} onReview={start} onSettled={settled} disabled={loading} />}
         <section className="card stack">
           <h2>Minhas faturas</h2>
           {!invoices.length && <p className="muted">Nenhuma fatura registrada. Suas compras aparecerão aqui.</p>}
@@ -348,8 +351,8 @@ export function CreditCardScreen({ accountId, onBack, onSettled }: { accountId: 
               options={invoices.map(i => ({ value: i.month, label: creditMonth(i.month) }))} />
             <span className={'credit-invoice-status status-' + selected.status.toLowerCase()}>{statusLabel[selected.status]}</span>
             <strong className="credit-value">{money(selected.remainingCents)}</strong>
-            <dl className="details"><div><dt>Total</dt><dd>{money(selected.totalCents)}</dd></div><div><dt>Pago</dt><dd>{money(selected.paidCents)}</dd></div><div><dt>Vencimento</dt><dd>{creditDate(selected.dueDate)}</dd></div></dl>
-            <ul className="credit-purchases">{selected.purchases.map(p => <li key={p.purchaseId + ':' + p.installmentNumber}><span><strong>{p.itemName ?? p.merchant}</strong><small>{p.itemName ? p.merchant + ' · ' : ''}Parcela {p.installmentNumber}/{p.installments}</small></span><strong>{money(p.amountCents)}</strong></li>)}</ul>
+            <dl className="details"><div><dt>Total</dt><dd>{money(selected.totalCents)}</dd></div><div><dt>Pago</dt><dd>{money(selected.paidCents - (selected.discountCents ?? 0))}</dd></div>{!!selected.discountCents && <div><dt>Desconto na antecipação</dt><dd>{money(selected.discountCents)}</dd></div>}<div><dt>Vencimento</dt><dd>{creditDate(selected.dueDate)}</dd></div></dl>
+            <ul className="credit-purchases">{selected.purchases.map(p => <li key={p.purchaseId + ':' + p.installmentNumber}><span><strong>{p.itemName ?? p.merchant}</strong><small>{p.itemName ? p.merchant + ' · ' : ''}Parcela {p.installmentNumber}/{p.installments}</small>{!!p.anticipatedCents && <small>{p.anticipatedCents === p.amountCents ? 'Antecipada' : 'Antecipado: ' + money(p.anticipatedCents)}</small>}</span><strong>{money(p.amountCents)}</strong></li>)}</ul>
             {selected.remainingCents > 0 && <button className="btn btn--primary" disabled={loading} onClick={() => { hideDetails(); setPaymentOpen(true); setPurchaseOpen(false); setPaymentAmount(formatAmount(selected.remainingCents)); setFormError(''); }}>Pagar fatura</button>}
             {paymentOpen && selected.remainingCents > 0 && <form className="stack credit-form" onSubmit={e => submitPayment(e, selected)}>
               <h3>Quanto deseja pagar?</h3><label className="field"><span className="field__label">Valor do pagamento</span><input inputMode="decimal" value={paymentAmount} onChange={e => setPaymentAmount(e.target.value)} /></label>

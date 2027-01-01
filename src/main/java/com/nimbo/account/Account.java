@@ -136,7 +136,7 @@ class Account {
         requirePositive(cents);
         if (type == TransactionType.LOAN_DISBURSEMENT) {
             ensureCanCredit(cents);
-        } else if (type == TransactionType.LOAN_REPAYMENT || type == TransactionType.CARD_PAYMENT) {
+        } else if (type == TransactionType.LOAN_REPAYMENT || type == TransactionType.CARD_PAYMENT || type == TransactionType.CARD_ANTICIPATION) {
             ensureCanDebit(cents);
         } else {
             throw new IllegalArgumentException("Unsupported credit movement.");

@@ -28,7 +28,7 @@ public record MovementIntent(
     public enum Kind {
         PIX,
         TRANSFER,
-        WITHDRAWAL, CARD_ISSUE, CARD_DETAILS, CARD_LOCK, CARD_UNLOCK, CARD_PURCHASE, CARD_PAYMENT, LOAN_CONTRACT, LOAN_REPAYMENT, RESERVE_SAVE, RESERVE_REDEEM
+        WITHDRAWAL, CARD_ISSUE, CARD_DETAILS, CARD_LOCK, CARD_UNLOCK, CARD_PURCHASE, CARD_PAYMENT, CARD_ANTICIPATION, LOAN_CONTRACT, LOAN_REPAYMENT, RESERVE_SAVE, RESERVE_REDEEM
     }
 
     public static MovementIntent withdrawal(UUID source, Integer amountCents) {
@@ -85,7 +85,7 @@ public record MovementIntent(
                 }
                 target = null;
             }
-            case LOAN_CONTRACT -> {
+            case CARD_ANTICIPATION, LOAN_CONTRACT -> {
                 if (target == null) throw new AuthException(AuthException.Code.INVALID_OPERATION, "Quote ID is required.");
                 normalized = null;
             }
