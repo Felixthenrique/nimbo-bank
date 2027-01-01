@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="48" viewBox="0 0 240 48" role="img">
+  <title>Acessar Nimbo online</title>
+  <rect width="240" height="48" rx="12" fill="#26364A"/>
+  <path d="M26 32a7 7 0 1 1 0-14 10 10 0 0 1 19 0 7 7 0 0 1 0 14Z" fill="#DBE7EE" transform="translate(-3 -1)"/>
+  <text x="58" y="30" fill="#F9F9F6" font-family="Arial, sans-serif" font-weight="700" font-size="15">Acessar Nimbo</text>
+  <path d="M201 29l10-10m-9 0h9v9" fill="none" stroke="#B4DCEB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
