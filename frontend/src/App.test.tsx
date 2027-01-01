@@ -86,6 +86,16 @@ afterEach(() => {
 
 describe('navegação', () => {
   it('abre a sessão temporária e esconde a conta quando o prazo termina', async () => {
+    // Emulate a browser timer firing early once; expiry must re-arm itself.
+    const originalTimeout = window.setTimeout.bind(window);
+    let earlyTimer = false;
+    vi.spyOn(window, 'setTimeout').mockImplementation((handler, delay, ...args) => {
+      if (!earlyTimer && typeof delay === 'number' && delay > 100 && delay <= 500) {
+        earlyTimer = true;
+        return originalTimeout(handler, 1, ...args) as unknown as NodeJS.Timeout;
+      }
+      return originalTimeout(handler, delay, ...args) as unknown as NodeJS.Timeout;
+    });
     const previous = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url === '/api/auth/guest') {
@@ -99,6 +109,7 @@ describe('navegação', () => {
     expect(await screen.findByText(/Temporária · até/)).toBeTruthy();
     expect(await screen.findByText('Seu acesso temporário terminou. Experimente novamente ou crie uma conta de teste.', {}, { timeout: 2500 })).toBeTruthy();
     expect(screen.queryByText(/Temporária · até/)).toBeNull();
+    expect(earlyTimer).toBe(true);
   });
 
   it('explica o acesso temporário e encerra a demonstração pelo perfil', async () => {

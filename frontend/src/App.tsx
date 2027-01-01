@@ -113,15 +113,21 @@ export function App() {
     if (!session?.guestExpiresAt) return;
     const expires = Date.parse(session.guestExpiresAt);
     if (!Number.isFinite(expires)) return;
+    let timer: number | undefined;
     const expire = () => {
-      if (Date.now() < expires) return;
+      window.clearTimeout(timer);
+      const remaining = expires - Date.now();
+      if (remaining > 0) {
+        timer = window.setTimeout(expire, Math.max(1, remaining));
+        return;
+      }
       signedIn.current = false;
       forgetCsrf();
       setSession(null);
       setStack(['home']);
       setNotice(GUEST_EXPIRED_NOTICE);
     };
-    const timer = window.setTimeout(expire, Math.max(0, expires - Date.now()));
+    expire();
     document.addEventListener('visibilitychange', expire);
     return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', expire); };
   }, [session?.accountId, session?.guestExpiresAt]);

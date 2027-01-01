@@ -1,4 +1,5 @@
-import { formatAmount, formatBRL, parseBRL } from '../money';
+import { formatAmount, formatBRL } from '../money';
+import { MoneyInput } from './MoneyInput';
 
 const QUICK_AMOUNTS = [2000, 5000, 10000];
 
@@ -14,19 +15,16 @@ export function AmountField({
   error: string | null;
   locked?: boolean;
 }) {
-  const cents = parseBRL(value);
   return (
     <>
       <label className="field">
         <span className="field__label">Valor</span>
         <span className={`money-input ${error ? 'is-invalid' : ''} ${locked ? 'is-locked' : ''}`}>
           <span className="money-input__prefix">R$</span>
-          <input
+          <MoneyInput
             value={value}
-            onChange={(e) => onChange(e.target.value)}
-            onBlur={() => !locked && cents !== null && onChange(formatAmount(cents))}
+            onValueChange={onChange}
             readOnly={locked}
-            inputMode="decimal"
             placeholder="0,00"
             autoComplete="off"
             autoFocus={!locked}
