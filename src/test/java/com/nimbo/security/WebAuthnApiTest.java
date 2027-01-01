@@ -8,8 +8,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.time.Duration;
-import java.util.UUID;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.nimbo.auth.TestUsers;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,10 +26,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.web.context.WebApplicationContext;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.nimbo.auth.TestUsers;
+import java.time.Duration;
+import java.util.UUID;
 
 // End-to-end WebAuthn through the API with a software authenticator that creates actual signatures.
 // Verifies the server's Yubico checks: challenge, origin, RP ID, UV, signature, counter,
@@ -48,14 +48,12 @@ class WebAuthnApiTest {
         }
     }
 
-    @Autowired
-    WebApplicationContext context;
+    @Autowired WebApplicationContext context;
 
     // Each request uses the real logged-in owner of the path account (TestUsers.routedMvc).
     MockMvc mvc;
 
-    @Autowired
-    MutableClock clock;
+    @Autowired MutableClock clock;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -67,11 +65,15 @@ class WebAuthnApiTest {
     @Test
     void registrationNeedsAConfiguredAndCorrectPin() throws Exception {
         UUID id = createAccount();
-        postJson("/accounts/" + id + "/security/webauthn/registration-options", "{\"pin\": \"" + PIN + "\"}")
+        postJson(
+                        "/accounts/" + id + "/security/webauthn/registration-options",
+                        "{\"pin\": \"" + PIN + "\"}")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PIN_NOT_CONFIGURED"));
         createPin(id);
-        postJson("/accounts/" + id + "/security/webauthn/registration-options", "{\"pin\": \"975310\"}")
+        postJson(
+                        "/accounts/" + id + "/security/webauthn/registration-options",
+                        "{\"pin\": \"975310\"}")
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("PIN_INCORRECT"));
         postJson("/accounts/" + id + "/security/webauthn/registration-options", "{}")
@@ -86,8 +88,10 @@ class WebAuthnApiTest {
         JsonNode publicKey = options.get("publicKey");
         assertThat(options.get("requestId").asText()).hasSizeGreaterThan(20);
         assertThat(publicKey.at("/rp/id").asText()).isEqualTo("localhost");
-        assertThat(publicKey.at("/authenticatorSelection/userVerification").asText()).isEqualTo("required");
-        assertThat(publicKey.at("/authenticatorSelection/authenticatorAttachment").asText()).isEqualTo("platform");
+        assertThat(publicKey.at("/authenticatorSelection/userVerification").asText())
+                .isEqualTo("required");
+        assertThat(publicKey.at("/authenticatorSelection/authenticatorAttachment").asText())
+                .isEqualTo("platform");
         assertThat(publicKey.at("/user/name").asText()).isEqualTo(id.toString());
         assertThat(publicKey.get("challenge").asText()).hasSizeGreaterThanOrEqualTo(43);
         assertThat(options.toString()).doesNotContain(PIN);
@@ -101,27 +105,42 @@ class WebAuthnApiTest {
 
         mvc.perform(get("/accounts/{id}/security", id))
                 .andExpect(jsonPath("$.device.credentials", hasSize(1)))
-                .andExpect(jsonPath("$.device.credentials[0].credentialId").value(device.credentialIdB64()));
+                .andExpect(
+                        jsonPath("$.device.credentials[0].credentialId")
+                                .value(device.credentialIdB64()));
 
         JsonNode options = assertionOptions(id, TestAuth.withdrawal(100));
         assertThat(options.at("/publicKey/userVerification").asText()).isEqualTo("required");
-        assertThat(options.at("/publicKey/allowCredentials/0/id").asText()).isEqualTo(device.credentialIdB64());
+        assertThat(options.at("/publicKey/allowCredentials/0/id").asText())
+                .isEqualTo(device.credentialIdB64());
 
-        String body = finishAssertion(id, options, device.assert_(options.get("publicKey")))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.method").value("WEBAUTHN"))
-                .andReturn().getResponse().getContentAsString();
+        String body =
+                finishAssertion(id, options, device.assert_(options.get("publicKey")))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.method").value("WEBAUTHN"))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
         String token = JSON.readTree(body).get("token").asText();
 
-        // The token authorizes only the BRL 1.00 withdrawal requested in the options, not another amount.
-        TestAuth.postWithToken(mvc, "/accounts/" + id + "/withdrawals", "{\"amountCents\": 900}", token)
+        // The token authorizes only the BRL 1.00 withdrawal requested in the options, not another
+        // amount.
+        TestAuth.postWithToken(
+                        mvc, "/accounts/" + id + "/withdrawals", "{\"amountCents\": 900}", token)
                 .andExpect(jsonPath("$.code").value("AUTHORIZATION_MISMATCH"));
         assertBalance(id, 1_000);
 
         JsonNode again = assertionOptions(id, TestAuth.withdrawal(100));
-        String second = JSON.readTree(finishAssertion(id, again, device.assert_(again.get("publicKey")))
-                .andReturn().getResponse().getContentAsString()).get("token").asText();
-        TestAuth.postWithToken(mvc, "/accounts/" + id + "/withdrawals", "{\"amountCents\": 100}", second)
+        String second =
+                JSON.readTree(
+                                finishAssertion(id, again, device.assert_(again.get("publicKey")))
+                                        .andReturn()
+                                        .getResponse()
+                                        .getContentAsString())
+                        .get("token")
+                        .asText();
+        TestAuth.postWithToken(
+                        mvc, "/accounts/" + id + "/withdrawals", "{\"amountCents\": 100}", second)
                 .andExpect(status().isOk());
         assertBalance(id, 900);
     }
@@ -176,8 +195,13 @@ class WebAuthnApiTest {
         createPin(id);
         SoftwareAuthenticator device = register(id);
 
-        for (String origin : new String[] {"http://127.0.0.1:5173", "http://localhost:5175", "https://localhost:5173",
-                "http://evil.localhost:5173"}) {
+        for (String origin :
+                new String[] {
+                    "http://127.0.0.1:5173",
+                    "http://localhost:5175",
+                    "https://localhost:5173",
+                    "http://evil.localhost:5173"
+                }) {
             device.origin = origin;
             expectFailure(id, device);
         }
@@ -209,7 +233,8 @@ class WebAuthnApiTest {
 
         // Same credential ID, different private key.
         SoftwareAuthenticator impostor = new SoftwareAuthenticator();
-        System.arraycopy(device.credentialId, 0, impostor.credentialId, 0, device.credentialId.length);
+        System.arraycopy(
+                device.credentialId, 0, impostor.credentialId, 0, device.credentialId.length);
         impostor.userHandle = device.userHandle;
         JsonNode options = assertionOptions(id, TestAuth.withdrawal(100));
         finishAssertion(id, options, impostor.assertWithCounter(options.get("publicKey"), 50))
@@ -262,8 +287,11 @@ class WebAuthnApiTest {
         createPin(id);
         register(id);
         JsonNode options = assertionOptions(id, TestAuth.withdrawal(100));
-        postJson("/accounts/" + id + "/security/webauthn/authorizations",
-                "{\"requestId\": \"" + options.get("requestId").asText() + "\", \"credential\": {\"verified\": true}}")
+        postJson(
+                        "/accounts/" + id + "/security/webauthn/authorizations",
+                        "{\"requestId\": \""
+                                + options.get("requestId").asText()
+                                + "\", \"credential\": {\"verified\": true}}")
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("WEBAUTHN_FAILED"));
         postJson("/accounts/" + id + "/security/webauthn/authorizations", "{\"verified\": true}")
@@ -274,13 +302,15 @@ class WebAuthnApiTest {
     void assertionNeedsARegisteredDeviceAndValidOperation() throws Exception {
         UUID id = createAccount();
         createPin(id);
-        postJson("/accounts/" + id + "/security/webauthn/authentication-options",
-                "{\"operation\": " + TestAuth.withdrawal(100) + "}")
+        postJson(
+                        "/accounts/" + id + "/security/webauthn/authentication-options",
+                        "{\"operation\": " + TestAuth.withdrawal(100) + "}")
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("WEBAUTHN_NOT_REGISTERED"));
         register(id);
-        postJson("/accounts/" + id + "/security/webauthn/authentication-options",
-                "{\"operation\": " + TestAuth.withdrawal(-1) + "}")
+        postJson(
+                        "/accounts/" + id + "/security/webauthn/authentication-options",
+                        "{\"operation\": " + TestAuth.withdrawal(-1) + "}")
                 .andExpect(jsonPath("$.code").value("INVALID_AMOUNT"));
     }
 
@@ -290,14 +320,25 @@ class WebAuthnApiTest {
         createPin(id);
         SoftwareAuthenticator device = register(id);
         String removal = "/accounts/" + id + "/security/webauthn/credentials/removal";
-        postJson(removal, "{\"credentialId\": \"" + device.credentialIdB64() + "\", \"pin\": \"975310\"}")
+        postJson(
+                        removal,
+                        "{\"credentialId\": \""
+                                + device.credentialIdB64()
+                                + "\", \"pin\": \"975310\"}")
                 .andExpect(jsonPath("$.code").value("PIN_INCORRECT"));
         postJson(removal, "{\"credentialId\": \"nao-existe\", \"pin\": \"" + PIN + "\"}")
                 .andExpect(status().isNotFound());
-        postJson(removal, "{\"credentialId\": \"" + device.credentialIdB64() + "\", \"pin\": \"" + PIN + "\"}")
+        postJson(
+                        removal,
+                        "{\"credentialId\": \""
+                                + device.credentialIdB64()
+                                + "\", \"pin\": \""
+                                + PIN
+                                + "\"}")
                 .andExpect(status().isNoContent());
-        postJson("/accounts/" + id + "/security/webauthn/authentication-options",
-                "{\"operation\": " + TestAuth.withdrawal(100) + "}")
+        postJson(
+                        "/accounts/" + id + "/security/webauthn/authentication-options",
+                        "{\"operation\": " + TestAuth.withdrawal(100) + "}")
                 .andExpect(jsonPath("$.code").value("WEBAUTHN_NOT_REGISTERED"));
     }
 
@@ -305,7 +346,10 @@ class WebAuthnApiTest {
 
     private void expectFailure(UUID id, SoftwareAuthenticator device) throws Exception {
         JsonNode options = assertionOptions(id, TestAuth.withdrawal(100));
-        finishAssertion(id, options, device.assertWithCounter(options.get("publicKey"), device.counter + 100))
+        finishAssertion(
+                        id,
+                        options,
+                        device.assertWithCounter(options.get("publicKey"), device.counter + 100))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("WEBAUTHN_FAILED"))
                 .andExpect(jsonPath("$.token").doesNotExist());
@@ -321,30 +365,47 @@ class WebAuthnApiTest {
     }
 
     private JsonNode registrationOptions(UUID id) throws Exception {
-        return JSON.readTree(postJson("/accounts/" + id + "/security/webauthn/registration-options",
-                "{\"pin\": \"" + PIN + "\"}").andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        return JSON.readTree(
+                postJson(
+                                "/accounts/" + id + "/security/webauthn/registration-options",
+                                "{\"pin\": \"" + PIN + "\"}")
+                        .andExpect(status().isOk())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString());
     }
 
-    private ResultActions finishRegistration(UUID id, JsonNode options, ObjectNode credential) throws Exception {
-        ObjectNode body = JSON.createObjectNode().put("requestId", options.get("requestId").asText());
+    private ResultActions finishRegistration(UUID id, JsonNode options, ObjectNode credential)
+            throws Exception {
+        ObjectNode body =
+                JSON.createObjectNode().put("requestId", options.get("requestId").asText());
         body.set("credential", credential);
         return postJson("/accounts/" + id + "/security/webauthn/registrations", body.toString());
     }
 
     private JsonNode assertionOptions(UUID id, String operation) throws Exception {
-        return JSON.readTree(postJson("/accounts/" + id + "/security/webauthn/authentication-options",
-                "{\"operation\": " + operation + "}").andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString());
+        return JSON.readTree(
+                postJson(
+                                "/accounts/" + id + "/security/webauthn/authentication-options",
+                                "{\"operation\": " + operation + "}")
+                        .andExpect(status().isOk())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString());
     }
 
-    private ResultActions finishAssertion(UUID id, JsonNode options, ObjectNode credential) throws Exception {
-        ObjectNode body = JSON.createObjectNode().put("requestId", options.get("requestId").asText());
+    private ResultActions finishAssertion(UUID id, JsonNode options, ObjectNode credential)
+            throws Exception {
+        ObjectNode body =
+                JSON.createObjectNode().put("requestId", options.get("requestId").asText());
         body.set("credential", credential);
         return postJson("/accounts/" + id + "/security/webauthn/authorizations", body.toString());
     }
 
     private void createPin(UUID id) throws Exception {
-        postJson("/accounts/" + id + "/security/pin", "{\"pin\": \"" + PIN + "\", \"pinConfirmation\": \"" + PIN + "\"}")
+        postJson(
+                        "/accounts/" + id + "/security/pin",
+                        "{\"pin\": \"" + PIN + "\", \"pinConfirmation\": \"" + PIN + "\"}")
                 .andExpect(status().isCreated());
     }
 
@@ -362,7 +423,8 @@ class WebAuthnApiTest {
 
     private UUID createAccountWith(int cents) throws Exception {
         UUID id = createAccount();
-        postJson("/accounts/" + id + "/deposits", "{\"amountCents\": " + cents + "}").andExpect(status().isOk());
+        postJson("/accounts/" + id + "/deposits", "{\"amountCents\": " + cents + "}")
+                .andExpect(status().isOk());
         return id;
     }
 }

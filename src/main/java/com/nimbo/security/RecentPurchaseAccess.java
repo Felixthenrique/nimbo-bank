@@ -1,13 +1,15 @@
 package com.nimbo.security;
 
+import jakarta.servlet.http.HttpSession;
+
+import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
-import jakarta.servlet.http.HttpSession;
-import org.springframework.stereotype.Component;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 
 /** Fixed, session-bound PIN verification window for simulated catalog purchases only. */
 @Component
@@ -31,7 +33,8 @@ class RecentPurchaseAccess {
         if (session == null || pinVersion == null) return;
         try {
             String scope = scopes.current();
-            session.setAttribute(ATTRIBUTE, new Grant(account, scope, pinVersion, clock.instant().plus(WINDOW)));
+            session.setAttribute(
+                    ATTRIBUTE, new Grant(account, scope, pinVersion, clock.instant().plus(WINDOW)));
         } catch (IllegalStateException closedSession) {
             // A concurrent logout is never allowed to create a reusable window.
         }
@@ -42,7 +45,8 @@ class RecentPurchaseAccess {
         if (session == null) return null;
         try {
             Object value = session.getAttribute(ATTRIBUTE);
-            if (value instanceof Grant grant && grant.account().equals(account)
+            if (value instanceof Grant grant
+                    && grant.account().equals(account)
                     && grant.scope().equals(scopes.current())
                     && clock.instant().isBefore(grant.expiresAt())
                     && grant.pinVersion().equals(pins.purchaseVersion(account))) {
@@ -56,7 +60,8 @@ class RecentPurchaseAccess {
     }
 
     private HttpSession session() {
-        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes request) {
+        if (RequestContextHolder.getRequestAttributes()
+                instanceof ServletRequestAttributes request) {
             return request.getRequest().getSession(false);
         }
         return null;

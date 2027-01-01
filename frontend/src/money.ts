@@ -3,16 +3,17 @@ export const MAX_CENTS = 2_147_483_647;
 
 /** Formata centavos inteiros como "R$ 1.234,56" sem passar por ponto flutuante. */
 export function formatBRL(cents: number): string {
-  if (!Number.isSafeInteger(cents)) throw new RangeError(`Valor inválido: ${cents}`);
-  const sign = cents < 0 ? '-' : '';
-  const digits = String(Math.abs(cents)).padStart(3, '0');
-  const reais = digits.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  if (!Number.isSafeInteger(cents))
+    throw new RangeError(`Valor inválido: ${cents}`);
+  const sign = cents < 0 ? "-" : "";
+  const digits = String(Math.abs(cents)).padStart(3, "0");
+  const reais = digits.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   return `${sign}R$ ${reais},${digits.slice(-2)}`;
 }
 
 /** Igual a formatBRL, mas sem o prefixo "R$" (para campos de digitação). */
 export function formatAmount(cents: number): string {
-  return formatBRL(cents).replace(/^(-?)R\$ /, '$1');
+  return formatBRL(cents).replace(/^(-?)R\$ /, "$1");
 }
 
 /**
@@ -24,31 +25,31 @@ export function formatAmount(cents: number): string {
  * decimais é recusado em vez de arredondado.
  */
 export function parseBRL(input: string): number | null {
-  const text = input.replace(/\s| /g, '').replace(/^R\$/i, '');
-  if (text === '') return null;
+  const text = input.replace(/\s| /g, "").replace(/^R\$/i, "");
+  if (text === "") return null;
 
   let whole: string;
-  let fraction = '';
+  let fraction = "";
 
-  if (text.includes(',')) {
-    const parts = text.split(',');
+  if (text.includes(",")) {
+    const parts = text.split(",");
     if (parts.length !== 2) return null;
     [whole, fraction] = parts;
     if (!isGrouped(whole)) return null;
-    whole = whole.replace(/\./g, '');
+    whole = whole.replace(/\./g, "");
   } else if (/^\d+\.\d{1,2}$/.test(text)) {
-    [whole, fraction] = text.split('.');
+    [whole, fraction] = text.split(".");
   } else if (isGrouped(text)) {
-    whole = text.replace(/\./g, '');
+    whole = text.replace(/\./g, "");
   } else {
     return null;
   }
 
   if (!/^\d*$/.test(fraction) || fraction.length > 2) return null;
-  if (whole === '' && fraction === '') return null;
+  if (whole === "" && fraction === "") return null;
 
   // Montamos o número de centavos como texto para não depender de float.
-  const cents = Number((whole || '0') + fraction.padEnd(2, '0'));
+  const cents = Number((whole || "0") + fraction.padEnd(2, "0"));
   return Number.isSafeInteger(cents) ? cents : null;
 }
 
@@ -59,8 +60,8 @@ function isGrouped(value: string): boolean {
 
 /** Valida um valor para operação, com a mensagem a mostrar ao usuário. */
 export function checkAmount(cents: number | null): string | null {
-  if (cents === null) return 'Digite um valor válido, como 25,90.';
-  if (cents <= 0) return 'O valor precisa ser maior que zero.';
+  if (cents === null) return "Digite um valor válido, como 25,90.";
+  if (cents <= 0) return "O valor precisa ser maior que zero.";
   if (cents > MAX_CENTS) return `O valor máximo é ${formatBRL(MAX_CENTS)}.`;
   return null;
 }

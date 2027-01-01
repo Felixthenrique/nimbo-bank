@@ -1,14 +1,14 @@
 package com.nimbo.pix;
 
-import java.time.Instant;
-import java.util.UUID;
-
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+
+import java.time.Instant;
+import java.util.UUID;
 
 /** Maps a {@code pix_keys} row. Outside this package the key is exposed as {@link PixKey}. */
 @Entity

@@ -10,7 +10,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.util.UUID;
+import com.jayway.jsonpath.JsonPath;
+import com.nimbo.auth.TestUsers;
+import com.nimbo.security.TestAuth;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,18 +25,16 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.web.context.WebApplicationContext;
 
-import com.jayway.jsonpath.JsonPath;
-import com.nimbo.auth.TestUsers;
-import com.nimbo.security.TestAuth;
+import java.util.UUID;
 
 // Exercises routes, JSON parsing, and API error responses.
 // Each request uses the real login session of the account owner (TestUsers.routedMvc).
-// An unknown account returns 403, just like another person's account; the API does not reveal account existence.
+// An unknown account returns 403, just like another person's account; the API does not reveal
+// account existence.
 @SpringBootTest
 class AccountApiTest {
 
-    @Autowired
-    WebApplicationContext context;
+    @Autowired WebApplicationContext context;
 
     MockMvc mvc;
 
@@ -47,7 +47,8 @@ class AccountApiTest {
 
     @Test
     void createsAccount() throws Exception {
-        // Accounts are created during registration, together with login; the legacy unauthenticated route creates nothing.
+        // Accounts are created during registration, together with login; the legacy unauthenticated
+        // route creates nothing.
         TestUsers.Owner owner = TestUsers.register(mvc);
         assertThat(owner.accountId().toString()).matches("[0-9a-f-]{36}");
         mvc.perform(post("/accounts"))
@@ -108,7 +109,8 @@ class AccountApiTest {
                 .andExpect(jsonPath("$.detail", containsString("Insufficient funds")));
 
         assertBalance(id, 1000);
-        mvc.perform(get("/accounts/{id}/statement", id)).andExpect(jsonPath("$.transactions", hasSize(1)));
+        mvc.perform(get("/accounts/{id}/statement", id))
+                .andExpect(jsonPath("$.transactions", hasSize(1)));
     }
 
     @Test
@@ -128,7 +130,13 @@ class AccountApiTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"{\"amountCents\": 0}", "{\"amountCents\": -100}", "{\"amountCents\": null}", "{}"})
+    @ValueSource(
+            strings = {
+                "{\"amountCents\": 0}",
+                "{\"amountCents\": -100}",
+                "{\"amountCents\": null}",
+                "{}"
+            })
     void rejectsInvalidAmount(String body) throws Exception {
         UUID id = createAccountWith(1000);
 
@@ -143,14 +151,16 @@ class AccountApiTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {
-            "{\"amountCents\": 10.5}",        // Fractional cents must not be truncated.
-            "{\"amountCents\": \"100\"}",     // A string must not be coerced into a number.
-            "{\"amountCents\": 2147483648}",  // Value exceeds the int range.
-            "{\"amountCents\": 99999999999999999999}",
-            "{\"amountCents\": true}",
-            "not json",
-            ""})
+    @ValueSource(
+            strings = {
+                "{\"amountCents\": 10.5}", // Fractional cents must not be truncated.
+                "{\"amountCents\": \"100\"}", // A string must not be coerced into a number.
+                "{\"amountCents\": 2147483648}", // Value exceeds the int range.
+                "{\"amountCents\": 99999999999999999999}",
+                "{\"amountCents\": true}",
+                "not json",
+                ""
+            })
     void rejectsMalformedBody(String body) throws Exception {
         UUID id = createAccountWith(1000);
 
@@ -175,7 +185,10 @@ class AccountApiTest {
     @Test
     void rejectsNonJsonBody() throws Exception {
         UUID id = createAccount();
-        mvc.perform(post("/accounts/{id}/deposits", id).contentType(MediaType.TEXT_PLAIN).content("100"))
+        mvc.perform(
+                        post("/accounts/{id}/deposits", id)
+                                .contentType(MediaType.TEXT_PLAIN)
+                                .content("100"))
                 .andExpect(status().isUnsupportedMediaType());
         assertBalance(id, 0);
     }
@@ -209,7 +222,8 @@ class AccountApiTest {
 
         assertBalance(alice, 1000);
         assertBalance(bob, 0);
-        mvc.perform(get("/accounts/{id}/statement", bob)).andExpect(jsonPath("$.transactions", hasSize(0)));
+        mvc.perform(get("/accounts/{id}/statement", bob))
+                .andExpect(jsonPath("$.transactions", hasSize(0)));
     }
 
     @Test
@@ -233,7 +247,8 @@ class AccountApiTest {
 
         // Verify that a rejected transfer did not debit the account.
         assertBalance(alice, 1000);
-        mvc.perform(get("/accounts/{id}/statement", alice)).andExpect(jsonPath("$.transactions", hasSize(1)));
+        mvc.perform(get("/accounts/{id}/statement", alice))
+                .andExpect(jsonPath("$.transactions", hasSize(1)));
     }
 
     @Test
@@ -278,8 +293,11 @@ class AccountApiTest {
         postJson("/transfers", "{\"fromAccountId\": \"" + alice + "\", \"amountCents\": 100}")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail", containsString("toAccountId")));
-        postJson("/transfers", "{\"fromAccountId\": \"not-a-uuid\", \"toAccountId\": \"" + alice
-                + "\", \"amountCents\": 100}")
+        postJson(
+                        "/transfers",
+                        "{\"fromAccountId\": \"not-a-uuid\", \"toAccountId\": \""
+                                + alice
+                                + "\", \"amountCents\": 100}")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
         assertBalance(alice, 1000);
@@ -294,7 +312,9 @@ class AccountApiTest {
         postJson("/accounts/" + alice + "/deposits", "{\"amountCents\": 5000}");
         postJson("/accounts/" + alice + "/withdrawals", "{\"amountCents\": 1000}");
         postJson("/transfers", transfer(alice, bob, "1500"));
-        postJson("/accounts/" + alice + "/withdrawals", "{\"amountCents\": 999999}"); // Rejected operations do not appear in the statement.
+        postJson(
+                "/accounts/" + alice + "/withdrawals",
+                "{\"amountCents\": 999999}"); // Rejected operations do not appear in the statement.
 
         mvc.perform(get("/accounts/{id}/statement", alice))
                 .andExpect(status().isOk())
@@ -306,19 +326,25 @@ class AccountApiTest {
                 .andExpect(jsonPath("$.transactions[1].type").value("WITHDRAWAL"))
                 .andExpect(jsonPath("$.transactions[1].balanceAfterCents").value(4000))
                 .andExpect(jsonPath("$.transactions[2].type").value("TRANSFER_OUT"))
-                .andExpect(jsonPath("$.transactions[2].counterpartyAccountId").value(bob.toString()))
+                .andExpect(
+                        jsonPath("$.transactions[2].counterpartyAccountId").value(bob.toString()))
                 .andExpect(jsonPath("$.transactions[2].balanceAfterCents").value(2500));
 
-        String debitId = JsonPath.read(
-                mvc.perform(get("/accounts/{id}/statement", alice)).andReturn().getResponse().getContentAsString(),
-                "$.transactions[2].transactionId");
+        String debitId =
+                JsonPath.read(
+                        mvc.perform(get("/accounts/{id}/statement", alice))
+                                .andReturn()
+                                .getResponse()
+                                .getContentAsString(),
+                        "$.transactions[2].transactionId");
 
         // The destination credit shares the source debit's transaction ID.
         mvc.perform(get("/accounts/{id}/statement", bob))
                 .andExpect(jsonPath("$.balanceCents").value(1500))
                 .andExpect(jsonPath("$.transactions", hasSize(1)))
                 .andExpect(jsonPath("$.transactions[0].type").value("TRANSFER_IN"))
-                .andExpect(jsonPath("$.transactions[0].counterpartyAccountId").value(alice.toString()))
+                .andExpect(
+                        jsonPath("$.transactions[0].counterpartyAccountId").value(alice.toString()))
                 .andExpect(jsonPath("$.transactions[0].transactionId").value(debitId));
     }
 
@@ -329,7 +355,8 @@ class AccountApiTest {
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
     }
 
-    // Register through the real API with fictitious email and test password; TestUsers keeps the session.
+    // Register through the real API with fictitious email and test password; TestUsers keeps the
+    // session.
     private UUID createAccount() throws Exception {
         return TestUsers.register(mvc).accountId();
     }
@@ -351,7 +378,13 @@ class AccountApiTest {
     }
 
     private static String transfer(UUID from, UUID to, String amount) {
-        return "{\"fromAccountId\": \"" + from + "\", \"toAccountId\": \"" + to + "\", \"amountCents\": " + amount + "}";
+        return "{\"fromAccountId\": \""
+                + from
+                + "\", \"toAccountId\": \""
+                + to
+                + "\", \"amountCents\": "
+                + amount
+                + "}";
     }
 
     private void assertBalance(UUID id, int expected) throws Exception {

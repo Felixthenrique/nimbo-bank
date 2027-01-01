@@ -2,7 +2,9 @@ package com.nimbo.pix;
 
 import org.springframework.http.HttpStatus;
 
-/** Simulated Pix error. The code is stable for the frontend; the message is intended for debugging. */
+/**
+ * Simulated Pix error. The code is stable for the frontend; the message is intended for debugging.
+ */
 public class PixException extends RuntimeException {
 
     public enum Code {

@@ -1,12 +1,12 @@
 package com.nimbo.security;
 
-import java.util.Map;
-
 import org.springframework.http.HttpStatus;
 
+import java.util.Map;
+
 /**
- * Movement confirmation error. Its code is stable for the frontend; messages never include PINs, tokens, or
- * credential data.
+ * Movement confirmation error. Its code is stable for the frontend; messages never include PINs,
+ * tokens, or credential data.
  */
 public class AuthException extends RuntimeException {
 

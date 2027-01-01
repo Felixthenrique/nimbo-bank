@@ -1,8 +1,14 @@
 package com.nimbo.auth;
 
-import java.util.UUID;
-import java.time.Instant;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.nimbo.account.AccountService;
+import com.nimbo.auth.LoginException.Code;
+import com.nimbo.demo.PublicDemoQuota;
+import com.nimbo.security.SessionScope;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -22,22 +28,15 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.nimbo.account.AccountService;
-import com.nimbo.demo.PublicDemoQuota;
-import com.nimbo.auth.LoginException.Code;
-
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
-
-import com.nimbo.security.SessionScope;
+import java.time.Instant;
+import java.util.UUID;
 
 /**
- * Registration, sign-in, and current session. Spring Security handles logout ({@code POST /auth/logout}),
- * invalidates the session, clears the cookie, and returns 204.
+ * Registration, sign-in, and current session. Spring Security handles logout ({@code POST
+ * /auth/logout}), invalidates the session, clears the cookie, and returns 204.
  *
- * <p>Password recovery is not supported: without a real email address it cannot be implemented securely. Users
- * who forget their password can register another test account.
+ * <p>Password recovery is not supported: without a real email address it cannot be implemented
+ * securely. Users who forget their password can register another test account.
  */
 @RestController
 @RequestMapping("/auth")
@@ -52,11 +51,19 @@ public class AuthController {
     private final AuthProperties properties;
     private final PublicDemoQuota publicQuota;
     private final GuestAccountService guests;
-    private final SecurityContextHolderStrategy holder = SecurityContextHolder.getContextHolderStrategy();
+    private final SecurityContextHolderStrategy holder =
+            SecurityContextHolder.getContextHolderStrategy();
 
-    public AuthController(AuthenticationManager authenticationManager, RegistrationService registration,
-                          LoginThrottle throttle, SessionAuthenticationStrategy sessionStrategy,
-                          SecurityContextRepository contexts, AccountService accounts, AuthProperties properties, PublicDemoQuota publicQuota, GuestAccountService guests) {
+    public AuthController(
+            AuthenticationManager authenticationManager,
+            RegistrationService registration,
+            LoginThrottle throttle,
+            SessionAuthenticationStrategy sessionStrategy,
+            SecurityContextRepository contexts,
+            AccountService accounts,
+            AuthProperties properties,
+            PublicDemoQuota publicQuota,
+            GuestAccountService guests) {
         this.authenticationManager = authenticationManager;
         this.registration = registration;
         this.throttle = throttle;
@@ -69,8 +76,8 @@ public class AuthController {
     }
 
     /**
-     * CSRF token for the current session, creating an anonymous session if needed. Send it in the header for
-     * state-changing requests.
+     * CSRF token for the current session, creating an anonymous session if needed. Send it in the
+     * header for state-changing requests.
      */
     @GetMapping("/csrf")
     public CsrfResponse csrf(CsrfToken token, HttpServletRequest request) {
@@ -88,16 +95,26 @@ public class AuthController {
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
-    public SessionUser register(@RequestBody RegisterRequest body, HttpServletRequest request,
-                                HttpServletResponse response) {
+    public SessionUser register(
+            @RequestBody RegisterRequest body,
+            HttpServletRequest request,
+            HttpServletResponse response) {
         throttle.registrationAttempt(request.getRemoteAddr());
-        UserLogin login = registration.register(new RegistrationService.NewUser(body.email(), body.holderName(),
-                body.password(), body.passwordConfirmation()));
+        UserLogin login =
+                registration.register(
+                        new RegistrationService.NewUser(
+                                body.email(),
+                                body.holderName(),
+                                body.password(),
+                                body.passwordConfirmation()));
         NimboUser user = NimboUser.of(login);
         user.eraseCredentials();
         // Sign the user in immediately, rotating the session ID and CSRF token as in normal login.
-        establish(UsernamePasswordAuthenticationToken.authenticated(user, null, user.getAuthorities()),
-                request, response);
+        establish(
+                UsernamePasswordAuthenticationToken.authenticated(
+                        user, null, user.getAuthorities()),
+                request,
+                response);
         return describe(user);
     }
 
@@ -107,18 +124,27 @@ public class AuthController {
     public SessionUser guest(HttpServletRequest request, HttpServletResponse response) {
         Authentication existing = holder.getContext().getAuthentication();
         if (existing != null && existing.getPrincipal() instanceof NimboUser user) {
-            // Do not silently replace an existing session, or allocate another account on a repeated click.
+            // Do not silently replace an existing session, or allocate another account on a
+            // repeated click.
             if (user.guestExpiresAt() != null) return describe(user);
-            throw new LoginException(Code.EXISTING_SESSION, "Sign out before starting a temporary demonstration.");
+            throw new LoginException(
+                    Code.EXISTING_SESSION, "Sign out before starting a temporary demonstration.");
         }
         throttle.registrationAttempt(request.getRemoteAddr());
         NimboUser user = guests.create();
-        establish(UsernamePasswordAuthenticationToken.authenticated(user, null, user.getAuthorities()), request, response);
+        establish(
+                UsernamePasswordAuthenticationToken.authenticated(
+                        user, null, user.getAuthorities()),
+                request,
+                response);
         return describe(user);
     }
 
     @PostMapping("/login")
-    public SessionUser login(@RequestBody LoginRequest body, HttpServletRequest request, HttpServletResponse response) {
+    public SessionUser login(
+            @RequestBody LoginRequest body,
+            HttpServletRequest request,
+            HttpServletResponse response) {
         String email = Credentials.normalizeEmail(body.email());
         String client = request.getRemoteAddr();
         // Reserve the attempt and count it as a failure before verifying credentials.
@@ -130,10 +156,12 @@ public class AuthController {
         }
         Authentication authentication;
         try {
-            authentication = authenticationManager.authenticate(
-                    UsernamePasswordAuthenticationToken.unauthenticated(email, password));
+            authentication =
+                    authenticationManager.authenticate(
+                            UsernamePasswordAuthenticationToken.unauthenticated(email, password));
         } catch (AuthenticationException e) {
-            // Unknown email and incorrect password return the same response to prevent user enumeration.
+            // Unknown email and incorrect password return the same response to prevent user
+            // enumeration.
             throw invalidCredentials();
         }
         throttle.loginSucceeded(email, client);
@@ -148,10 +176,13 @@ public class AuthController {
     }
 
     /**
-     * Custom JSON login following Spring Security session-management documentation: apply the session
-     * strategy (new ID and CSRF token) and explicitly save the security context.
+     * Custom JSON login following Spring Security session-management documentation: apply the
+     * session strategy (new ID and CSRF token) and explicitly save the security context.
      */
-    private void establish(Authentication authentication, HttpServletRequest request, HttpServletResponse response) {
+    private void establish(
+            Authentication authentication,
+            HttpServletRequest request,
+            HttpServletResponse response) {
         sessionStrategy.onAuthentication(authentication, request, response);
         SecurityContext context = holder.createEmptyContext();
         context.setAuthentication(authentication);
@@ -159,12 +190,17 @@ public class AuthController {
         contexts.saveContext(context, request, response);
         HttpSession session = request.getSession();
         session.setMaxInactiveInterval((int) properties.sessionTimeout().toSeconds());
-        // Movement authorization tokens and WebAuthn challenges issued before login are no longer valid.
+        // Movement authorization tokens and WebAuthn challenges issued before login are no longer
+        // valid.
         SessionScope.renew(session);
     }
 
     private SessionUser describe(NimboUser user) {
-        return new SessionUser(user.accountId(), user.email(), accounts.holderName(user.accountId()), user.guestExpiresAt());
+        return new SessionUser(
+                user.accountId(),
+                user.email(),
+                accounts.holderName(user.accountId()),
+                user.guestExpiresAt());
     }
 
     private static LoginException invalidCredentials() {
@@ -178,12 +214,17 @@ public class AuthController {
         }
     }
 
-    /** The account ID is exposed only as a reference for its owner; it is not a login credential. */
-    public record SessionUser(UUID accountId, String email, String holderName,
-                              @JsonInclude(JsonInclude.Include.NON_NULL) Instant guestExpiresAt) {
-    }
+    /**
+     * The account ID is exposed only as a reference for its owner; it is not a login credential.
+     */
+    public record SessionUser(
+            UUID accountId,
+            String email,
+            String holderName,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Instant guestExpiresAt) {}
 
-    public record RegisterRequest(String email, String holderName, String password, String passwordConfirmation) {
+    public record RegisterRequest(
+            String email, String holderName, String password, String passwordConfirmation) {
         @Override
         public String toString() {
             return "RegisterRequest[email=" + email + ", password=***]";

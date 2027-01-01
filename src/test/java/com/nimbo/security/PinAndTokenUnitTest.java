@@ -3,6 +3,11 @@ package com.nimbo.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.nimbo.security.AuthException.Code;
+import com.nimbo.security.PinHasher.PinHash;
+
+import org.junit.jupiter.api.Test;
+
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -12,11 +17,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-
-import org.junit.jupiter.api.Test;
-
-import com.nimbo.security.AuthException.Code;
-import com.nimbo.security.PinHasher.PinHash;
 
 // Pure PIN hashing and authorization token rules without Spring.
 class PinAndTokenUnitTest {
@@ -59,7 +59,10 @@ class PinAndTokenUnitTest {
         assertThat(PinService.isWeak("111111".toCharArray())).isTrue();
         assertThat(PinService.isWeak("345678".toCharArray())).isTrue();
         assertThat(PinService.isWeak("876543".toCharArray())).isTrue();
-        for (String weak : new String[] {"121212", "909090", "123123", "456456", "112233", "998877", "119922"}) {
+        for (String weak :
+                new String[] {
+                    "121212", "909090", "123123", "456456", "112233", "998877", "119922"
+                }) {
             assertThat(PinService.isWeak(weak.toCharArray())).as(weak).isTrue();
         }
         assertThat(PinService.isWeak("112238".toCharArray())).isFalse();
@@ -70,8 +73,10 @@ class PinAndTokenUnitTest {
     @Test
     void tokenIsRandomSingleUseAndExpires() {
         MutableClock clock = new MutableClock();
-        MovementAuthorizations tokens = new MovementAuthorizations(clock,
-                new SecurityProperties(1_000, 5, null, Duration.ofSeconds(30), null, null));
+        MovementAuthorizations tokens =
+                new MovementAuthorizations(
+                        clock,
+                        new SecurityProperties(1_000, 5, null, Duration.ofSeconds(30), null, null));
         MovementIntent intent = MovementIntent.withdrawal(UUID.randomUUID(), 100);
 
         MovementAuthorizations.Issued a = tokens.issue(intent);
@@ -90,18 +95,26 @@ class PinAndTokenUnitTest {
 
     @Test
     void mismatchedIntentBurnsTheToken() {
-        MovementAuthorizations tokens = new MovementAuthorizations(new MutableClock(),
-                new SecurityProperties(1_000, 5, null, null, null, null));
+        MovementAuthorizations tokens =
+                new MovementAuthorizations(
+                        new MutableClock(),
+                        new SecurityProperties(1_000, 5, null, null, null, null));
         UUID source = UUID.randomUUID();
         String token = tokens.issue(MovementIntent.withdrawal(source, 100)).token();
-        assertCode(() -> tokens.consume(token, MovementIntent.withdrawal(source, 101)), Code.AUTHORIZATION_MISMATCH);
-        assertCode(() -> tokens.consume(token, MovementIntent.withdrawal(source, 100)), Code.AUTHORIZATION_ALREADY_USED);
+        assertCode(
+                () -> tokens.consume(token, MovementIntent.withdrawal(source, 101)),
+                Code.AUTHORIZATION_MISMATCH);
+        assertCode(
+                () -> tokens.consume(token, MovementIntent.withdrawal(source, 100)),
+                Code.AUTHORIZATION_ALREADY_USED);
     }
 
     @Test
     void parallelConsumersSpendATokenOnlyOnce() throws Exception {
-        MovementAuthorizations tokens = new MovementAuthorizations(new MutableClock(),
-                new SecurityProperties(1_000, 5, null, null, null, null));
+        MovementAuthorizations tokens =
+                new MovementAuthorizations(
+                        new MutableClock(),
+                        new SecurityProperties(1_000, 5, null, null, null, null));
         MovementIntent intent = MovementIntent.withdrawal(UUID.randomUUID(), 100);
         ExecutorService pool = Executors.newFixedThreadPool(16);
         try {
@@ -110,15 +123,17 @@ class PinAndTokenUnitTest {
                 CountDownLatch start = new CountDownLatch(1);
                 List<Future<Boolean>> attempts = new ArrayList<>();
                 for (int i = 0; i < 16; i++) {
-                    attempts.add(pool.submit(() -> {
-                        start.await();
-                        try {
-                            tokens.consume(token, intent);
-                            return true;
-                        } catch (AuthException e) {
-                            return false;
-                        }
-                    }));
+                    attempts.add(
+                            pool.submit(
+                                    () -> {
+                                        start.await();
+                                        try {
+                                            tokens.consume(token, intent);
+                                            return true;
+                                        } catch (AuthException e) {
+                                            return false;
+                                        }
+                                    }));
                 }
                 start.countDown();
                 int wins = 0;
@@ -133,7 +148,8 @@ class PinAndTokenUnitTest {
     }
 
     private static void assertCode(Runnable action, Code code) {
-        assertThatThrownBy(action::run).isInstanceOfSatisfying(AuthException.class,
-                e -> assertThat(e.getCode()).isEqualTo(code));
+        assertThatThrownBy(action::run)
+                .isInstanceOfSatisfying(
+                        AuthException.class, e -> assertThat(e.getCode()).isEqualTo(code));
     }
 }

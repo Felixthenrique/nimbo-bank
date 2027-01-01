@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   changePin,
   deviceRegistrationOptions,
@@ -6,17 +6,27 @@ import {
   registerDevice,
   removeDevice,
   type SecurityStatus,
-} from '../api';
-import { Icon } from '../components/Icon';
-import { PinInput, pinProblem } from '../components/PinInput';
-import { PinSetup } from '../components/PinSetup';
-import { TopBar } from '../components/TopBar';
-import { formatDateTime } from '../format';
-import { asApiError } from '../useStatement';
-import { createDeviceCredential, deviceSupport, type DeviceSupport } from '../webauthn';
+} from "../api";
+import { Icon } from "../components/Icon";
+import { PinInput, pinProblem } from "../components/PinInput";
+import { PinSetup } from "../components/PinSetup";
+import { TopBar } from "../components/TopBar";
+import { formatDateTime } from "../format";
+import { asApiError } from "../useStatement";
+import {
+  createDeviceCredential,
+  deviceSupport,
+  type DeviceSupport,
+} from "../webauthn";
 
 /** Perfil > Segurança: cadastro e troca do PIN de movimentação e da biometria do aparelho. */
-export function Security({ accountId, onBack }: { accountId: string; onBack: () => void }) {
+export function Security({
+  accountId,
+  onBack,
+}: {
+  accountId: string;
+  onBack: () => void;
+}) {
   const [status, setStatus] = useState<SecurityStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [support, setSupport] = useState<DeviceSupport | null>(null);
@@ -27,7 +37,9 @@ export function Security({ accountId, onBack }: { accountId: string; onBack: () 
     try {
       const next = await getSecurity(accountId);
       setStatus(next);
-      setSupport(next.device.enabled ? await deviceSupport(next.device.rpId) : null);
+      setSupport(
+        next.device.enabled ? await deviceSupport(next.device.rpId) : null,
+      );
     } catch (e) {
       setLoadError(asApiError(e).message);
     }
@@ -68,18 +80,25 @@ export function Security({ accountId, onBack }: { accountId: string; onBack: () 
               PIN de movimentação
             </h2>
             {status.pinConfigured ? (
-              <PinSettings accountId={accountId} status={status} onChanged={(next, text) => {
-                setStatus(next);
-                setMessage(text);
-              }} />
+              <PinSettings
+                accountId={accountId}
+                status={status}
+                onChanged={(next, text) => {
+                  setStatus(next);
+                  setMessage(text);
+                }}
+              />
             ) : (
               <>
-                <p className="muted">Cadastre um PIN exclusivo de 6 dígitos para autorizar movimentações.</p>
+                <p className="muted">
+                  Cadastre um PIN exclusivo de 6 dígitos para autorizar
+                  movimentações.
+                </p>
                 <PinSetup
                   accountId={accountId}
                   onDone={(next) => {
                     setStatus(next);
-                    setMessage('PIN criado com sucesso.');
+                    setMessage("PIN criado com sucesso.");
                   }}
                 />
               </>
@@ -115,9 +134,9 @@ function PinSettings({
   onChanged: (status: SecurityStatus, message: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [current, setCurrent] = useState('');
-  const [next, setNext] = useState('');
-  const [confirmation, setConfirmation] = useState('');
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -126,9 +145,9 @@ function PinSettings({
     event.preventDefault();
     if (inFlight.current) return;
     const problem =
-      (current.length !== 6 ? 'Digite os 6 dígitos do PIN atual.' : null) ??
+      (current.length !== 6 ? "Digite os 6 dígitos do PIN atual." : null) ??
       pinProblem(next) ??
-      (next !== confirmation ? 'Os dois PINs novos não são iguais.' : null);
+      (next !== confirmation ? "Os dois PINs novos não são iguais." : null);
     if (problem) {
       setError(problem);
       return;
@@ -139,13 +158,13 @@ function PinSettings({
     try {
       const updated = await changePin(accountId, current, next, confirmation);
       setOpen(false);
-      onChanged(updated, 'PIN alterado.');
+      onChanged(updated, "PIN alterado.");
     } catch (e) {
       setError(asApiError(e).message);
     } finally {
-      setCurrent('');
-      setNext('');
-      setConfirmation('');
+      setCurrent("");
+      setNext("");
+      setConfirmation("");
       inFlight.current = false;
       setBusy(false);
     }
@@ -155,7 +174,11 @@ function PinSettings({
     <>
       <p className="security-state">
         <Icon name="shield" size={20} />
-        <span>{status.pinLocked ? 'PIN bloqueado temporariamente por tentativas erradas.' : 'PIN cadastrado.'}</span>
+        <span>
+          {status.pinLocked
+            ? "PIN bloqueado temporariamente por tentativas erradas."
+            : "PIN cadastrado."}
+        </span>
       </p>
       {!open ? (
         <button className="btn btn--secondary" onClick={() => setOpen(true)}>
@@ -163,13 +186,35 @@ function PinSettings({
         </button>
       ) : (
         <form className="stack" onSubmit={submit} noValidate>
-          <PinInput label="PIN atual" value={current} onChange={setCurrent} disabled={busy} autoFocus />
-          <PinInput label="Novo PIN" value={next} onChange={setNext} disabled={busy} />
-          <PinInput label="Repita o novo PIN" value={confirmation} onChange={setConfirmation} error={error} disabled={busy} />
+          <PinInput
+            label="PIN atual"
+            value={current}
+            onChange={setCurrent}
+            disabled={busy}
+            autoFocus
+          />
+          <PinInput
+            label="Novo PIN"
+            value={next}
+            onChange={setNext}
+            disabled={busy}
+          />
+          <PinInput
+            label="Repita o novo PIN"
+            value={confirmation}
+            onChange={setConfirmation}
+            error={error}
+            disabled={busy}
+          />
           <button className="btn btn--primary" type="submit" disabled={busy}>
-            {busy ? 'Salvando…' : 'Salvar novo PIN'}
+            {busy ? "Salvando…" : "Salvar novo PIN"}
           </button>
-          <button type="button" className="btn btn--ghost" onClick={() => setOpen(false)} disabled={busy}>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            onClick={() => setOpen(false)}
+            disabled={busy}
+          >
             Cancelar
           </button>
         </form>
@@ -192,54 +237,66 @@ function DeviceSettings({
   support: DeviceSupport | null;
   onChanged: (message: string) => void;
 }) {
-  const [mode, setMode] = useState<'idle' | 'register' | { remove: string }>('idle');
-  const [pin, setPin] = useState('');
+  const [mode, setMode] = useState<"idle" | "register" | { remove: string }>(
+    "idle",
+  );
+  const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const devices = status.device.credentials;
 
   if (!status.device.enabled) {
-    return <p className="muted">A confirmação pelo aparelho está desativada neste servidor. Use o PIN.</p>;
+    return (
+      <p className="muted">
+        A confirmação pelo aparelho está desativada neste servidor. Use o PIN.
+      </p>
+    );
   }
   if (!status.pinConfigured) {
-    return <p className="muted">Cadastre o PIN primeiro. Ele é pedido para ativar a biometria.</p>;
+    return (
+      <p className="muted">
+        Cadastre o PIN primeiro. Ele é pedido para ativar a biometria.
+      </p>
+    );
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (inFlight.current || mode === 'idle') return;
+    if (inFlight.current || mode === "idle") return;
     if (pin.length !== 6) {
-      setError('Digite os 6 dígitos do PIN.');
+      setError("Digite os 6 dígitos do PIN.");
       return;
     }
     inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
-      if (mode === 'register') {
+      if (mode === "register") {
         const options = await deviceRegistrationOptions(accountId, pin);
         const result = await createDeviceCredential(options.publicKey);
         if (!result.ok) {
           setError(
             result.cancelled
-              ? 'Cadastro cancelado no aparelho. Nada foi alterado.'
-              : 'O aparelho não conseguiu criar a credencial. Nada foi alterado.',
+              ? "Cadastro cancelado no aparelho. Nada foi alterado."
+              : "O aparelho não conseguiu criar a credencial. Nada foi alterado.",
           );
           return;
         }
         await registerDevice(accountId, options.requestId, result.credential);
-        setMode('idle');
-        onChanged('Aparelho cadastrado. No Pix, toque em "Usar biometria do aparelho".');
+        setMode("idle");
+        onChanged(
+          'Aparelho cadastrado. No Pix, toque em "Usar biometria do aparelho".',
+        );
       } else {
         await removeDevice(accountId, mode.remove, pin);
-        setMode('idle');
-        onChanged('Aparelho removido. A confirmação volta a ser só pelo PIN.');
+        setMode("idle");
+        onChanged("Aparelho removido. A confirmação volta a ser só pelo PIN.");
       }
     } catch (e) {
       setError(asApiError(e).message);
     } finally {
-      setPin('');
+      setPin("");
       inFlight.current = false;
       setBusy(false);
     }
@@ -248,8 +305,9 @@ function DeviceSettings({
   return (
     <>
       <p className="muted">
-        Confirme Pix com Face ID, digital ou o bloqueio de tela, quando o aparelho permitir. A biometria fica no
-        aparelho; o Nimbo recebe só uma assinatura, conferida pelo servidor.
+        Confirme Pix com Face ID, digital ou o bloqueio de tela, quando o
+        aparelho permitir. A biometria fica no aparelho; o Nimbo recebe só uma
+        assinatura, conferida pelo servidor.
       </p>
       {devices.length > 0 && (
         <ul className="device-list">
@@ -257,7 +315,9 @@ function DeviceSettings({
             <li key={d.credentialId}>
               <span>
                 <strong>Aparelho cadastrado</strong>
-                <small className="muted">desde {formatDateTime(d.createdAt)}</small>
+                <small className="muted">
+                  desde {formatDateTime(d.createdAt)}
+                </small>
               </span>
               <button
                 className="btn btn--text"
@@ -273,12 +333,14 @@ function DeviceSettings({
           ))}
         </ul>
       )}
-      {support && !support.ok && <p className="alert alert--info">{support.message}</p>}
-      {support?.ok && mode === 'idle' && (
+      {support && !support.ok && (
+        <p className="alert alert--info">{support.message}</p>
+      )}
+      {support?.ok && mode === "idle" && (
         <button
           className="btn btn--secondary"
           onClick={() => {
-            setMode('register');
+            setMode("register");
             setError(null);
           }}
         >
@@ -286,29 +348,46 @@ function DeviceSettings({
           Usar biometria do aparelho
         </button>
       )}
-      {mode !== 'idle' && (
+      {mode !== "idle" && (
         <form className="stack" onSubmit={submit} noValidate>
           <PinInput
-            label={mode === 'register' ? 'Confirme o PIN para cadastrar este aparelho' : 'Confirme o PIN para remover o aparelho'}
+            label={
+              mode === "register"
+                ? "Confirme o PIN para cadastrar este aparelho"
+                : "Confirme o PIN para remover o aparelho"
+            }
             value={pin}
             onChange={setPin}
             error={error}
             disabled={busy}
             autoFocus
           />
-          {mode === 'register' && (
-            <p className="hint">O sistema pode pedir Face ID, digital ou o PIN/senha do próprio aparelho.</p>
+          {mode === "register" && (
+            <p className="hint">
+              O sistema pode pedir Face ID, digital ou o PIN/senha do próprio
+              aparelho.
+            </p>
           )}
           <button className="btn btn--primary" type="submit" disabled={busy}>
-            {busy ? 'Aguarde…' : mode === 'register' ? 'Cadastrar este aparelho' : 'Remover aparelho'}
+            {busy
+              ? "Aguarde…"
+              : mode === "register"
+                ? "Cadastrar este aparelho"
+                : "Remover aparelho"}
           </button>
-          <button type="button" className="btn btn--ghost" onClick={() => setMode('idle')} disabled={busy}>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            onClick={() => setMode("idle")}
+            disabled={busy}
+          >
             Cancelar
           </button>
         </form>
       )}
       <p className="hint">
-        A biometria depende do suporte do seu aparelho. Você pode usar o PIN como alternativa.
+        A biometria depende do suporte do seu aparelho. Você pode usar o PIN
+        como alternativa.
       </p>
     </>
   );

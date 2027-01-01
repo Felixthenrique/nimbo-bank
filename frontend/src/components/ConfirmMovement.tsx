@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   authorizeWithDevice,
   authorizeWithPin,
@@ -6,12 +12,12 @@ import {
   getSecurity,
   type MovementOperation,
   type SecurityStatus,
-} from '../api';
-import { asApiError } from '../useStatement';
-import { deviceSupport, getDeviceAssertion } from '../webauthn';
-import { Icon } from './Icon';
-import { PinInput } from './PinInput';
-import { PinSetup } from './PinSetup';
+} from "../api";
+import { asApiError } from "../useStatement";
+import { deviceSupport, getDeviceAssertion } from "../webauthn";
+import { Icon } from "./Icon";
+import { PinInput } from "./PinInput";
+import { PinSetup } from "./PinSetup";
 
 interface Props {
   accountId: string;
@@ -30,12 +36,18 @@ type Load = { status: SecurityStatus } | { error: string } | null;
  * estiver cadastrado, a biometria/bloqueio de tela via WebAuthn. Nada é enviado sem um toque explícito.
  * Erros ficam nesta tela: PIN incorreto limpa o campo, biometria cancelada volta para o PIN.
  */
-export function ConfirmMovement({ accountId, operation, summary, actionLabel, onAuthorized }: Props) {
+export function ConfirmMovement({
+  accountId,
+  operation,
+  summary,
+  actionLabel,
+  onAuthorized,
+}: Props) {
   const [load, setLoad] = useState<Load>(null);
-  const [pin, setPin] = useState('');
+  const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'pin' | 'device' | null>(null);
+  const [busy, setBusy] = useState<"pin" | "device" | null>(null);
   const [deviceReady, setDeviceReady] = useState(false);
   const inFlight = useRef(false);
   const active = useRef(true);
@@ -69,22 +81,22 @@ export function ConfirmMovement({ accountId, operation, summary, actionLabel, on
     event.preventDefault();
     if (inFlight.current) return;
     if (pin.length !== 6) {
-      setPinError('Digite os 6 dígitos do PIN.');
+      setPinError("Digite os 6 dígitos do PIN.");
       return;
     }
     inFlight.current = true;
-    setBusy('pin');
+    setBusy("pin");
     setPinError(null);
     setNotice(null);
     try {
       const { token } = await authorizeWithPin(accountId, pin, operation);
       if (!active.current) return;
-      setPin('');
+      setPin("");
       onAuthorized(token);
     } catch (e) {
       const error = asApiError(e);
-      setPin('');
-      if (error.kind === 'pin_not_configured') {
+      setPin("");
+      if (error.kind === "pin_not_configured") {
         await loadStatus();
       }
       setPinError(error.message);
@@ -97,7 +109,7 @@ export function ConfirmMovement({ accountId, operation, summary, actionLabel, on
   async function confirmWithDevice() {
     if (inFlight.current) return;
     inFlight.current = true;
-    setBusy('device');
+    setBusy("device");
     const controller = new AbortController();
     abortDevice.current = controller;
     setPinError(null);
@@ -105,21 +117,29 @@ export function ConfirmMovement({ accountId, operation, summary, actionLabel, on
     try {
       const options = await deviceAuthenticationOptions(accountId, operation);
       if (!active.current || controller.signal.aborted) return;
-      const result = await getDeviceAssertion(options.publicKey, controller.signal);
+      const result = await getDeviceAssertion(
+        options.publicKey,
+        controller.signal,
+      );
       if (!active.current || controller.signal.aborted) return;
       if (!result.ok) {
         // Cancelar ou falhar no aparelho nunca envia nada; o PIN continua disponível.
         setNotice(
           result.cancelled
-            ? 'Biometria cancelada. Nada foi enviado. Confirme com o PIN.'
-            : 'O aparelho não conseguiu confirmar. Nada foi enviado. Confirme com o PIN.',
+            ? "Biometria cancelada. Nada foi enviado. Confirme com o PIN."
+            : "O aparelho não conseguiu confirmar. Nada foi enviado. Confirme com o PIN.",
         );
         return;
       }
-      const { token } = await authorizeWithDevice(accountId, options.requestId, result.credential);
+      const { token } = await authorizeWithDevice(
+        accountId,
+        options.requestId,
+        result.credential,
+      );
       if (active.current && !controller.signal.aborted) onAuthorized(token);
     } catch (e) {
-      if (active.current) setNotice(`Nada foi enviado. ${asApiError(e).message}`);
+      if (active.current)
+        setNotice(`Nada foi enviado. ${asApiError(e).message}`);
     } finally {
       abortDevice.current = null;
       inFlight.current = false;
@@ -136,13 +156,16 @@ export function ConfirmMovement({ accountId, operation, summary, actionLabel, on
     );
   }
 
-  if ('error' in load) {
+  if ("error" in load) {
     return (
       <section className="stack">
         <p className="alert alert--error" role="alert">
           {load.error}
         </p>
-        <button className="btn btn--secondary" onClick={() => void loadStatus()}>
+        <button
+          className="btn btn--secondary"
+          onClick={() => void loadStatus()}
+        >
           Tentar de novo
         </button>
       </section>
@@ -158,13 +181,16 @@ export function ConfirmMovement({ accountId, operation, summary, actionLabel, on
         <div className="card stack">
           <h2 className="card__title">Cadastre seu PIN de movimentação</h2>
           <p className="muted">
-            6 dígitos para confirmar movimentações. Depois do cadastro, confirme {operation.type === 'PIX' ? 'este Pix' : 'esta operação'}.
+            6 dígitos para confirmar movimentações. Depois do cadastro, confirme{" "}
+            {operation.type === "PIX" ? "este Pix" : "esta operação"}.
           </p>
           <PinSetup
             accountId={accountId}
             onDone={(next) => {
               setLoad({ status: next });
-              setNotice('PIN cadastrado. Digite o PIN para confirmar esta operação.');
+              setNotice(
+                "PIN cadastrado. Digite o PIN para confirmar esta operação.",
+              );
             }}
           />
         </div>
@@ -182,7 +208,8 @@ export function ConfirmMovement({ accountId, operation, summary, actionLabel, on
       )}
       {status.pinLocked && !pinError && (
         <p className="alert alert--error" role="alert">
-          Muitas tentativas erradas. A confirmação por PIN está bloqueada por alguns minutos.
+          Muitas tentativas erradas. A confirmação por PIN está bloqueada por
+          alguns minutos.
         </p>
       )}
       <form className="stack" onSubmit={confirmWithPin} noValidate>
@@ -197,9 +224,16 @@ export function ConfirmMovement({ accountId, operation, summary, actionLabel, on
           disabled={busy !== null}
           autoFocus
         />
-        <button className="btn btn--primary" type="submit" disabled={busy !== null} aria-busy={busy === 'pin'}>
-          {busy === 'pin' ? <span className="spinner" aria-hidden="true" /> : null}
-          {busy === 'pin' ? 'Conferindo…' : actionLabel}
+        <button
+          className="btn btn--primary"
+          type="submit"
+          disabled={busy !== null}
+          aria-busy={busy === "pin"}
+        >
+          {busy === "pin" ? (
+            <span className="spinner" aria-hidden="true" />
+          ) : null}
+          {busy === "pin" ? "Conferindo…" : actionLabel}
         </button>
       </form>
       {deviceReady && (
@@ -209,13 +243,16 @@ export function ConfirmMovement({ accountId, operation, summary, actionLabel, on
             className="btn btn--secondary"
             onClick={confirmWithDevice}
             disabled={busy !== null}
-            aria-busy={busy === 'device'}
+            aria-busy={busy === "device"}
           >
             <Icon name="shield" size={18} />
-            {busy === 'device' ? 'Aguardando o aparelho…' : 'Usar biometria do aparelho'}
+            {busy === "device"
+              ? "Aguardando o aparelho…"
+              : "Usar biometria do aparelho"}
           </button>
           <p className="hint center">
-            O sistema pode pedir Face ID, digital ou o PIN/senha do próprio aparelho. A biometria não sai do aparelho.
+            O sistema pode pedir Face ID, digital ou o PIN/senha do próprio
+            aparelho. A biometria não sai do aparelho.
           </p>
         </div>
       )}

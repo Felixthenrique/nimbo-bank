@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   createDemoRecipient,
   checkPendingPix,
@@ -7,20 +7,37 @@ import {
   type ApiError,
   type PixRecipient,
   type Transaction,
-} from '../api';
-import { AmountField } from '../components/AmountField';
-import { ConfirmMovement } from '../components/ConfirmMovement';
-import { Mascot } from '../components/Cloud';
-import { FailureScreen, SuccessScreen, ProcessingScreen, finishProcessing, type ExitTo } from '../components/Result';
-import { Icon } from '../components/Icon';
-import { KeyInput, confirmedType } from '../components/KeyInput';
-import { TopBar } from '../components/TopBar';
-import { checkAmount, formatAmount, formatBRL, parseBRL } from '../money';
-import { formatDateTime } from '../format';
-import { MAX_DESCRIPTION, formatPixKey, keyTypeLabel, parsePixKey, type PixKeyType } from '../pix';
-import type { PixCode } from '../pixCode';
-import { balanceHidden, savedContacts, saveContacts, type PixContact } from '../storage';
-import { asApiError } from '../useStatement';
+} from "../api";
+import { AmountField } from "../components/AmountField";
+import { ConfirmMovement } from "../components/ConfirmMovement";
+import { Mascot } from "../components/Cloud";
+import {
+  FailureScreen,
+  SuccessScreen,
+  ProcessingScreen,
+  finishProcessing,
+  type ExitTo,
+} from "../components/Result";
+import { Icon } from "../components/Icon";
+import { KeyInput, confirmedType } from "../components/KeyInput";
+import { TopBar } from "../components/TopBar";
+import { checkAmount, formatAmount, formatBRL, parseBRL } from "../money";
+import { formatDateTime } from "../format";
+import {
+  MAX_DESCRIPTION,
+  formatPixKey,
+  keyTypeLabel,
+  parsePixKey,
+  type PixKeyType,
+} from "../pix";
+import type { PixCode } from "../pixCode";
+import {
+  balanceHidden,
+  savedContacts,
+  saveContacts,
+  type PixContact,
+} from "../storage";
+import { asApiError } from "../useStatement";
 
 interface Props {
   accountId: string;
@@ -35,28 +52,35 @@ interface Props {
 
 // O keyId do código não bate com o cadastro atual: a chave foi removida ou recadastrada.
 const STALE_CODE =
-  'Esse código não vale mais: a chave foi removida ou recadastrada depois que ele foi gerado. Nada foi enviado. Peça um novo código a quem vai receber.';
+  "Esse código não vale mais: a chave foi removida ou recadastrada depois que ele foi gerado. Nada foi enviado. Peça um novo código a quem vai receber.";
 
-type Step = 'key' | 'amount' | 'review' | 'confirm' | 'done';
+type Step = "key" | "amount" | "review" | "confirm" | "done";
 type Result = { tx: Transaction } | { error: ApiError };
 
 /** Pix simulado: encontra o destinatário pela chave, confere os dados e só então envia. */
-export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack, start }: Props) {
-  const code = start && 'code' in start ? start.code : null;
+export function PixTransfer({
+  accountId,
+  balanceCents,
+  onSettled,
+  onExit,
+  onBack,
+  start,
+}: Props) {
+  const code = start && "code" in start ? start.code : null;
   const hideBalance = balanceHidden();
-  const [step, setStep] = useState<Step>('key');
-  const [keyText, setKeyText] = useState('');
+  const [step, setStep] = useState<Step>("key");
+  const [keyText, setKeyText] = useState("");
   const [chosenType, setChosenType] = useState<PixKeyType | null>(null);
   const [keyError, setKeyError] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
   const [recipient, setRecipient] = useState<PixRecipient | null>(null);
-  const [amountText, setAmountText] = useState('');
-  const [description, setDescription] = useState('');
+  const [amountText, setAmountText] = useState("");
+  const [description, setDescription] = useState("");
   const [showErrors, setShowErrors] = useState(false);
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [checking, setChecking] = useState(false);
-  const [checkMessage, setCheckMessage] = useState('');
+  const [checkMessage, setCheckMessage] = useState("");
   const inFlight = useRef(false);
   const [contacts, setContacts] = useState(() => savedContacts(accountId));
   const [codeError, setCodeError] = useState<string | null>(null);
@@ -69,10 +93,19 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
 
   const cents = parseBRL(amountText);
   const amountError =
-    checkAmount(cents) ?? (cents! > balanceCents ? (hideBalance ? "Saldo insuficiente." : `Saldo insuficiente. Disponível: ${formatBRL(balanceCents)}.`) : null);
+    checkAmount(cents) ??
+    (cents! > balanceCents
+      ? hideBalance
+        ? "Saldo insuficiente."
+        : `Saldo insuficiente. Disponível: ${formatBRL(balanceCents)}.`
+      : null);
   const note = description.trim();
 
-  async function lookup(text: string, type?: PixKeyType, fromContact?: PixContact) {
+  async function lookup(
+    text: string,
+    type?: PixKeyType,
+    fromContact?: PixContact,
+  ) {
     const parsed = parsePixKey(text, type);
     if (!parsed.ok) {
       setKeyError(parsed.message);
@@ -81,16 +114,21 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
     setLooking(true);
     setKeyError(null);
     try {
-      setRecipient(await lookupPixRecipient(accountId, parsed.value, parsed.type));
-      setStep('amount');
+      setRecipient(
+        await lookupPixRecipient(accountId, parsed.value, parsed.type),
+      );
+      setStep("amount");
     } catch (e) {
       const error = asApiError(e);
-      if (error.kind === 'self_transfer') setKeyError('Essa chave é da sua própria conta.');
+      if (error.kind === "self_transfer")
+        setKeyError("Essa chave é da sua própria conta.");
       else setKeyError(error.message);
       // Uma chave que deixou de existir no servidor deve sair dos contatos locais.
-      if (fromContact && error.kind === 'pix_key_not_found') {
+      if (fromContact && error.kind === "pix_key_not_found") {
         updateContacts(contacts.filter((c) => c.key !== fromContact.key));
-        setKeyError('Esse destinatário de exemplo não existe mais no servidor e foi removido da lista.');
+        setKeyError(
+          "Esse destinatário de exemplo não existe mais no servidor e foi removido da lista.",
+        );
       }
     } finally {
       setLooking(false);
@@ -103,17 +141,23 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
     setCodeError(null);
     try {
       const found = await lookupPixRecipient(accountId, code.key, code.keyType);
-      if (found.keyId !== code.keyId || found.key !== code.key || found.keyType !== code.keyType) {
+      if (
+        found.keyId !== code.keyId ||
+        found.key !== code.key ||
+        found.keyType !== code.keyType
+      ) {
         setCodeError(STALE_CODE);
         return;
       }
       setRecipient(found);
-      if (code.amountCents !== null) setAmountText(formatAmount(code.amountCents));
-      setStep('amount');
+      if (code.amountCents !== null)
+        setAmountText(formatAmount(code.amountCents));
+      setStep("amount");
     } catch (e) {
       const error = asApiError(e);
-      if (error.kind === 'self_transfer') setCodeError('Esse código é de uma chave da sua própria conta.');
-      else if (error.kind === 'pix_key_not_found') setCodeError(STALE_CODE);
+      if (error.kind === "self_transfer")
+        setCodeError("Esse código é de uma chave da sua própria conta.");
+      else if (error.kind === "pix_key_not_found") setCodeError(STALE_CODE);
       else setCodeError(error.message);
     } finally {
       setLooking(false);
@@ -124,7 +168,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
   useEffect(() => {
     if (started.current || !start) return;
     started.current = true;
-    if ('code' in start) void lookupCode(start.code);
+    if ("code" in start) void lookupCode(start.code);
     else pickContact(start.contact);
   }, []);
 
@@ -144,7 +188,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
     setShowErrors(true);
     if (amountError || note.length > MAX_DESCRIPTION) return;
     setAmountText(formatAmount(cents!));
-    setStep('review');
+    setStep("review");
   }
 
   // Exatamente os dados revisados; a autorização do PIN/aparelho vale só para eles.
@@ -164,7 +208,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
     if (inFlight.current || !pixData) return;
     inFlight.current = true;
     setSending(true);
-    setCheckMessage('');
+    setCheckMessage("");
     const startedAt = performance.now();
     try {
       // O keyId amarra o envio ao registro consultado; se a chave mudou, o servidor recusa.
@@ -175,7 +219,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
     } finally {
       await finishProcessing(startedAt);
       setSending(false);
-      setStep('done');
+      setStep("done");
       onSettled();
     }
   }
@@ -183,14 +227,16 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
   async function consult(id: string) {
     if (checking) return;
     setChecking(true);
-    setCheckMessage('');
+    setCheckMessage("");
     try {
       const tx = await checkPendingPix(accountId, id);
       if (tx) {
         setResult({ tx });
         onSettled();
       } else {
-        setCheckMessage('O servidor ainda não confirmou esse Pix. Se tentar novamente, a mesma identificação continuará protegendo contra duplicidade.');
+        setCheckMessage(
+          "O servidor ainda não confirmou esse Pix. Se tentar novamente, a mesma identificação continuará protegendo contra duplicidade.",
+        );
       }
     } catch (e) {
       setCheckMessage(asApiError(e).message);
@@ -201,30 +247,38 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
 
   function retry() {
     inFlight.current = false;
-    setCheckMessage('');
-    const uncertain = result && 'error' in result && result.error.uncertain;
-    const kind = result && 'error' in result ? result.error.kind : null;
-    const lostKey = kind === 'pix_key_not_found' || kind === 'pix_key_changed';
+    setCheckMessage("");
+    const uncertain = result && "error" in result && result.error.uncertain;
+    const kind = result && "error" in result ? result.error.kind : null;
+    const lostKey = kind === "pix_key_not_found" || kind === "pix_key_changed";
     setResult(null);
     // Chave sumiu ou mudou de registro: descarta o destinatário antigo e volta à busca,
     // mantendo a chave digitada, o valor e a descrição. Com código, ele deixa de valer.
     if (lostKey) setRecipient(null);
     if (lostKey && code) setCodeError(STALE_CODE);
-    setStep(uncertain ? 'confirm' : lostKey ? 'key' : 'amount');
+    setStep(uncertain ? "confirm" : lostKey ? "key" : "amount");
   }
 
   if (sending) return <ProcessingScreen title="Enviando Pix" />;
 
-  if (step === 'done' && result) {
-    if ('error' in result) {
+  if (step === "done" && result) {
+    if ("error" in result) {
       const message =
-        result.error.kind === 'pix_key_not_found'
-          ? 'A chave deixou de existir antes da confirmação. Nada foi enviado. Busque o destinatário de novo.'
+        result.error.kind === "pix_key_not_found"
+          ? "A chave deixou de existir antes da confirmação. Nada foi enviado. Busque o destinatário de novo."
           : undefined;
       const id = result.error.pendingPixId;
-      return <FailureScreen error={result.error} message={message}
-        onCheck={id ? () => void consult(id) : undefined}
-        checking={checking} checkMessage={checkMessage} onRetry={retry} onExit={onExit} />;
+      return (
+        <FailureScreen
+          error={result.error}
+          message={message}
+          onCheck={id ? () => void consult(id) : undefined}
+          checking={checking}
+          checkMessage={checkMessage}
+          onRetry={retry}
+          onExit={onExit}
+        />
+      );
     }
     const tx = result.tx;
     return (
@@ -234,41 +288,53 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
         transaction={tx}
         onExit={onExit}
         rows={[
-          { label: 'Para', value: tx.counterpartyName ?? recipient?.holderName },
+          {
+            label: "Para",
+            value: tx.counterpartyName ?? recipient?.holderName,
+          },
           ...(tx.pixKey && tx.pixKeyType
-            ? [{ label: keyTypeLabel[tx.pixKeyType], value: formatPixKey(tx.pixKeyType, tx.pixKey) }]
+            ? [
+                {
+                  label: keyTypeLabel[tx.pixKeyType],
+                  value: formatPixKey(tx.pixKeyType, tx.pixKey),
+                },
+              ]
             : []),
-          ...(tx.description ? [{ label: 'Descrição', value: tx.description }] : []),
-          ...(!hideBalance ? [{ label: 'Novo saldo', value: formatBRL(tx.balanceAfterCents) }] : []),
-          { label: 'Data', value: formatDateTime(tx.timestamp) },
-          { label: 'Comprovante', value: tx.transactionId, mono: true },
+          ...(tx.description
+            ? [{ label: "Descrição", value: tx.description }]
+            : []),
+          ...(!hideBalance
+            ? [{ label: "Novo saldo", value: formatBRL(tx.balanceAfterCents) }]
+            : []),
+          { label: "Data", value: formatDateTime(tx.timestamp) },
+          { label: "Comprovante", value: tx.transactionId, mono: true },
         ]}
       />
     );
   }
 
-  const leave = onBack ?? (() => onExit('home'));
+  const leave = onBack ?? (() => onExit("home"));
   const back = () => {
-    if (step === 'confirm') setStep('review');
-    else if (step === 'review') setStep('amount');
-    else if (step === 'amount' && !code) setStep('key');
+    if (step === "confirm") setStep("review");
+    else if (step === "review") setStep("amount");
+    else if (step === "amount" && !code) setStep("key");
     else leave();
   };
   const title =
-    step === 'review'
-      ? 'Revise antes de confirmar'
-      : step === 'confirm'
-        ? 'Confirme o Pix'
+    step === "review"
+      ? "Revise antes de confirmar"
+      : step === "confirm"
+        ? "Confirme o Pix"
         : code
-          ? 'Pagar com código'
-          : 'Pix';
+          ? "Pagar com código"
+          : "Pix";
   const fixedAmount = code?.amountCents != null;
 
   return (
     <main className="screen">
       <TopBar title={title} onBack={back} disabled={sending} />
 
-      {step === 'key' && code && (
+      {step === "key" && code && (
         <section className="stack">
           {codeError ? (
             <>
@@ -291,12 +357,14 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
         </section>
       )}
 
-      {step === 'key' && !code && (
+      {step === "key" && !code && (
         <>
           <form className="stack" onSubmit={submitKey} noValidate>
-            {!hideBalance && <p className="muted">
-              Saldo disponível: <strong>{formatBRL(balanceCents)}</strong>
-            </p>}
+            {!hideBalance && (
+              <p className="muted">
+                Saldo disponível: <strong>{formatBRL(balanceCents)}</strong>
+              </p>
+            )}
             <KeyInput
               label="Chave Pix do destinatário"
               value={keyText}
@@ -308,8 +376,12 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
               onChooseType={setChosenType}
               error={keyError}
             />
-            <button className="btn btn--primary" type="submit" disabled={looking}>
-              {looking ? 'Buscando…' : 'Buscar destinatário'}
+            <button
+              className="btn btn--primary"
+              type="submit"
+              disabled={looking}
+            >
+              {looking ? "Buscando…" : "Buscar destinatário"}
             </button>
           </form>
           <DemoContacts
@@ -324,12 +396,17 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
         </>
       )}
 
-      {step === 'amount' && recipient && (
+      {step === "amount" && recipient && (
         <form className="stack" onSubmit={toReview} noValidate>
-          <RecipientCard recipient={recipient} onChange={code ? undefined : () => setStep('key')} />
-          {!hideBalance && <p className="muted">
-            Saldo disponível: <strong>{formatBRL(balanceCents)}</strong>
-          </p>}
+          <RecipientCard
+            recipient={recipient}
+            onChange={code ? undefined : () => setStep("key")}
+          />
+          {!hideBalance && (
+            <p className="muted">
+              Saldo disponível: <strong>{formatBRL(balanceCents)}</strong>
+            </p>
+          )}
           <AmountField
             value={amountText}
             onChange={setAmountText}
@@ -342,7 +419,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
             </label>
             <input
               id="pix-description"
-              className={`input ${showErrors && note.length > MAX_DESCRIPTION ? 'is-invalid' : ''}`}
+              className={`input ${showErrors && note.length > MAX_DESCRIPTION ? "is-invalid" : ""}`}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               maxLength={MAX_DESCRIPTION}
@@ -360,7 +437,7 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
         </form>
       )}
 
-      {step === 'review' && recipient && (
+      {step === "review" && recipient && (
         <section className="stack">
           <div className="card review">
             <span className="muted">Pix</span>
@@ -372,7 +449,9 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
               </div>
               <div>
                 <dt>{keyTypeLabel[recipient.keyType]}</dt>
-                <dd className="mono">{formatPixKey(recipient.keyType, recipient.key)}</dd>
+                <dd className="mono">
+                  {formatPixKey(recipient.keyType, recipient.key)}
+                </dd>
               </div>
               {note && (
                 <div>
@@ -380,34 +459,44 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
                   <dd>{note}</dd>
                 </div>
               )}
-              {!hideBalance && <div>
-                <dt>Saldo após a operação</dt>
-                <dd>{formatBRL(balanceCents - cents!)}</dd>
-              </div>}
+              {!hideBalance && (
+                <div>
+                  <dt>Saldo após a operação</dt>
+                  <dd>{formatBRL(balanceCents - cents!)}</dd>
+                </div>
+              )}
             </dl>
           </div>
-          <p className="hint">
-            Confira os dados antes de confirmar.
-          </p>
-          <button className="btn btn--primary" onClick={() => setStep('confirm')} disabled={sending}>
+          <p className="hint">Confira os dados antes de confirmar.</p>
+          <button
+            className="btn btn--primary"
+            onClick={() => setStep("confirm")}
+            disabled={sending}
+          >
             Continuar
           </button>
-          <button className="btn btn--ghost" onClick={() => setStep('amount')} disabled={sending}>
+          <button
+            className="btn btn--ghost"
+            onClick={() => setStep("amount")}
+            disabled={sending}
+          >
             Editar
           </button>
         </section>
       )}
 
-      {step === 'confirm' && recipient && pixData && (
+      {step === "confirm" && recipient && pixData && (
         <ConfirmMovement
           accountId={accountId}
-          operation={{ type: 'PIX', ...pixData }}
+          operation={{ type: "PIX", ...pixData }}
           actionLabel="Confirmar Pix"
           onAuthorized={(token) => void send(token)}
           summary={
             <div className="card confirm-summary">
               <span className="muted">Pix para {recipient.holderName}</span>
-              <strong className="review__amount">{formatBRL(pixData.amountCents)}</strong>
+              <strong className="review__amount">
+                {formatBRL(pixData.amountCents)}
+              </strong>
             </div>
           }
         />
@@ -416,14 +505,23 @@ export function PixTransfer({ accountId, balanceCents, onSettled, onExit, onBack
   );
 }
 
-function RecipientCard({ recipient, onChange }: { recipient: PixRecipient; onChange?: () => void }) {
+function RecipientCard({
+  recipient,
+  onChange,
+}: {
+  recipient: PixRecipient;
+  onChange?: () => void;
+}) {
   return (
     <div className="recipient is-selected">
-      <span className="recipient__avatar">{recipient.holderName.charAt(0)}</span>
+      <span className="recipient__avatar">
+        {recipient.holderName.charAt(0)}
+      </span>
       <span className="recipient__main">
         <span>{recipient.holderName}</span>
         <span className="small muted">
-          {keyTypeLabel[recipient.keyType]} · {formatPixKey(recipient.keyType, recipient.key)}
+          {keyTypeLabel[recipient.keyType]} ·{" "}
+          {formatPixKey(recipient.keyType, recipient.key)}
         </span>
       </span>
       {onChange && (
@@ -456,8 +554,12 @@ function DemoContacts({
     setError(null);
     try {
       const demo = await createDemoRecipient();
-      const email = demo.keys.find((k) => k.type === 'EMAIL') ?? demo.keys[0];
-      onCreated({ name: demo.holderName, keyType: email.type, key: email.value });
+      const email = demo.keys.find((k) => k.type === "EMAIL") ?? demo.keys[0];
+      onCreated({
+        name: demo.holderName,
+        keyType: email.type,
+        key: email.value,
+      });
     } catch (e) {
       setError(asApiError(e).message);
     } finally {
@@ -474,7 +576,12 @@ function DemoContacts({
       <ul>
         {contacts.map((c) => (
           <li key={c.key}>
-            <button type="button" className="recipient" onClick={() => onPick(c)} disabled={disabled}>
+            <button
+              type="button"
+              className="recipient"
+              onClick={() => onPick(c)}
+              disabled={disabled}
+            >
               <span className="recipient__avatar">{c.name.charAt(0)}</span>
               <span className="recipient__main">
                 <span>{c.name}</span>
@@ -487,9 +594,14 @@ function DemoContacts({
         ))}
       </ul>
       {error && <p className="field__error">{error}</p>}
-      <button type="button" className="btn btn--secondary btn--small" onClick={create} disabled={creating}>
+      <button
+        type="button"
+        className="btn btn--secondary btn--small"
+        onClick={create}
+        disabled={creating}
+      >
         <Icon name="plus" size={18} />
-        {creating ? 'Criando…' : 'Criar destinatário de exemplo'}
+        {creating ? "Criando…" : "Criar destinatário de exemplo"}
       </button>
     </div>
   );

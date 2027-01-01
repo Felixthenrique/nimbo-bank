@@ -8,17 +8,22 @@ import java.util.concurrent.ThreadLocalRandom;
 /** Generates clearly fictitious holder names with cloud-inspired surnames. */
 public final class FictitiousNames {
 
-    private static final List<String> FIRST = List.of(
-            "Lia", "Davi", "Nina", "Caio", "Iara", "Tomás", "Bia", "Joaquim", "Luna", "Ravi", "Íris", "Otávio");
-    private static final List<String> LAST = List.of(
-            "Cirro", "Estrato", "Cúmulo", "Nimbo", "Garoa", "Neblina", "Orvalho", "Brisa", "Aragem");
+    private static final List<String> FIRST =
+            List.of(
+                    "Lia", "Davi", "Nina", "Caio", "Iara", "Tomás", "Bia", "Joaquim", "Luna",
+                    "Ravi", "Íris", "Otávio");
+    private static final List<String> LAST =
+            List.of(
+                    "Cirro", "Estrato", "Cúmulo", "Nimbo", "Garoa", "Neblina", "Orvalho", "Brisa",
+                    "Aragem");
 
-    private FictitiousNames() {
-    }
+    private FictitiousNames() {}
 
     public static String next() {
         ThreadLocalRandom random = ThreadLocalRandom.current();
-        return FIRST.get(random.nextInt(FIRST.size())) + " " + LAST.get(random.nextInt(LAST.size()));
+        return FIRST.get(random.nextInt(FIRST.size()))
+                + " "
+                + LAST.get(random.nextInt(LAST.size()));
     }
 
     /** Converts "Tomás Cúmulo" to "tomas.cumulo" when building test email addresses. */

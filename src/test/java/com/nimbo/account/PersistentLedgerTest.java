@@ -4,6 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
 
+import com.nimbo.pix.PixKeyType;
+
+import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -15,31 +25,19 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import org.junit.jupiter.api.RepeatedTest;
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.support.TransactionTemplate;
-
-import com.nimbo.pix.PixKeyType;
-
-// Balances and statements in the PostgreSQL test database: concurrency across actual connections, rollback, and
+// Balances and statements in the PostgreSQL test database: concurrency across actual connections,
+// rollback, and
 // database constraints mirroring Account rules. Each test creates fresh accounts.
 @SpringBootTest
 class PersistentLedgerTest {
 
     private static final int THREADS = 16;
 
-    @Autowired
-    AccountService service;
+    @Autowired AccountService service;
 
-    @Autowired
-    JdbcTemplate jdbc;
+    @Autowired JdbcTemplate jdbc;
 
-    @Autowired
-    TransactionTemplate transaction;
+    @Autowired TransactionTemplate transaction;
 
     private UUID accountWith(int cents) {
         UUID id = service.open("Conta Teste").accountId();
@@ -63,7 +61,8 @@ class PersistentLedgerTest {
         Statement statement = service.statement(alice);
         assertThat(statement.balanceCents()).isEqualTo(550);
         assertThat(statement.transactions())
-                .extracting(Transaction::type, Transaction::amountCents, Transaction::balanceAfterCents)
+                .extracting(
+                        Transaction::type, Transaction::amountCents, Transaction::balanceAfterCents)
                 .containsExactly(
                         tuple(TransactionType.DEPOSIT, 1_000, 1_000),
                         tuple(TransactionType.WITHDRAWAL, 300, 700),
@@ -80,18 +79,28 @@ class PersistentLedgerTest {
     void pixTransferHidesTheAccountIdButTheLedgerKeepsIt() {
         UUID alice = accountWith(1_000);
         UUID bob = accountWith(0);
-        Transaction debit = service.transfer(alice, bob, 100,
-                new TransferNote(PixKeyType.EMAIL, "bob@nimbo.test", "Café"));
+        Transaction debit =
+                service.transfer(
+                        alice,
+                        bob,
+                        100,
+                        new TransferNote(PixKeyType.EMAIL, "bob@nimbo.test", "Café"));
 
         assertThat(debit.counterpartyAccountId()).isNull();
         assertThat(service.statement(bob).transactions().getFirst())
-                .satisfies(credit -> {
-                    assertThat(credit.counterpartyAccountId()).isNull();
-                    assertThat(credit.pixKey()).isEqualTo("bob@nimbo.test");
-                    assertThat(credit.description()).isEqualTo("Café");
-                });
-        assertThat(jdbc.queryForObject("select counterparty_account_id from ledger_entries "
-                + "where account_id = ? and transaction_id = ?", UUID.class, alice, debit.transactionId()))
+                .satisfies(
+                        credit -> {
+                            assertThat(credit.counterpartyAccountId()).isNull();
+                            assertThat(credit.pixKey()).isEqualTo("bob@nimbo.test");
+                            assertThat(credit.description()).isEqualTo("Café");
+                        });
+        assertThat(
+                        jdbc.queryForObject(
+                                "select counterparty_account_id from ledger_entries "
+                                        + "where account_id = ? and transaction_id = ?",
+                                UUID.class,
+                                alice,
+                                debit.transactionId()))
                 .isEqualTo(bob);
     }
 
@@ -99,11 +108,16 @@ class PersistentLedgerTest {
     void selfTransferAndUnknownAccountsWriteNothing() {
         UUID alice = accountWith(1_000);
         assertThatThrownBy(() -> service.transfer(alice, alice, 100, TransferNote.NONE))
-                .isInstanceOfSatisfying(OperationRejectedException.class,
-                        e -> assertThat(e.getReason()).isEqualTo(OperationRejectedException.Reason.SELF_TRANSFER));
+                .isInstanceOfSatisfying(
+                        OperationRejectedException.class,
+                        e ->
+                                assertThat(e.getReason())
+                                        .isEqualTo(
+                                                OperationRejectedException.Reason.SELF_TRANSFER));
         assertThatThrownBy(() -> service.transfer(alice, UUID.randomUUID(), 100, TransferNote.NONE))
                 .isInstanceOf(AccountNotFoundException.class);
-        assertThatThrownBy(() -> service.deposit(UUID.randomUUID(), 100)).isInstanceOf(AccountNotFoundException.class);
+        assertThatThrownBy(() -> service.deposit(UUID.randomUUID(), 100))
+                .isInstanceOf(AccountNotFoundException.class);
         assertUnchanged(alice, 1_000, 1);
     }
 
@@ -114,10 +128,15 @@ class PersistentLedgerTest {
         UUID alice = accountWith(1_000);
         UUID bob = accountWith(0);
 
-        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
-            service.transfer(alice, bob, 400, TransferNote.NONE);
-            throw new IllegalStateException("falha simulada depois da transferência");
-        })).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(
+                        () ->
+                                transaction.executeWithoutResult(
+                                        status -> {
+                                            service.transfer(alice, bob, 400, TransferNote.NONE);
+                                            throw new IllegalStateException(
+                                                    "falha simulada depois da transferência");
+                                        }))
+                .isInstanceOf(IllegalStateException.class);
 
         assertUnchanged(alice, 1_000, 1);
         assertUnchanged(bob, 0, 0);
@@ -127,7 +146,8 @@ class PersistentLedgerTest {
     void databaseErrorInTheMiddleOfATransferLeavesNoPartialWrite() {
         UUID alice = accountWith(1_000);
         UUID bob = accountWith(0);
-        // An oversized description causes the database to reject the entry after in-memory balances have already changed.
+        // An oversized description causes the database to reject the entry after in-memory balances
+        // have already changed.
         TransferNote tooLong = new TransferNote(null, null, "x".repeat(141));
 
         assertThatThrownBy(() -> service.transfer(alice, bob, 400, tooLong))
@@ -143,19 +163,40 @@ class PersistentLedgerTest {
     @Test
     void databaseConstraintsRepeatTheDomainRules() {
         UUID alice = accountWith(100);
-        assertThatThrownBy(() -> jdbc.update("update accounts set balance_cents = -1 where account_id = ?", alice))
+        assertThatThrownBy(
+                        () ->
+                                jdbc.update(
+                                        "update accounts set balance_cents = -1 where account_id ="
+                                            + " ?",
+                                        alice))
                 .isInstanceOf(DataIntegrityViolationException.class);
-        assertThatThrownBy(() -> jdbc.update("update accounts set balance_cents = balance_cents + 2147483647 "
-                + "where account_id = ?", alice))
+        assertThatThrownBy(
+                        () ->
+                                jdbc.update(
+                                        "update accounts set balance_cents = balance_cents +"
+                                            + " 2147483647 where account_id = ?",
+                                        alice))
                 .isInstanceOf(DataIntegrityViolationException.class);
-        assertThatThrownBy(() -> jdbc.update("insert into ledger_entries (account_id, transaction_id, type, "
-                + "amount_cents, balance_after_cents, occurred_at) values (?, ?, 'DEPOSIT', 0, 100, now())",
-                alice, UUID.randomUUID()))
+        assertThatThrownBy(
+                        () ->
+                                jdbc.update(
+                                        "insert into ledger_entries (account_id, transaction_id,"
+                                            + " type, amount_cents, balance_after_cents,"
+                                            + " occurred_at) values (?, ?, 'DEPOSIT', 0, 100,"
+                                            + " now())",
+                                        alice,
+                                        UUID.randomUUID()))
                 .isInstanceOf(DataIntegrityViolationException.class);
         // A transfer without a counterparty is also rejected.
-        assertThatThrownBy(() -> jdbc.update("insert into ledger_entries (account_id, transaction_id, type, "
-                + "amount_cents, balance_after_cents, occurred_at) values (?, ?, 'TRANSFER_OUT', 1, 99, now())",
-                alice, UUID.randomUUID()))
+        assertThatThrownBy(
+                        () ->
+                                jdbc.update(
+                                        "insert into ledger_entries (account_id, transaction_id,"
+                                            + " type, amount_cents, balance_after_cents,"
+                                            + " occurred_at) values (?, ?, 'TRANSFER_OUT', 1, 99,"
+                                            + " now())",
+                                        alice,
+                                        UUID.randomUUID()))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertUnchanged(alice, 100, 1);
     }
@@ -184,14 +225,17 @@ class PersistentLedgerTest {
         AtomicInteger accepted = new AtomicInteger();
         List<Runnable> tasks = new ArrayList<>();
         for (int i = 0; i < 60; i++) {
-            tasks.add(() -> {
-                try {
-                    service.withdraw(account, 100);
-                    accepted.incrementAndGet();
-                } catch (OperationRejectedException e) {
-                    assertThat(e.getReason()).isEqualTo(OperationRejectedException.Reason.INSUFFICIENT_FUNDS);
-                }
-            });
+            tasks.add(
+                    () -> {
+                        try {
+                            service.withdraw(account, 100);
+                            accepted.incrementAndGet();
+                        } catch (OperationRejectedException e) {
+                            assertThat(e.getReason())
+                                    .isEqualTo(
+                                            OperationRejectedException.Reason.INSUFFICIENT_FUNDS);
+                        }
+                    });
         }
         runConcurrently(tasks);
 
@@ -220,16 +264,18 @@ class PersistentLedgerTest {
         }
         List<Runnable> tasks = new ArrayList<>();
         for (int i = 0; i < 1_500; i++) {
-            tasks.add(() -> {
-                ThreadLocalRandom random = ThreadLocalRandom.current();
-                UUID from = accounts.get(random.nextInt(accountCount));
-                UUID to = accounts.get(random.nextInt(accountCount));
-                try {
-                    service.transfer(from, to, 1 + random.nextInt(500), TransferNote.NONE);
-                } catch (OperationRejectedException expected) {
-                    // Insufficient funds and self-transfer are valid rejections as long as no changes occur.
-                }
-            });
+            tasks.add(
+                    () -> {
+                        ThreadLocalRandom random = ThreadLocalRandom.current();
+                        UUID from = accounts.get(random.nextInt(accountCount));
+                        UUID to = accounts.get(random.nextInt(accountCount));
+                        try {
+                            service.transfer(from, to, 1 + random.nextInt(500), TransferNote.NONE);
+                        } catch (OperationRejectedException expected) {
+                            // Insufficient funds and self-transfer are valid rejections as long as
+                            // no changes occur.
+                        }
+                    });
         }
         runConcurrently(tasks);
 
@@ -239,24 +285,31 @@ class PersistentLedgerTest {
             // Recalculate the balance in ledger order: every balanceAfterCents must match.
             long replayed = 0;
             for (Transaction entry : statement.transactions()) {
-                boolean credit = entry.type() == TransactionType.DEPOSIT || entry.type() == TransactionType.TRANSFER_IN;
+                boolean credit =
+                        entry.type() == TransactionType.DEPOSIT
+                                || entry.type() == TransactionType.TRANSFER_IN;
                 replayed += credit ? entry.amountCents() : -entry.amountCents();
                 assertThat(entry.balanceAfterCents()).isEqualTo((int) replayed);
             }
             assertThat(replayed).isEqualTo(statement.balanceCents()).isNotNegative();
             total += statement.balanceCents();
         }
-        assertThat(total).as("dinheiro não é criado nem destruído").isEqualTo((long) initialCents * accountCount);
+        assertThat(total)
+                .as("dinheiro não é criado nem destruído")
+                .isEqualTo((long) initialCents * accountCount);
 
         // Each transfer has exactly two sides, of equal amounts, in different accounts.
-        Integer unpaired = jdbc.queryForObject("""
-                select count(*) from (
-                    select transaction_id from ledger_entries
-                    where account_id = any (?::uuid[]) and type in ('TRANSFER_OUT', 'TRANSFER_IN')
-                    group by transaction_id
-                    having count(*) <> 2 or count(distinct amount_cents) <> 1
-                        or count(*) filter (where type = 'TRANSFER_OUT') <> 1) broken""",
-                Integer.class, (Object) accounts.stream().map(UUID::toString).toArray(String[]::new));
+        Integer unpaired =
+                jdbc.queryForObject(
+                        """
+select count(*) from (
+    select transaction_id from ledger_entries
+    where account_id = any (?::uuid[]) and type in ('TRANSFER_OUT', 'TRANSFER_IN')
+    group by transaction_id
+    having count(*) <> 2 or count(distinct amount_cents) <> 1
+        or count(*) filter (where type = 'TRANSFER_OUT') <> 1) broken""",
+                        Integer.class,
+                        (Object) accounts.stream().map(UUID::toString).toArray(String[]::new));
         assertThat(unpaired).isZero();
     }
 
@@ -264,7 +317,11 @@ class PersistentLedgerTest {
         Statement statement = service.statement(id);
         assertThat(statement.balanceCents()).isEqualTo(balance);
         assertThat(statement.transactions()).hasSize(entries);
-        assertThat(jdbc.queryForObject("select count(*) from ledger_entries where account_id = ?", Integer.class, id))
+        assertThat(
+                        jdbc.queryForObject(
+                                "select count(*) from ledger_entries where account_id = ?",
+                                Integer.class,
+                                id))
                 .isEqualTo(entries);
     }
 
@@ -274,19 +331,21 @@ class PersistentLedgerTest {
         List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
         try {
             for (Runnable task : tasks) {
-                pool.execute(() -> {
-                    try {
-                        start.await();
-                        task.run();
-                    } catch (Throwable error) {
-                        failures.add(error);
-                    }
-                });
+                pool.execute(
+                        () -> {
+                            try {
+                                start.await();
+                                task.run();
+                            } catch (Throwable error) {
+                                failures.add(error);
+                            }
+                        });
             }
             start.countDown();
             pool.shutdown();
             assertThat(pool.awaitTermination(120, TimeUnit.SECONDS))
-                    .as("tarefas terminaram (timeout aqui indica deadlock)").isTrue();
+                    .as("tarefas terminaram (timeout aqui indica deadlock)")
+                    .isTrue();
         } finally {
             pool.shutdownNow();
         }

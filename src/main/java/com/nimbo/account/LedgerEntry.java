@@ -1,8 +1,5 @@
 package com.nimbo.account;
 
-import java.time.Instant;
-import java.util.UUID;
-
 import com.nimbo.pix.PixKeyType;
 
 import jakarta.persistence.Column;
@@ -14,12 +11,15 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import java.time.Instant;
+import java.util.UUID;
+
 /**
  * Maps a row in {@code ledger_entries}: a {@link Transaction} persisted for an account.
  *
- * <p>Counterparty details (name, Pix key, and description) are copied at execution time. The counterparty
- * account ID is retained for all transfers but is included in the API only for transfers without a Pix key, as
- * before.
+ * <p>Counterparty details (name, Pix key, and description) are copied at execution time. The
+ * counterparty account ID is retained for all transfers but is included in the API only for
+ * transfers without a Pix key, as before.
  */
 @Entity
 @Table(name = "ledger_entries")
@@ -86,7 +86,16 @@ class LedgerEntry {
 
     Transaction toTransaction() {
         UUID visibleCounterparty = pixKey == null ? counterpartyAccountId : null;
-        return new Transaction(transactionId, type, amountCents, balanceAfterCents, visibleCounterparty, occurredAt,
-                counterpartyName, pixKeyType, pixKey, description);
+        return new Transaction(
+                transactionId,
+                type,
+                amountCents,
+                balanceAfterCents,
+                visibleCounterparty,
+                occurredAt,
+                counterpartyName,
+                pixKeyType,
+                pixKey,
+                description);
     }
 }

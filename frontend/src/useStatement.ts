@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, getStatementPage, type Statement } from './api';
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, getStatementPage, type Statement } from "./api";
 
 export function asApiError(e: unknown): ApiError {
-  return e instanceof ApiError ? e : new ApiError('server', 'Algo deu errado. Tente de novo.');
+  return e instanceof ApiError
+    ? e
+    : new ApiError("server", "Algo deu errado. Tente de novo.");
 }
 
 /** Extrato da conta, que também é a fonte do saldo exibido. */

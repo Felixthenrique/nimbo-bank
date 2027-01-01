@@ -1,7 +1,10 @@
-import { detectKeyType, keyTypeLabel, type PixKeyType } from '../pix';
+import { detectKeyType, keyTypeLabel, type PixKeyType } from "../pix";
 
 /** Tipo confirmado pelo usuário; só vale enquanto a entrada continua ambígua (CPF ou celular). */
-export function confirmedType(text: string, chosen: PixKeyType | null): PixKeyType | undefined {
+export function confirmedType(
+  text: string,
+  chosen: PixKeyType | null,
+): PixKeyType | undefined {
   return detectKeyType(text).length > 1 && chosen ? chosen : undefined;
 }
 
@@ -13,7 +16,7 @@ export function KeyInput({
   chosenType,
   onChooseType,
   error,
-  placeholder = 'E-mail, CPF, celular ou chave aleatória',
+  placeholder = "E-mail, CPF, celular ou chave aleatória",
 }: {
   label: string;
   value: string;
@@ -29,7 +32,7 @@ export function KeyInput({
       <label className="field">
         <span className="field__label">{label}</span>
         <input
-          className={`input ${error ? 'is-invalid' : ''}`}
+          className={`input ${error ? "is-invalid" : ""}`}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
@@ -44,8 +47,14 @@ export function KeyInput({
         {types.length === 1 && `Tipo identificado: ${keyTypeLabel[types[0]]}`}
       </span>
       {types.length > 1 && (
-        <div className="key-choice" role="radiogroup" aria-label="Tipo da chave">
-          <span className="hint">Esses 11 dígitos podem ser CPF ou celular. Qual é?</span>
+        <div
+          className="key-choice"
+          role="radiogroup"
+          aria-label="Tipo da chave"
+        >
+          <span className="hint">
+            Esses 11 dígitos podem ser CPF ou celular. Qual é?
+          </span>
           <div className="quick">
             {types.map((type) => (
               <button
@@ -53,7 +62,7 @@ export function KeyInput({
                 type="button"
                 role="radio"
                 aria-checked={chosenType === type}
-                className={`chip chip--light ${chosenType === type ? 'is-selected' : ''}`}
+                className={`chip chip--light ${chosenType === type ? "is-selected" : ""}`}
                 onClick={() => onChooseType(type)}
               >
                 {keyTypeLabel[type]}

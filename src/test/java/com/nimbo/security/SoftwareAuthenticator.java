@@ -1,5 +1,9 @@
 package com.nimbo.security;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
@@ -16,17 +20,13 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-
 /**
  * Test-only WebAuthn software authenticator. Creates a real P-256 key pair, builds
  * authenticatorData/clientDataJSON/attestationObject, and signs as a device would.
  *
- * <p>This is not biometric authentication or a real user credential: it verifies that the server checks the
- * challenge, origin, RP ID, flags, signature, and counter through the Yubico library. Public fields let tests
- * simulate faulty or hostile authenticators.
+ * <p>This is not biometric authentication or a real user credential: it verifies that the server
+ * checks the challenge, origin, RP ID, flags, signature, and counter through the Yubico library.
+ * Public fields let tests simulate faulty or hostile authenticators.
  */
 public final class SoftwareAuthenticator {
 
@@ -74,9 +74,10 @@ public final class SoftwareAuthenticator {
         attestation.put("attStmt", Map.of());
         attestation.put("authData", auth.toByteArray());
 
-        ObjectNode response = JSON.createObjectNode()
-                .put("clientDataJSON", B64.encodeToString(clientData))
-                .put("attestationObject", B64.encodeToString(Cbor.encode(attestation)));
+        ObjectNode response =
+                JSON.createObjectNode()
+                        .put("clientDataJSON", B64.encodeToString(clientData))
+                        .put("attestationObject", B64.encodeToString(Cbor.encode(attestation)));
         response.putArray("transports").add("internal");
         return credential(response);
     }
@@ -100,31 +101,34 @@ public final class SoftwareAuthenticator {
         signer.update(authData);
         signer.update(sha256(clientData));
 
-        ObjectNode response = JSON.createObjectNode()
-                .put("clientDataJSON", B64.encodeToString(clientData))
-                .put("authenticatorData", B64.encodeToString(authData))
-                .put("signature", B64.encodeToString(signer.sign()))
-                .put("userHandle", B64.encodeToString(userHandle));
+        ObjectNode response =
+                JSON.createObjectNode()
+                        .put("clientDataJSON", B64.encodeToString(clientData))
+                        .put("authenticatorData", B64.encodeToString(authData))
+                        .put("signature", B64.encodeToString(signer.sign()))
+                        .put("userHandle", B64.encodeToString(userHandle));
         return credential(response);
     }
 
     private ObjectNode credential(ObjectNode response) {
-        ObjectNode credential = JSON.createObjectNode()
-                .put("id", credentialIdB64())
-                .put("rawId", credentialIdB64())
-                .put("type", "public-key")
-                .put("authenticatorAttachment", "platform");
+        ObjectNode credential =
+                JSON.createObjectNode()
+                        .put("id", credentialIdB64())
+                        .put("rawId", credentialIdB64())
+                        .put("type", "public-key")
+                        .put("authenticatorAttachment", "platform");
         credential.set("response", response);
         credential.putObject("clientExtensionResults");
         return credential;
     }
 
     private byte[] clientData(String type, String challenge) throws Exception {
-        ObjectNode data = JSON.createObjectNode()
-                .put("type", type)
-                .put("challenge", challenge)
-                .put("origin", origin)
-                .put("crossOrigin", false);
+        ObjectNode data =
+                JSON.createObjectNode()
+                        .put("type", type)
+                        .put("challenge", challenge)
+                        .put("origin", origin)
+                        .put("crossOrigin", false);
         return JSON.writeValueAsBytes(data);
     }
 
@@ -176,10 +180,11 @@ public final class SoftwareAuthenticator {
                 out.writeBytes(bytes);
             } else if (value instanceof Map<?, ?> map) {
                 head(out, 5, map.size());
-                map.forEach((k, v) -> {
-                    write(out, k);
-                    write(out, v);
-                });
+                map.forEach(
+                        (k, v) -> {
+                            write(out, k);
+                            write(out, v);
+                        });
             } else {
                 throw new IllegalArgumentException("Unsupported CBOR value: " + value);
             }

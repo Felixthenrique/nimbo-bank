@@ -1,7 +1,6 @@
 package com.nimbo.security;
 
-import java.util.Optional;
-import java.util.UUID;
+import jakarta.persistence.LockModeType;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -10,7 +9,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
-import jakarta.persistence.LockModeType;
+import java.util.Optional;
+import java.util.UUID;
 
 interface WebAuthnUserHandleRepository extends JpaRepository<WebAuthnUserHandle, UUID> {
 
@@ -24,9 +24,12 @@ interface WebAuthnUserHandleRepository extends JpaRepository<WebAuthnUserHandle,
     /** Creates the handle if the account does not have one; the first concurrent request wins. */
     @Transactional
     @Modifying
-    @Query(value = """
-            insert into webauthn_user_handles (account_id, user_handle)
-            values (:accountId, :userHandle)
-            on conflict (account_id) do nothing""", nativeQuery = true)
+    @Query(
+            value =
+                    """
+                    insert into webauthn_user_handles (account_id, user_handle)
+                    values (:accountId, :userHandle)
+                    on conflict (account_id) do nothing""",
+            nativeQuery = true)
     int insertIfAbsent(@Param("accountId") UUID accountId, @Param("userHandle") byte[] userHandle);
 }

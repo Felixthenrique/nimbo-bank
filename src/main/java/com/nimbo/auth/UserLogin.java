@@ -1,14 +1,17 @@
 package com.nimbo.auth;
 
-import java.time.Instant;
-import java.util.UUID;
-
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** Maps a {@code user_logins} row: fictitious email, password hash, and the account owned by the sign-in. */
+import java.time.Instant;
+import java.util.UUID;
+
+/**
+ * Maps a {@code user_logins} row: fictitious email, password hash, and the account owned by the
+ * sign-in.
+ */
 @Entity
 @Table(name = "user_logins")
 public class UserLogin {
